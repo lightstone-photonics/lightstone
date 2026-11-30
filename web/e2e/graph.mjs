@@ -575,6 +575,23 @@ await page.waitForFunction(() => document.querySelectorAll('.svelte-flow__node-c
 check(/^TDECQ \d/.test(await readout('tq')) && (await page.textContent('.inspector')).includes('V14b'),
   `100G SR example: ${await readout('tq')} dB, source and validation shown in the graph panel`);
 
+// Settings (toolbar): symbol rate with line rate, presets, and a warning for a slow VCSEL.
+await page.click('button.setbtn');
+check((await page.locator('.dropdown.settings').count()) === 1 && (await page.textContent('.dropdown.settings')).includes('106.25 Gb/s PAM-4'),
+  'Settings shows the symbol rate and the line rate (53.125 GBd = 106.25 Gb/s PAM-4)');
+before = await status();
+await page.click('.dropdown.settings .presets button:text("106.25")');
+await computed(before);
+const setText = await page.textContent('.dropdown.settings');
+check(setText.includes('212.5 Gb/s PAM-4') && /VCSEL “vcsel”: bandwidth [\d.]+ GHz is well below half the symbol rate/.test(setText),
+  'preset 106.25 GBd: line rate 212.5 Gb/s and a warning that the 28 GHz VCSEL is too slow');
+before = await status();
+await page.fill('.dropdown.settings input[aria-label="Symbol rate in GBd"]', '26.5625');
+await page.press('.dropdown.settings input[aria-label="Symbol rate in GBd"]', 'Enter');
+await computed(before);
+check((await page.textContent('.dropdown.settings')).includes('53.125 Gb/s PAM-4'), 'typed symbol rate 26.5625 GBd = 53.125 Gb/s PAM-4');
+await page.click('.dropdown.settings button:text("Close")');
+
 console.log('errors:', errors.length ? errors : 'none');
 await browser.close();
 server.close();

@@ -61,6 +61,25 @@
   let renameError = $state('');
   let fileInput;
   let menuOpen = $state(false);
+  let settingsOpen = $state(false);
+  /** Common symbol rates [Bd] with the PMD family they belong to. */
+  const BAUD_PRESETS = [
+    [10.3125e9, '10GBASE-SR (NRZ)'], [25.78125e9, '25GBASE-SR (NRZ)'], [26.5625e9, '50G per lane PAM-4 (802.3cd, cm)'],
+    [53.125e9, '100G per lane PAM-4 (802.3db)'], [106.25e9, '200G per lane PAM-4 (802.3dj rate)'],
+  ];
+  const fmtBaud = (b) => `${(Number(b ?? 53.125e9) / 1e9).toPrecision(7).replace(/\.?0+$/, '')} GBd`;
+  /** Line rate: symbol rate × bits per symbol (PAM-4: 2, NRZ: 1) of the pattern source. */
+  function bitRate() {
+    const lv = graph?.nodes.find((n) => n.kind === 'prbs13q')?.params?.levels ?? 4;
+    const g = (Number(graph?.settings?.baud ?? 53.125e9) * Math.log2(lv)) / 1e9;
+    return `${g.toPrecision(7).replace(/\.?0+$/, '')} Gb/s ${lv === 2 ? 'NRZ' : 'PAM-4'}`;
+  }
+  /** VCSELs whose −3 dB bandwidth (last run) is well below half the symbol rate. */
+  function slowVcsels() {
+    const half = Number(graph?.settings?.baud ?? 53.125e9) / 2;
+    return (graph?.nodes ?? []).filter((n) => n.kind === 'vcsel' && reports[n.id]?.vcsel_bandwidth && reports[n.id].vcsel_bandwidth < 0.7 * half)
+      .map((n) => `VCSEL “${n.id}”: bandwidth ${(reports[n.id].vcsel_bandwidth / 1e9).toFixed(1)} GHz is well below half the symbol rate (${(half / 1e9).toFixed(1)} GHz). Raise its resonance frequency for this rate.`);
+  }
   let saveName = $state('lightstone-graph.json'); // suggested file name for Save
 
   // Undo/redo: snapshots of the graph document, recorded by autosave. Repeated edits of one
@@ -659,7 +678,7 @@
   const fmt = (v, d = 2) => (v === null || v === undefined || !isFinite(v) ? '—' : Number(v).toFixed(d));
 </script>
 
-<svelte:window onkeydown={onkey} onclick={(e) => menuOpen && !e.target.closest?.('.menu') && (menuOpen = false)} />
+<svelte:window onkeydown={onkey} onclick={(e) => { if (!e.target.closest?.('.menu')) { menuOpen = false; settingsOpen = false; } }} />
 
 <div class="editor">
   <div class="toolbar" role="toolbar" aria-label="Graph editor">
@@ -686,6 +705,48 @@
     <button type="button" onclick={zoneFramesNow} title="Replace the frames with the system-view zones">Zone frames</button>
     <span class="sepv" aria-hidden="true"></span>
     <button type="button" class="run" onclick={record} title="Simulate and add the result to the run list">▶ Run</button>
+    <div class="menu settings-menu">
+      <button type="button" class="menubtn setbtn" aria-haspopup="dialog" aria-expanded={settingsOpen} onclick={() => (settingsOpen = !settingsOpen)}>⚙ Settings</button>
+      {#if settingsOpen}
+        <div class="dropdown settings" role="dialog" aria-label="Simulation settings">
+          <p class="mhead">Simulation settings (whole graph)</p>
+          <label class="row">Symbol rate
+            <span class="baud">
+              <input type="number" min="0.1" max="400" step="any" value={(graph.settings.baud ?? 53.125e9) / 1e9} aria-label="Symbol rate in GBd"
+                onchange={(e) => { const v = Number(e.currentTarget.value); if (v > 0) setSetting('baud', v * 1e9); }} /> GBd
+            </span>
+          </label>
+          <p class="hint">= {bitRate()} line rate. Driver, receive filter, analyzers and TDECQ follow it; the VCSEL bandwidth (in GHz) does not.</p>
+          <div class="presets" role="group" aria-label="Common symbol rates">
+            {#each BAUD_PRESETS as [v, lab]}
+              <button type="button" class:on={Math.abs((graph.settings.baud ?? 0) - v) < 1} onclick={() => setSetting('baud', v)} title={lab}>{String(v / 1e9)}</button>
+            {/each}
+          </div>
+          {#each slowVcsels() as w}<p class="err">{w}</p>{/each}
+          <label class="row">Samples per UI
+            <select value={graph.settings.sps ?? 16} onchange={(e) => setSetting('sps', Number(e.currentTarget.value))}>
+              {#each [4, 8, 16] as v}<option value={v}>{v}</option>{/each}
+            </select>
+          </label>
+          <label class="row">Pattern periods ({graph.settings.pattern_length ?? 8191} symbols)
+            <input type="number" min="1" max="8" value={graph.settings.pattern_periods ?? 1} onchange={(e) => setSetting('pattern_periods', Number(e.currentTarget.value))} />
+          </label>
+          <label class="row">Mode resolution
+            <select value={graph.settings.resolution ?? 'mode_group'} onchange={(e) => setSetting('resolution', e.currentTarget.value)}>
+              <option value="mode">per LP mode</option><option value="mode_group">per mode group</option>
+            </select>
+          </label>
+          <label class="row">Signal level
+            <select value={graph.settings.level ?? 'power'} onchange={(e) => setSetting('level', e.currentTarget.value)}>
+              <option value="power">power</option><option value="stokes">Stokes</option><option value="field">field</option>
+            </select>
+          </label>
+          <label class="row">Seed <input type="number" min="0" value={graph.settings.seed ?? 0} onchange={(e) => setSetting('seed', Number(e.currentTarget.value))} /></label>
+          <p class="hint">Browser default: 8 samples/UI (results agree with 16 to &lt; 0.002 dB TDECQ without RIN).</p>
+          <button type="button" onclick={() => (settingsOpen = false)}>Close</button>
+        </div>
+      {/if}
+    </div>
     <label class="tl"><input type="checkbox" bind:checked={live} onchange={() => live && stale && run()} /> Live update</label>
     <label class="tl"><input type="checkbox" bind:checked={withData} /> Record eyes and waveforms</label>
   </div>
@@ -946,27 +1007,7 @@
             {#if ex.lightstone_defaults?.length}<p class="exk">Lightstone values / assumptions</p><ul class="exl">{#each ex.lightstone_defaults as x}<li>{x}</li>{/each}</ul>{/if}
             <p class="exk">Validated</p><p class="exdesc">{ex.validated}</p>
           {/if}
-          <h3>Simulation settings</h3>
-          <label class="row">Samples per UI
-            <select value={graph.settings.sps ?? 16} onchange={(e) => setSetting('sps', Number(e.currentTarget.value))}>
-              {#each [4, 8, 16] as v}<option value={v}>{v}</option>{/each}
-            </select>
-          </label>
-          <label class="row">Pattern periods (8191 symbols)
-            <input type="number" min="1" max="8" value={graph.settings.pattern_periods ?? 1} onchange={(e) => setSetting('pattern_periods', Number(e.currentTarget.value))} />
-          </label>
-          <label class="row">Mode resolution
-            <select value={graph.settings.resolution ?? 'mode_group'} onchange={(e) => setSetting('resolution', e.currentTarget.value)}>
-              <option value="mode">per LP mode</option><option value="mode_group">per mode group</option>
-            </select>
-          </label>
-          <label class="row">Signal level
-            <select value={graph.settings.level ?? 'power'} onchange={(e) => setSetting('level', e.currentTarget.value)}>
-              <option value="power">power</option><option value="stokes">Stokes</option><option value="field">field</option>
-            </select>
-          </label>
-          <label class="row">Seed <input type="number" min="0" value={graph.settings.seed ?? 0} onchange={(e) => setSetting('seed', Number(e.currentTarget.value))} /></label>
-          <p class="hint">Browser default: 8 samples/UI (results agree with 16 to &lt; 0.002 dB TDECQ without RIN).</p>
+          <p class="hint">Symbol rate {fmtBaud(graph.settings.baud)} ({bitRate()}), {graph.settings.sps ?? 16} samples/UI. Change them with <button type="button" class="linkbtn" onclick={() => (settingsOpen = true)}>⚙ Settings</button> in the toolbar.</p>
         </div>
       {/if}
 
@@ -1004,6 +1045,12 @@
   .dropdown { position: absolute; top: calc(100% + 4px); left: 0; z-index: 50; min-width: 21rem; background: #161b28; border: 1px solid #39425a; border-radius: 6px; padding: 0.3rem; box-shadow: 0 6px 24px #0008; display: flex; flex-direction: column; gap: 0.15rem; }
   .dropdown button { text-align: left; display: flex; flex-direction: column; align-items: flex-start; gap: 0.05rem; width: 100%; }
   .dropdown .kbd { font-size: 0.72rem; color: #8a93a8; }
+  .dropdown.settings { min-width: 26rem; padding: 0.6rem 0.8rem; }
+  .dropdown.settings button { width: auto; display: inline-block; text-align: center; }
+  .dropdown.settings .row { grid-template-columns: 10rem 1fr; }
+  .baud { display: flex; align-items: center; gap: 0.4rem; } .baud input { width: 7rem; }
+  .presets { display: flex; flex-wrap: wrap; gap: 0.3rem; margin: 0.2rem 0 0.5rem; }
+  .presets button.on { border-color: #f6a03a; color: #f6a03a; }
   .mhead { margin: 0.4rem 0.3rem 0.1rem; font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: #8a93a8; }
   .tl { font-size: 0.8rem; color: #8a93a8; }
   button { background: #1d2333; color: #e6ebf5; border: 1px solid #39425a; border-radius: 4px; padding: 0.2rem 0.55rem; cursor: pointer; font-size: 0.82rem; }

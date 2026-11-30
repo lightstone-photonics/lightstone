@@ -75,7 +75,7 @@ def rc(f, ctx):                                   # describe H(f); the engine ap
 g.insert("ffe", "rc", "rc_filter", fc=25e9).run()
 ```
 
-All values are SI units unless a key says otherwise (`*_dbm`, `*_db`, `*_db_per_km`, `*_db_hz`). Example graphs are in [`examples/graphs/`](examples/graphs/) (also in the editor's menu; `pam4-100m-om4.json` is the start page); notebooks in [`notebooks/`](notebooks/) (signal tutorial, custom component, sweeps, validation report).
+All values are SI units unless a key says otherwise (`*_dbm`, `*_db`, `*_db_per_km`, `*_db_hz`). Example graphs are in [`examples/graphs/`](examples/graphs/) (also in the editor's menu; `pam4-100m-om4.json` is the start page; overview in [`docs/examples.md`](docs/examples.md)); notebooks in [`notebooks/`](notebooks/) (signal tutorial, custom component, sweeps, validation report).
 
 ## Documentation
 
@@ -86,6 +86,7 @@ All values are SI units unless a key says otherwise (`*_dbm`, `*_db`, `*_db_per_
 | [`tutorial-component-graph.md`](docs/tutorial-component-graph.md) | Python graph API, custom components, the browser editor |
 | [`model/`](docs/model/) | One document per component: equations, limits, validation, references |
 | [`validation.md`](docs/validation.md) | Validation suite, results and known limitations |
+| [`examples.md`](docs/examples.md) | Example graphs (100G SR lane, 25GBASE-SR, 200G preview, SWDM4): sources and validation status |
 | [`measured-data.md`](docs/measured-data.md) | Analyzing a scope capture: TDECQ (with or without equalizer), eye, PAM-4 metrics |
 | [`architecture.md`](docs/architecture.md) | Physical model, engine, signal handling, code structure |
 | [`signal-spec.md`](docs/signal-spec.md) | Signal definitions |

@@ -1,0 +1,220 @@
+{
+  "settings": {
+    "baud": 106250000000.0,
+    "sps": 8,
+    "pattern_periods": 1,
+    "pattern_length": 8191,
+    "resolution": "mode",
+    "level": "power",
+    "seed": 0,
+    "backward_waves": false
+  },
+  "nodes": [
+    {
+      "id": "src",
+      "kind": "prbs13q",
+      "params": {
+        "levels": 4,
+        "seed": 2731
+      }
+    },
+    {
+      "id": "drv",
+      "kind": "driver",
+      "params": {
+        "cdr_corner": 4000000.0,
+        "dcd": 0.0,
+        "rj_rms": 0.0,
+        "seed": "5355905856850362371",
+        "sj_amplitude": 0.0,
+        "sj_frequency": 100000000.0
+      }
+    },
+    {
+      "id": "vcsel",
+      "kind": "vcsel",
+      "params": {
+        "beam_radius": 4e-06,
+        "er_db": 4.0,
+        "p_avg_dbm": 0.0,
+        "rin_enabled": true,
+        "seed": "8383450706350178305",
+        "stokes": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "vcsel": {
+          "resonance_freq": 50000000000.0,
+          "damping": 0.7,
+          "rin_db_hz": -145.0,
+          "spectral_width_rms": 4e-10,
+          "wavelength": 8.5e-07
+        },
+        "vcsel_mode_groups": 4
+      }
+    },
+    {
+      "id": "el0",
+      "kind": "connector",
+      "params": {
+        "loss_db": 0.0,
+        "offset": 0.0,
+        "tilt": 0.0
+      }
+    },
+    {
+      "id": "el1",
+      "kind": "mmf",
+      "params": {
+        "attenuation_db_per_km": 3.5,
+        "extra_loss_db": 0.0,
+        "length": 50.0,
+        "type": "om4"
+      }
+    },
+    {
+      "id": "pin",
+      "kind": "pin",
+      "params": {
+        "detector_radius": null,
+        "noise_seed": "5933492509060628482",
+        "responsivity": 0.5,
+        "shot_noise": true
+      }
+    },
+    {
+      "id": "tia",
+      "kind": "tia",
+      "params": {
+        "noise_density": 1.5e-11,
+        "noise_seed": "5933492509060628482",
+        "thermal_noise": true,
+        "transimpedance": 1000.0
+      }
+    },
+    {
+      "id": "rxf",
+      "kind": "bessel_thomson",
+      "params": {
+        "enabled": true,
+        "f3db_rel": 0.5
+      }
+    },
+    {
+      "id": "ffe",
+      "kind": "ffe",
+      "params": {
+        "n_taps": 9
+      }
+    },
+    {
+      "id": "rx",
+      "kind": "receiver_output",
+      "params": {}
+    },
+    {
+      "id": "ana",
+      "kind": "pam4_analyzer",
+      "params": {}
+    },
+    {
+      "id": "eye",
+      "kind": "eye_diagram",
+      "params": {
+        "width": 300,
+        "height": 200
+      }
+    },
+    {
+      "id": "tq",
+      "kind": "tdecq",
+      "params": {
+        "ffe_taps": 9
+      }
+    }
+  ],
+  "wires": [
+    {
+      "from": "src.out",
+      "to": "drv.in"
+    },
+    {
+      "from": "drv.out",
+      "to": "vcsel.in"
+    },
+    {
+      "from": "vcsel.out",
+      "to": "el0.in"
+    },
+    {
+      "from": "el0.out",
+      "to": "el1.in"
+    },
+    {
+      "from": "el1.out",
+      "to": "pin.in"
+    },
+    {
+      "from": "pin.out",
+      "to": "tia.in"
+    },
+    {
+      "from": "tia.out",
+      "to": "rxf.in"
+    },
+    {
+      "from": "rxf.out",
+      "to": "ffe.in"
+    },
+    {
+      "from": "src.out",
+      "to": "ffe.ref"
+    },
+    {
+      "from": "ffe.out",
+      "to": "rx.in"
+    },
+    {
+      "from": "ffe.out",
+      "to": "ana.in"
+    },
+    {
+      "from": "src.out",
+      "to": "ana.ref"
+    },
+    {
+      "from": "ffe.out",
+      "to": "eye.in"
+    },
+    {
+      "from": "src.out",
+      "to": "eye.ref"
+    },
+    {
+      "from": "el1.out",
+      "to": "tq.in"
+    },
+    {
+      "from": "src.out",
+      "to": "tq.ref"
+    }
+  ],
+  "layout": {
+    "example": {
+      "label": "200G per lane, 106 GBd (preview, not validated)",
+      "note": "106.25 GBd PAM-4, 50 m OM4, 50 GHz VCSEL, 9-tap FFE; not validated",
+      "describes": "A 200 Gb/s-per-lane multimode lane: 106.25 GBd PAM-4, 850 nm VCSEL, 50 m OM4. No IEEE multimode PMD at this rate is referenced here; the symbol rate is that of 200 Gb/s-per-lane Ethernet (802.3dj, single-mode and electrical), the other values are assumptions.",
+      "from_standard": [
+        "symbol rate 106.25 GBd PAM-4 (as in 802.3dj)"
+      ],
+      "lightstone_defaults": [
+        "assumed: VCSEL resonance 50 GHz, RIN -145 dB/Hz",
+        "assumed: 50 m OM4, 9-tap link FFE, TDECQ with 9 taps",
+        "receiver noise as in the reference link"
+      ],
+      "validated": "No. Nothing at 106 GBd has been compared with a standard or a measurement. Use it to explore, not to predict."
+    }
+  }
+}

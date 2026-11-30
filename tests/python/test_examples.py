@@ -61,3 +61,12 @@ def test_large_seeds_survive_javascript():
                 n["params"][k] = int(float(n["params"][k]))  # what JSON.parse did before
     c = lightstone.Graph(rounded).run().receiver().signal
     assert not (a == c).all()
+
+
+@pytest.mark.parametrize("name", ["100g-sr-lane.json", "25g-sr-nrz.json", "200g-lane-preview.json"])
+def test_link_type_examples_document_source_and_validation(name):
+    ex = load(name)["layout"]["example"]
+    for k in ("label", "note", "describes", "from_standard", "lightstone_defaults", "validated"):
+        assert ex.get(k), (name, k)
+    if "preview" in name:
+        assert "not validated" in ex["label"] and ex["validated"].startswith("No")

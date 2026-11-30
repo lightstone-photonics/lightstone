@@ -565,6 +565,16 @@ check((await badgeOf('src')) === 'PAM-4 (SSPRQ, unverified)' && /^SER \d/.test(a
   `SSPRQ from the pattern selector: ${await badgeOf('src')}, ${await readout('ana')} (${ssSt})`);
 check((await page.textContent('.message')).includes('65535 symbols'), 'SSPRQ sets the grid length');
 
+// Link-type examples: 100G SR lane with TDECQ (9-tap reference equalizer) and its source card.
+before = await status();
+await page.click('button.menubtn');
+check((await page.locator('.dropdown button:has-text("200G per lane, 106 GBd (preview, not validated)")').count()) === 1, 'menu lists the link-type examples, the 200G one marked not validated');
+await page.click('.dropdown button:has-text("100G SR lane (802.3db)")');
+await computed(before);
+await page.waitForFunction(() => document.querySelectorAll('.svelte-flow__node-component').length === 13, null, { timeout: 30000 });
+check(/^TDECQ \d/.test(await readout('tq')) && (await page.textContent('.inspector')).includes('V14b'),
+  `100G SR example: ${await readout('tq')} dB, source and validation shown in the graph panel`);
+
 console.log('errors:', errors.length ? errors : 'none');
 await browser.close();
 server.close();

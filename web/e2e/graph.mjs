@@ -590,6 +590,15 @@ await page.fill('.dropdown.settings input[aria-label="Symbol rate in GBd"]', '26
 await page.press('.dropdown.settings input[aria-label="Symbol rate in GBd"]', 'Enter');
 await computed(before);
 check((await page.textContent('.dropdown.settings')).includes('53.125 Gb/s PAM-4'), 'typed symbol rate 26.5625 GBd = 53.125 Gb/s PAM-4');
+check(await page.inputValue('.dropdown.settings input[aria-label="Symbol rate in GBd"]') === '26.5625',
+  'symbol rate shown with a decimal point, not the browser locale comma');
+before = await status();
+await page.fill('.dropdown.settings input[aria-label="Symbol rate in GBd"]', '25,78125');
+await page.press('.dropdown.settings input[aria-label="Symbol rate in GBd"]', 'Enter');
+await computed(before);
+check(await page.inputValue('.dropdown.settings input[aria-label="Symbol rate in GBd"]') === '25.78125'
+  && (await page.textContent('.dropdown.settings')).includes('51.5625 Gb/s'),
+  'a typed comma (25,78125) is accepted and shown as 25.78125');
 await page.click('.dropdown.settings button:text("Close")');
 
 console.log('errors:', errors.length ? errors : 'none');

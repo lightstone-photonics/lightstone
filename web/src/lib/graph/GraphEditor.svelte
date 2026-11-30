@@ -20,7 +20,7 @@
   import sr25Example from '../../../../examples/graphs/25g-sr-nrz.json';
   import g200Example from '../../../../examples/graphs/200g-lane-preview.json';
   import { canvasPNG, svgFile, svgPNG, safe } from './export.js';
-  import { get, set as setPath } from '../params.js';
+  import { get, set as setPath, parseNum } from '../params.js';
   import { GROUPS, LABEL, DOC, SPECS, SWITCHES, ZONES, ZONE_OF, MMF_TYPES, PALETTE_LABEL, badge, display, trace, isFiberPhysics, liveValues, connects, domain, portText, portKind } from './catalog.js';
   import {
     addNode, autoLayout, autoWire, connect, connectionProblem, disconnect, emptyGraph,
@@ -712,8 +712,8 @@
           <p class="mhead">Simulation settings (whole graph)</p>
           <label class="row">Symbol rate
             <span class="baud">
-              <input type="number" min="0.1" max="400" step="any" value={(graph.settings.baud ?? 53.125e9) / 1e9} aria-label="Symbol rate in GBd"
-                onchange={(e) => { const v = Number(e.currentTarget.value); if (v > 0) setSetting('baud', v * 1e9); }} /> GBd
+              <input type="text" inputmode="decimal" value={String((graph.settings.baud ?? 53.125e9) / 1e9)} aria-label="Symbol rate in GBd"
+                onchange={(e) => { const v = parseNum(e.currentTarget.value); if (v > 0 && v <= 400) { setSetting('baud', v * 1e9); e.currentTarget.value = String(v); } else e.currentTarget.value = String((graph.settings.baud ?? 53.125e9) / 1e9); }} /> GBd
             </span>
           </label>
           <p class="hint">= {bitRate()} line rate. Driver, receive filter, analyzers and TDECQ follow it; the VCSEL bandwidth (in GHz) does not.</p>
@@ -876,8 +876,8 @@
               onchange={(e) => setSwitch('clip', e.currentTarget.checked ? [0.3, 0.6] : null)} /> Output clipping (makes the TIA nonlinear)</label>
             {#if node.params.clip}
               <div class="pair">
-                <label>low [V] <input type="number" step="0.01" value={node.params.clip[0]} onchange={(e) => setSwitch('clip', [Number(e.currentTarget.value), node.params.clip[1]])} /></label>
-                <label>high [V] <input type="number" step="0.01" value={node.params.clip[1]} onchange={(e) => setSwitch('clip', [node.params.clip[0], Number(e.currentTarget.value)])} /></label>
+                <label>low [V] <input type="text" inputmode="decimal" value={String(node.params.clip[0])} onchange={(e) => { const v = parseNum(e.currentTarget.value); if (isFinite(v)) { setSwitch('clip', [v, node.params.clip[1]]); e.currentTarget.value = String(v); } else e.currentTarget.value = String(node.params.clip[0]); }} /></label>
+                <label>high [V] <input type="text" inputmode="decimal" value={String(node.params.clip[1])} onchange={(e) => { const v = parseNum(e.currentTarget.value); if (isFinite(v)) { setSwitch('clip', [node.params.clip[0], v]); e.currentTarget.value = String(v); } else e.currentTarget.value = String(node.params.clip[1]); }} /></label>
               </div>
             {/if}
           {/if}

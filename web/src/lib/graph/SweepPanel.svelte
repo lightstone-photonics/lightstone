@@ -1,4 +1,5 @@
 <script>
+  import { parseNum } from '../params.js';
   import Plot from '../Plot.svelte';
   import { LABEL, SPECS } from './catalog.js';
   import { get } from '../params.js';
@@ -123,8 +124,8 @@
         <input type="text" bind:value={path} placeholder="e.g. loss_db" aria-label="Parameter path (SI units)" />
       {/if}
     </label>
-    <label>From <input name="from" type="number" step="any" bind:value={start} /></label>
-    <label>To <input name="to" type="number" step="any" bind:value={stop} /></label>
+    <label>From <input name="from" type="text" inputmode="decimal" value={String(start)} onchange={(e) => { const v = parseNum(e.currentTarget.value); if (isFinite(v)) { start = v; e.currentTarget.value = String(v); } else e.currentTarget.value = String(start); }} /></label>
+    <label>To <input name="to" type="text" inputmode="decimal" value={String(stop)} onchange={(e) => { const v = parseNum(e.currentTarget.value); if (isFinite(v)) { stop = v; e.currentTarget.value = String(v); } else e.currentTarget.value = String(stop); }} /></label>
     <label>Points <input name="points" type="number" min="1" max="200" bind:value={points} /></label>
     <label class="chk"><input type="checkbox" bind:checked={log} /> log steps</label>
     <label class="chk"><input type="checkbox" bind:checked={withEyes} /> record eyes</label>

@@ -1,6 +1,6 @@
 {
   "settings": {
-    "baud": 106250000000.0,
+    "baud": 106250000000,
     "sps": 8,
     "pattern_periods": 1,
     "pattern_length": 8191,
@@ -22,35 +22,35 @@
       "id": "drv",
       "kind": "driver",
       "params": {
-        "cdr_corner": 4000000.0,
-        "dcd": 0.0,
-        "rj_rms": 0.0,
+        "cdr_corner": 4000000,
+        "dcd": 0,
+        "rj_rms": 0,
         "seed": "5355905856850362371",
-        "sj_amplitude": 0.0,
-        "sj_frequency": 100000000.0
+        "sj_amplitude": 0,
+        "sj_frequency": 100000000
       }
     },
     {
       "id": "vcsel",
       "kind": "vcsel",
       "params": {
-        "beam_radius": 4e-06,
-        "er_db": 4.0,
-        "p_avg_dbm": 0.0,
+        "beam_radius": 0.000004,
+        "er_db": 4,
+        "p_avg_dbm": 0,
         "rin_enabled": true,
         "seed": "8383450706350178305",
         "stokes": [
-          1.0,
-          0.0,
-          0.0,
-          0.0
+          1,
+          0,
+          0,
+          0
         ],
         "vcsel": {
-          "resonance_freq": 50000000000.0,
+          "resonance_freq": 50000000000,
           "damping": 0.7,
-          "rin_db_hz": -145.0,
+          "rin_db_hz": -145,
           "spectral_width_rms": 4e-10,
-          "wavelength": 8.5e-07
+          "wavelength": 8.5e-7
         },
         "vcsel_mode_groups": 4
       }
@@ -59,9 +59,9 @@
       "id": "el0",
       "kind": "connector",
       "params": {
-        "loss_db": 0.0,
-        "offset": 0.0,
-        "tilt": 0.0
+        "loss_db": 0,
+        "offset": 0,
+        "tilt": 0
       }
     },
     {
@@ -69,8 +69,8 @@
       "kind": "mmf",
       "params": {
         "attenuation_db_per_km": 3.5,
-        "extra_loss_db": 0.0,
-        "length": 50.0,
+        "extra_loss_db": 0,
+        "length": 50,
         "type": "om4"
       }
     },
@@ -91,7 +91,7 @@
         "noise_density": 1.5e-11,
         "noise_seed": "5933492509060628482",
         "thermal_noise": true,
-        "transimpedance": 1000.0
+        "transimpedance": 1000
       }
     },
     {
@@ -215,6 +215,132 @@
         "receiver noise as in the reference link"
       ],
       "validated": "No. Nothing at 106 GBd has been compared with a standard or a measurement. Use it to explore, not to predict."
+    },
+    "positions": {
+      "src": [
+        10,
+        -1
+      ],
+      "drv": [
+        280,
+        -1
+      ],
+      "vcsel": [
+        560,
+        0
+      ],
+      "el0": [
+        840,
+        0
+      ],
+      "el1": [
+        1120,
+        0
+      ],
+      "pin": [
+        0,
+        180
+      ],
+      "tia": [
+        280,
+        180
+      ],
+      "rxf": [
+        560,
+        180
+      ],
+      "ffe": [
+        866,
+        180
+      ],
+      "rx": [
+        1139,
+        183
+      ],
+      "ana": [
+        1431,
+        226
+      ],
+      "eye": [
+        1432,
+        414
+      ],
+      "tq": [
+        1428,
+        -23
+      ],
+      "frame:frame1": [
+        -12,
+        -30
+      ],
+      "frame:frame2": [
+        828,
+        -30
+      ],
+      "frame:frame3": [
+        -12,
+        150
+      ],
+      "frame:frame4": [
+        835,
+        150
+      ],
+      "frame:frame5": [
+        1406,
+        -54
+      ]
+    },
+    "frames": [
+      {
+        "id": "frame1",
+        "label": "Transmitter",
+        "x": -12,
+        "y": -30,
+        "w": 834,
+        "h": 102
+      },
+      {
+        "id": "frame2",
+        "label": "Channel",
+        "x": 828,
+        "y": -30,
+        "w": 554,
+        "h": 102
+      },
+      {
+        "id": "frame3",
+        "label": "Receiver front end",
+        "x": -12,
+        "y": 150,
+        "w": 834,
+        "h": 102
+      },
+      {
+        "id": "frame4",
+        "label": "Data recovery",
+        "x": 835,
+        "y": 150,
+        "w": 522,
+        "h": 104
+      },
+      {
+        "id": "frame5",
+        "label": "Analyzer",
+        "x": 1406,
+        "y": -54,
+        "w": 312,
+        "h": 697
+      }
+    ],
+    "sizes": {
+      "ana": [
+        259,
+        166
+      ],
+      "tq": [
+        249,
+        141
+      ]
     }
   }
 }

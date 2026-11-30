@@ -1,6 +1,6 @@
 {
   "settings": {
-    "baud": 25781250000.0,
+    "baud": 25781250000,
     "sps": 8,
     "pattern_periods": 1,
     "pattern_length": 8191,
@@ -22,35 +22,35 @@
       "id": "drv",
       "kind": "driver",
       "params": {
-        "cdr_corner": 4000000.0,
-        "dcd": 0.0,
-        "rj_rms": 0.0,
+        "cdr_corner": 4000000,
+        "dcd": 0,
+        "rj_rms": 0,
         "seed": "5355905856850362371",
-        "sj_amplitude": 0.0,
-        "sj_frequency": 100000000.0
+        "sj_amplitude": 0,
+        "sj_frequency": 100000000
       }
     },
     {
       "id": "vcsel",
       "kind": "vcsel",
       "params": {
-        "beam_radius": 4e-06,
-        "er_db": 4.0,
-        "p_avg_dbm": 0.0,
+        "beam_radius": 0.000004,
+        "er_db": 4,
+        "p_avg_dbm": 0,
         "rin_enabled": true,
         "seed": "8383450706350178305",
         "stokes": [
-          1.0,
-          0.0,
-          0.0,
-          0.0
+          1,
+          0,
+          0,
+          0
         ],
         "vcsel": {
           "damping": 0.7,
-          "resonance_freq": 28000000000.0,
-          "rin_db_hz": -140.0,
+          "resonance_freq": 28000000000,
+          "rin_db_hz": -140,
           "spectral_width_rms": 4e-10,
-          "wavelength": 8.5e-07
+          "wavelength": 8.5e-7
         },
         "vcsel_mode_groups": 4
       }
@@ -59,9 +59,9 @@
       "id": "el0",
       "kind": "connector",
       "params": {
-        "loss_db": 0.0,
-        "offset": 0.0,
-        "tilt": 0.0
+        "loss_db": 0,
+        "offset": 0,
+        "tilt": 0
       }
     },
     {
@@ -69,8 +69,8 @@
       "kind": "mmf",
       "params": {
         "attenuation_db_per_km": 3.5,
-        "extra_loss_db": 0.0,
-        "length": 100.0,
+        "extra_loss_db": 0,
+        "length": 100,
         "type": "om4"
       }
     },
@@ -91,7 +91,7 @@
         "noise_density": 1.5e-11,
         "noise_seed": "5933492509060628482",
         "thermal_noise": true,
-        "transimpedance": 1000.0
+        "transimpedance": 1000
       }
     },
     {
@@ -186,6 +186,120 @@
         "no FFE"
       ],
       "validated": "Partly: the NRZ path is validated against the IEEE 802.3ae 10G link model at 10.3125 GBd (V14a, V14c, V16b), not at 25.78 GBd. 25GBASE-SR uses RS(528,514) FEC; no FEC margin is shown for NRZ."
+    },
+    "positions": {
+      "src": [
+        10,
+        2
+      ],
+      "drv": [
+        283,
+        1
+      ],
+      "vcsel": [
+        560,
+        0
+      ],
+      "el0": [
+        840,
+        0
+      ],
+      "el1": [
+        1120,
+        0
+      ],
+      "pin": [
+        0,
+        180
+      ],
+      "tia": [
+        280,
+        180
+      ],
+      "rxf": [
+        560,
+        180
+      ],
+      "rx": [
+        840,
+        180
+      ],
+      "ana": [
+        840,
+        320
+      ],
+      "eye": [
+        840,
+        480
+      ],
+      "frame:frame1": [
+        -12,
+        -30
+      ],
+      "frame:frame2": [
+        828,
+        -30
+      ],
+      "frame:frame3": [
+        -12,
+        150
+      ],
+      "frame:frame4": [
+        828,
+        150
+      ],
+      "frame:frame5": [
+        827,
+        291
+      ]
+    },
+    "frames": [
+      {
+        "id": "frame1",
+        "label": "Transmitter",
+        "x": -12,
+        "y": -30,
+        "w": 834,
+        "h": 102
+      },
+      {
+        "id": "frame2",
+        "label": "Channel",
+        "x": 828,
+        "y": -30,
+        "w": 554,
+        "h": 102
+      },
+      {
+        "id": "frame3",
+        "label": "Receiver front end",
+        "x": -12,
+        "y": 150,
+        "w": 834,
+        "h": 102
+      },
+      {
+        "id": "frame4",
+        "label": "Data recovery",
+        "x": 828,
+        "y": 150,
+        "w": 272,
+        "h": 121
+      },
+      {
+        "id": "frame5",
+        "label": "Analyzer",
+        "x": 827,
+        "y": 291,
+        "w": 282,
+        "h": 413
+      }
+    ],
+    "sizes": {
+      "ana": [
+        252,
+        142
+      ]
     }
   }
 }

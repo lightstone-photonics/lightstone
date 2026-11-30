@@ -28,7 +28,10 @@ def finish(g, name, example, tdecq_taps=None):
     if tdecq_taps:
         g.add("tq", "tdecq", ffe_taps=tdecq_taps).wire("el1", "tq").wire("src", "tq.ref")
     cfg = g.config
-    cfg["layout"] = {"example": example}
+    # Keep node positions and sizes arranged in the editor; only the example block is regenerated.
+    path = OUT / f"{name}.json"
+    old = json.loads(path.read_text()).get("layout", {}) if path.exists() else {}
+    cfg["layout"] = {**{k: v for k, v in old.items() if k != "example"}, "example": example}
     g = lightstone.Graph(cfg).run()
     a = g.report("ana")
     t = g.report("tq")["tdecq_db"] if tdecq_taps else None

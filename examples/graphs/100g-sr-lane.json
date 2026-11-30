@@ -1,6 +1,6 @@
 {
   "settings": {
-    "baud": 53125000000.0,
+    "baud": 53125000000,
     "sps": 8,
     "pattern_periods": 1,
     "pattern_length": 8191,
@@ -22,35 +22,35 @@
       "id": "drv",
       "kind": "driver",
       "params": {
-        "cdr_corner": 4000000.0,
-        "dcd": 0.0,
-        "rj_rms": 0.0,
+        "cdr_corner": 4000000,
+        "dcd": 0,
+        "rj_rms": 0,
         "seed": "5355905856850362371",
-        "sj_amplitude": 0.0,
-        "sj_frequency": 100000000.0
+        "sj_amplitude": 0,
+        "sj_frequency": 100000000
       }
     },
     {
       "id": "vcsel",
       "kind": "vcsel",
       "params": {
-        "beam_radius": 4e-06,
-        "er_db": 4.0,
-        "p_avg_dbm": 0.0,
+        "beam_radius": 0.000004,
+        "er_db": 4,
+        "p_avg_dbm": 0,
         "rin_enabled": true,
         "seed": "8383450706350178305",
         "stokes": [
-          1.0,
-          0.0,
-          0.0,
-          0.0
+          1,
+          0,
+          0,
+          0
         ],
         "vcsel": {
           "damping": 0.7,
-          "resonance_freq": 28000000000.0,
-          "rin_db_hz": -140.0,
+          "resonance_freq": 28000000000,
+          "rin_db_hz": -140,
           "spectral_width_rms": 4e-10,
-          "wavelength": 8.5e-07
+          "wavelength": 8.5e-7
         },
         "vcsel_mode_groups": 4
       }
@@ -59,9 +59,9 @@
       "id": "el0",
       "kind": "connector",
       "params": {
-        "loss_db": 0.0,
-        "offset": 0.0,
-        "tilt": 0.0
+        "loss_db": 0,
+        "offset": 0,
+        "tilt": 0
       }
     },
     {
@@ -69,8 +69,8 @@
       "kind": "mmf",
       "params": {
         "attenuation_db_per_km": 3.5,
-        "extra_loss_db": 0.0,
-        "length": 100.0,
+        "extra_loss_db": 0,
+        "length": 100,
         "type": "om4"
       }
     },
@@ -91,7 +91,7 @@
         "noise_density": 1.5e-11,
         "noise_seed": "5933492509060628482",
         "thermal_noise": true,
-        "transimpedance": 1000.0
+        "transimpedance": 1000
       }
     },
     {
@@ -218,6 +218,136 @@
         "OM4 preset (minimum EMB 4700 MHz km at 850 nm)"
       ],
       "validated": "Yes: V14b compares TDECQ at 53.125 GBd over worst-case OM4 with the 802.3db fiber emulation (within 0.15 dB with matched dispersion), V19 the TDECQ method. docs/validation.md."
+    },
+    "positions": {
+      "src": [
+        23,
+        1
+      ],
+      "drv": [
+        279,
+        1
+      ],
+      "vcsel": [
+        560,
+        0
+      ],
+      "el0": [
+        840,
+        0
+      ],
+      "el1": [
+        1120,
+        0
+      ],
+      "pin": [
+        -2,
+        181
+      ],
+      "tia": [
+        278,
+        181
+      ],
+      "rxf": [
+        558,
+        181
+      ],
+      "ffe": [
+        838,
+        181
+      ],
+      "rx": [
+        1118,
+        181
+      ],
+      "ana": [
+        1442,
+        273
+      ],
+      "eye": [
+        1446,
+        461
+      ],
+      "tq": [
+        1444,
+        8
+      ],
+      "frame:frame1": [
+        -12,
+        -30
+      ],
+      "frame:frame2": [
+        828,
+        -30
+      ],
+      "frame:frame3": [
+        -12,
+        150
+      ],
+      "frame:frame4": [
+        829,
+        151
+      ],
+      "frame:frame5": [
+        1408,
+        -30
+      ]
+    },
+    "frames": [
+      {
+        "id": "frame1",
+        "label": "Transmitter",
+        "x": -12,
+        "y": -30,
+        "w": 834,
+        "h": 102
+      },
+      {
+        "id": "frame2",
+        "label": "Channel",
+        "x": 828,
+        "y": -30,
+        "w": 554,
+        "h": 102
+      },
+      {
+        "id": "frame3",
+        "label": "Receiver front end",
+        "x": -12,
+        "y": 150,
+        "w": 834,
+        "h": 102
+      },
+      {
+        "id": "frame4",
+        "label": "Data recovery",
+        "x": 829,
+        "y": 151,
+        "w": 551,
+        "h": 106
+      },
+      {
+        "id": "frame5",
+        "label": "Anaylzer",
+        "x": 1408,
+        "y": -30,
+        "w": 386,
+        "h": 791
+      }
+    ],
+    "sizes": {
+      "ana": [
+        298,
+        170
+      ],
+      "eye": [
+        304,
+        257
+      ],
+      "tq": [
+        194,
+        158
+      ]
     }
   }
 }

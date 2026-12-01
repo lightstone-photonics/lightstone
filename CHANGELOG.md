@@ -1,0 +1,47 @@
+# Changelog
+
+All notable changes to Lightstone. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/) (before 1.0, a minor version may change the graph format or the Python API).
+
+The version covers the Rust crates, the Python package [`lightstone`](https://pypi.org/project/lightstone/) and the browser editor.
+
+## [Unreleased]
+
+### Added
+
+- **Measured waveforms:** `lightstone.read_waveform` / `measured_waveform` load a scope capture (CSV, text or `.npy`) and compute TDECQ and eye metrics with the same code as the simulation ([`docs/measured-data.md`](docs/measured-data.md)).
+- **TDECQ equalizer taps:** option `ffe_taps` (odd, 1–15, default 5; 1 = no equalizer).
+- **SSPRQ test pattern** (65535 symbols). Marked *unverified*: not yet checked against the standard's symbol list.
+- **Link-type example graphs** ([`docs/examples.md`](docs/examples.md)): 100G SR lane at 53.125 GBd PAM-4 (802.3db), 25GBASE-SR at 25.78125 GBd NRZ (802.3by), and a 200G-per-lane preview at 106.25 GBd (*not validated*; only the symbol rate is from 802.3dj). Each example lists what comes from the standard, what is a Lightstone assumption, and what is validated.
+- **Editor:**
+  - Settings popover next to Run: symbol rate in GBd with presets (10.3125 to 106.25 GBd), line rate, samples per UI, pattern periods, mode resolution, signal level, seed; warns when a VCSEL is too slow for the symbol rate.
+  - Start page with the PAM-4 example, eye diagram and analyzer.
+  - Port signal types (optical, electrical, data) on the nodes and in the inspector.
+  - GitHub link in the header.
+  - Phone layout: compact toolbar, palette behind "+ Add", full-width canvas, inspector below the canvas.
+
+### Changed
+
+- Noise seeds above 2^53 − 1 are stored as strings in graph JSON, so the browser keeps them exactly and reproduces the Python noise. Numbers, decimal strings and hex strings are accepted on input.
+- Decimal inputs in the editor always show "." as decimal point, independent of the browser language; a typed "," is accepted.
+- Taller canvas and inspector in the editor.
+- `scripts/make_examples.py` keeps the node layout of existing example graphs.
+
+### Fixed
+
+- Formulas in the model documents that GitHub's math renderer showed as raw text (`\thickspace`, `\{`, `\,` and similar).
+- Flaky browser test that counted nodes before the canvas had loaded the graph.
+
+## [0.1.0] – 2026-11-19
+
+First public release.
+
+- Component graph engine in Rust with Python bindings (PyO3) and a browser editor (Svelte, WebAssembly). A graph saved in the browser runs unchanged in Python and vice versa.
+- Components: PRBS/PAM-4/NRZ source, driver with jitter (RJ, DCD, SJ, clock recovery), VCSEL (modulation response with resonance and damping, RIN, mode-field launch), connector with launch offset and tilt, OM3/OM4/OM5 and custom multimode fiber (LP mode solver on the index profile), attenuator, splitter, combiner, probe, WDM mux/demux, bandpass filter, PIN photodiode, TIA, Bessel–Thomson filter, FFE, receiver output.
+- Analysis: PAM-4/NRZ analyzer with semi-analytic SER and BER, eye diagram, TDECQ (IEEE method, MMSE taps), power meter, optical and electrical spectrum.
+- Custom components in Python or Rust.
+- Validation against IEEE 802.3 material and analytic results, V1–V19 ([`docs/validation.md`](docs/validation.md)).
+- Editor: runs, parameter sweeps, undo/redo, frames, examples (reference link, SWDM4), export as JSON, CSV, PNG and SVG.
+- Wheels for Linux, macOS and Windows on PyPI. License MIT OR Apache-2.0.
+
+[Unreleased]: https://github.com/lightstone-photonics/lightstone/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/lightstone-photonics/lightstone/releases/tag/v0.1.0

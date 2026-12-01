@@ -11,6 +11,10 @@ body {
   /* Full width; the system view limits itself (.narrow in App.svelte). */
 }
 
+@media (max-width: 700px) {
+  body { padding: 0.5rem 0.6rem 1.5rem; }
+}
+
 a {
   color: #8cc8ff;
 }

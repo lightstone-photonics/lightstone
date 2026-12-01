@@ -62,6 +62,20 @@
   let fileInput;
   let menuOpen = $state(false);
   let settingsOpen = $state(false);
+  // Phone layout (CSS breakpoint 700 px): palette behind "+ Add", inspector below the canvas.
+  const PHONE = '(max-width: 700px)';
+  let phone = $state(typeof window !== 'undefined' && window.matchMedia(PHONE).matches);
+  $effect(() => {
+    const mq = window.matchMedia(PHONE);
+    const on = () => (phone = mq.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  });
+  let paletteOpen = $state(false);
+  let inspectorEl;
+  let canvasEl;
+  /** On a phone the inspector is below the canvas: bring it into view after tapping a node. */
+  const showInspector = () => phone && requestAnimationFrame(() => inspectorEl?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   /** Common symbol rates [Bd] with the PMD family they belong to. */
   const BAUD_PRESETS = [
     [10.3125e9, '10GBASE-SR (NRZ)'], [25.78125e9, '25GBASE-SR (NRZ)'], [26.5625e9, '50G per lane PAM-4 (802.3cd, cm)'],
@@ -700,10 +714,11 @@
     <button type="button" onclick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)" aria-label="Undo">↶ Undo</button>
     <button type="button" onclick={redo} disabled={!canRedo} title="Redo (Ctrl+Shift+Z / Ctrl+Y)" aria-label="Redo">↷ Redo</button>
     <span class="sepv" aria-hidden="true"></span>
-    <button type="button" onclick={relayout}>Auto layout</button>
-    <button type="button" onclick={frameAround} title="Frame the selected nodes (shift-click or drag a box to select several)">+ Frame</button>
-    <button type="button" onclick={zoneFramesNow} title="Replace the frames with the system-view zones">Zone frames</button>
+    <button type="button" class="desk" onclick={relayout}>Auto layout</button>
+    <button type="button" class="desk" onclick={frameAround} title="Frame the selected nodes (shift-click or drag a box to select several)">+ Frame</button>
+    <button type="button" class="desk" onclick={zoneFramesNow} title="Replace the frames with the system-view zones">Zone frames</button>
     <span class="sepv" aria-hidden="true"></span>
+    <button type="button" class="addbtn" aria-expanded={paletteOpen} aria-controls="palette" onclick={() => (paletteOpen = !paletteOpen)}>{paletteOpen ? '✕ Close' : '+ Add'}</button>
     <button type="button" class="run" onclick={record} title="Simulate and add the result to the run list">▶ Run</button>
     <div class="menu settings-menu">
       <button type="button" class="menubtn setbtn" aria-haspopup="dialog" aria-expanded={settingsOpen} onclick={() => (settingsOpen = !settingsOpen)}>⚙ Settings</button>
@@ -748,7 +763,7 @@
       {/if}
     </div>
     <label class="tl"><input type="checkbox" bind:checked={live} onchange={() => live && stale && run()} /> Live update</label>
-    <label class="tl"><input type="checkbox" bind:checked={withData} /> Record eyes and waveforms</label>
+    <label class="tl desk"><input type="checkbox" bind:checked={withData} /> Record eyes and waveforms</label>
   </div>
   {#if message}<p class="message" role="status">{message}
     {#if undoConvert && message.startsWith('Converted the')}
@@ -759,13 +774,13 @@
     {/if}</p>{/if}
 
   <div class="cols" style="--insp: {inspW}px">
-    <nav class="palette" aria-label="Component palette">
-      <p class="hint">Click to add{selected ? ` after “${selected}”` : ''}.</p>
+    <nav class="palette" class:open={paletteOpen} id="palette" aria-label="Component palette">
+      <p class="hint">{phone ? 'Tap' : 'Click'} to add{selected ? ` after “${selected}”` : ''}.</p>
       {#each GROUPS as grp}
         <h3>{grp.name}</h3>
         {#each grp.kinds as k}
           {#if kindInfo[k]}
-            <button type="button" class="pal" onclick={() => add(k)} aria-label="Add {LABEL[k]}">
+            <button type="button" class="pal" onclick={() => { add(k); if (phone) paletteOpen = false; }} aria-label="Add {LABEL[k]}">
               <GraphSymbol kind={k} />{PALETTE_LABEL[k] ?? LABEL[k]}
             </button>
           {/if}
@@ -776,7 +791,7 @@
       </p>
     </nav>
 
-    <section class="canvas" aria-label="Graph canvas. Drag from an output port (right) to an input port (left) to wire. Delete removes the selection.">
+    <section class="canvas" bind:this={canvasEl} aria-label="Graph canvas. Drag from an output port (right) to an input port (left) to wire. Delete removes the selection.">
       {#key view}
         <SvelteFlow
           bind:nodes
@@ -792,7 +807,7 @@
           {onnodedragstop}
           {onnodedragstart}
           {onnodedrag}
-          onnodeclick={({ node: n }) => (n.id.startsWith(FRAME) ? selectFrame(n.id.slice(FRAME.length)) : select(n.id))}
+          onnodeclick={({ node: n }) => { if (n.id.startsWith(FRAME)) selectFrame(n.id.slice(FRAME.length)); else select(n.id); showInspector(); }}
           elevateNodesOnSelect={false}
           onpaneclick={() => { selectedFrame = null; select(null); }}
           onedgepointerenter={wireEnter}
@@ -801,7 +816,7 @@
         >
           <Background gap={20} />
           <Controls />
-          <MiniMap pannable zoomable width={150} height={100} />
+          {#if !phone}<MiniMap pannable zoomable width={150} height={100} />{/if}
         </SvelteFlow>
       {/key}
       {#if wireTip}<div class="wiretip" role="tooltip" style="left: {wireTip.x}px; top: {wireTip.y}px">{wireTip.from}: {wireTip.text}</div>{/if}
@@ -811,7 +826,8 @@
     <!-- WAI-ARIA window splitter: a focusable separator is interactive (drag or arrow keys). -->
     <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
     <div class="split" role="separator" aria-orientation="vertical" aria-label="Resize the inspector" aria-valuenow={inspW} aria-valuemin="300" aria-valuemax="900" tabindex="0" onpointerdown={dragSplit} onkeydown={keySplit}></div>
-    <aside class="inspector" aria-label="Inspector">
+    <aside class="inspector" aria-label="Inspector" bind:this={inspectorEl}>
+      {#if phone}<button type="button" class="backgraph" onclick={() => canvasEl?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>↑ Back to the graph</button>{/if}
       {#if selectedFrame && frames(graph).find((f) => f.id === selectedFrame)}
         {@const f = frames(graph).find((x) => x.id === selectedFrame)}
         <div class="card">
@@ -1007,7 +1023,7 @@
             {#if ex.lightstone_defaults?.length}<p class="exk">Lightstone values / assumptions</p><ul class="exl">{#each ex.lightstone_defaults as x}<li>{x}</li>{/each}</ul>{/if}
             <p class="exk">Validated</p><p class="exdesc">{ex.validated}</p>
           {/if}
-          <p class="hint">Symbol rate {fmtBaud(graph.settings.baud)} ({bitRate()}), {graph.settings.sps ?? 16} samples/UI. Change them with <button type="button" class="linkbtn" onclick={() => (settingsOpen = true)}>⚙ Settings</button> in the toolbar.</p>
+          <p class="hint">Symbol rate {fmtBaud(graph.settings.baud)} ({bitRate()}), {graph.settings.sps ?? 16} samples/UI. Change them with <button type="button" class="linkbtn" onclick={(e) => { e.stopPropagation(); settingsOpen = true; if (phone) window.scrollTo({ top: 0, behavior: 'smooth' }); }}>⚙ Settings</button> in the toolbar.</p>
         </div>
       {/if}
 
@@ -1061,7 +1077,28 @@
   /* The row is as tall as the palette, at least the window minus the header: canvas and inspector
      fill it, so they end level with the palette, right above the Runs panel. */
   .cols { display: grid; grid-template-columns: 13rem minmax(0, 1fr) 8px var(--insp); gap: 0.5rem; align-items: stretch; }
-  @media (max-width: 1100px) { .cols { grid-template-columns: 10rem minmax(0, 1fr); } .inspector { grid-column: 1 / -1; height: auto; min-height: 0; max-height: 80vh; } .split { display: none; } }
+  @media (max-width: 1100px) { .cols { grid-template-columns: 10rem minmax(0, 1fr); } .cols .inspector { grid-column: 1 / -1; height: auto; min-height: 0; max-height: 80vh; } .split { display: none; } }
+  .addbtn, .backgraph { display: none; }
+  /* Phone: one column. Toolbar keeps the essentials, the palette opens with "+ Add", the canvas
+     leaves room above and below for scrolling the page, dropdowns span the screen width. */
+  @media (max-width: 700px) {
+    .toolbar { position: relative; gap: 0.3rem; }
+    .toolbar .desk, .toolbar .sepv { display: none; }
+    .toolbar button { padding: 0.35rem 0.6rem; font-size: 0.9rem; }
+    .addbtn { display: inline-block; }
+    .menu { position: static; }
+    .dropdown, .dropdown.settings { left: 0; right: 0; min-width: 0; max-height: 75vh; overflow-y: auto; }
+    .dropdown.settings .row { grid-template-columns: 8rem 1fr; }
+    .cols { grid-template-columns: minmax(0, 1fr); }
+    .palette { display: none; }
+    .palette.open { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: 0.25rem 0.4rem; align-content: start; }
+    .palette.open > .hint, .palette.open h3, .palette.open .legend { grid-column: 1 / -1; }
+    .palette.open .pal { margin: 0; padding: 0.3rem 0.4rem; }
+    .cols .canvas { min-height: 0; height: 62vh; height: 62svh; }
+    .cols .inspector { max-height: none; scroll-margin-top: 0.5rem; }
+    .backgraph { display: block; margin: 0 0 0.5rem auto; }
+    .cols .row { grid-template-columns: minmax(6.5rem, 40%) minmax(0, 1fr); }
+  }
   .split { cursor: col-resize; border-radius: 4px; background: #1a1f2c; }
   .split:hover, .split:focus-visible { background: #39425a; outline: none; }
   .run { background: #2d4a2a; border-color: #4f7d48; font-weight: 600; }

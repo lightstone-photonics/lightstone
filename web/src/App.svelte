@@ -54,6 +54,12 @@
   .gh:hover { color: #fff; border-color: #6c7896; background: #1d2333; }
   .gh:focus-visible { outline: 2px solid #f6a03a; outline-offset: 2px; }
   .loading { color: #8a93a8; }
+  @media (max-width: 700px) {
+    .top h1 { font-size: 1.2rem; gap: 0.4rem; }
+    .top h1 .logo { width: 30px; height: 30px; }
+    .top h1 span, .gh span { display: none; }
+    .top { margin-bottom: 0.4rem; }
+  }
   footer { font-size: 0.8rem; color: #8a93a8; margin-top: 1rem; }
   .skip { position: absolute; left: -9999px; }
   .skip:focus { left: 1rem; top: 1rem; background: #f6a03a; color: #000; padding: 0.3rem 0.6rem; }

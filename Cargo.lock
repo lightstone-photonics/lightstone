@@ -81,7 +81,7 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
 name = "lightstone-analysis"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libm",
  "lightstone-core",
@@ -93,7 +93,7 @@ dependencies = [
 
 [[package]]
 name = "lightstone-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "num-complex",
  "rustfft",
@@ -103,7 +103,7 @@ dependencies = [
 
 [[package]]
 name = "lightstone-py"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "lightstone-analysis",
  "lightstone-core",
@@ -116,7 +116,7 @@ dependencies = [
 
 [[package]]
 name = "lightstone-wasm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "js-sys",
  "lightstone-analysis",

@@ -6,6 +6,8 @@ The version covers the Rust crates, the Python package [`lightstone`](https://py
 
 ## [Unreleased]
 
+## [0.2.0] – 2026-12-03
+
 ### Added
 
 - **Measured waveforms:** `lightstone.read_waveform` / `measured_waveform` load a scope capture (CSV, text or `.npy`) and compute TDECQ and eye metrics with the same code as the simulation ([`docs/measured-data.md`](docs/measured-data.md)).
@@ -43,5 +45,6 @@ First public release.
 - Editor: runs, parameter sweeps, undo/redo, frames, examples (reference link, SWDM4), export as JSON, CSV, PNG and SVG.
 - Wheels for Linux, macOS and Windows on PyPI. License MIT OR Apache-2.0.
 
-[Unreleased]: https://github.com/lightstone-photonics/lightstone/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/lightstone-photonics/lightstone/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/lightstone-photonics/lightstone/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/lightstone-photonics/lightstone/releases/tag/v0.1.0

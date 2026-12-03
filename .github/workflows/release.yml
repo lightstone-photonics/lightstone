@@ -2,7 +2,8 @@ name: Release
 
 # Push a version tag (e.g. `git tag v0.1.0 && git push public v0.1.0`) to build the Python
 # package for Linux, macOS and Windows and publish it on PyPI. The version in the tag must match
-# `version` in crates/lightstone-py/pyproject.toml and Cargo.toml.
+# `version` in crates/lightstone-py/pyproject.toml and Cargo.toml, and `__version__` in
+# crates/lightstone-py/python/lightstone/__init__.py.
 #
 # Publishing uses PyPI Trusted Publishing (no token stored): on pypi.org the project is
 # configured with publisher GitHub, owner lightstone-photonics, repository lightstone,
@@ -21,8 +22,9 @@ jobs:
           tag="${GITHUB_REF_NAME#v}"
           py=$(grep -m1 '^version' crates/lightstone-py/pyproject.toml | cut -d'"' -f2)
           rs=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          echo "tag $tag, pyproject $py, Cargo $rs"
-          test "$tag" = "$py" && test "$tag" = "$rs"
+          init=$(grep -m1 '^__version__' crates/lightstone-py/python/lightstone/__init__.py | cut -d'"' -f2)
+          echo "tag $tag, pyproject $py, Cargo $rs, __version__ $init"
+          test "$tag" = "$py" && test "$tag" = "$rs" && test "$tag" = "$init"
 
   wheels:
     needs: check

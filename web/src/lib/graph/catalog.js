@@ -1,3 +1,4 @@
+import { CH_COLORS } from '../colormap.js';
 // Component catalog of the graph editor: palette groups, labels, model docs, parameter
 // sliders (paths into node params, SI values; display = SI / scale) and result summaries.
 
@@ -337,6 +338,7 @@ export function display(kind, params, r) {
         rows: [
           ['Signal', `${si(r.signal_rms, r.unit === '1' ? '' : r.unit)} rms`],
           ['Noise', `${si(r.noise_rms, r.unit === '1' ? '' : r.unit)} rms`],
+          ...(r.transfer ?? []).map((t, j) => [`CH${j + 2}/CH1`, t.f3db ? `−3 dB ${si(t.f3db, 'Hz')}` : `${fmt(t.gain_lf_db, 1)} dB`]),
           ['RBW', si(r.rbw, 'Hz')],
         ],
       };
@@ -370,13 +372,16 @@ export function trace(kind, r) {
     };
   }
   if (kind === 'electrical_spectrum_analyzer' && r.signal_db?.length) {
-    const all = [...r.signal_db, ...r.noise_db].filter(isFinite);
+    // CH1 signal and noise (dim); further channels: their signal in the channel colour.
+    const ch = r.channels ?? [];
+    const sig = [r.signal_db, ...ch.slice(1).map((c) => c.signal_db)];
+    const all = [...sig.flat(), ...r.noise_db].filter(isFinite);
     const top = Math.ceil(Math.max(...all) / 10) * 10;
     return {
       x: r.frequency,
-      traces: [{ y: r.signal_db, color: '#6cb6ff' }, { y: r.noise_db, color: '#8b94a7' }],
+      traces: [{ y: r.noise_db, color: CH_COLORS[0], dim: true }, ...sig.map((y, i) => ({ y, color: CH_COLORS[i] }))],
       range: [top - 80, top],
-      xlabel: `0–${(r.frequency.at(-1) / 1e9).toFixed(0)} GHz · signal / noise · 20 dB/div`,
+      xlabel: `0–${(r.frequency.at(-1) / 1e9).toFixed(0)} GHz · 10 dB/div · ${sig.length > 1 ? `${sig.length} ch` : 'signal / noise'}`,
     };
   }
   return null;

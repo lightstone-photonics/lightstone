@@ -84,6 +84,93 @@ fn esa_integrates_to_signal_and_noise_power() {
     assert!((drop - 3.0103).abs() < 0.01, "{drop}");
 }
 
+/// Two channels across the receive filter (TIA output → Bessel–Thomson output): the
+/// transfer function CH2/CH1 is the filter's own H(f) (`eq:esa-transfer`), and CH1 alone
+/// gives the same report as a single-channel analyzer.
+#[test]
+fn esa_transfer_function_of_the_receive_filter() {
+    let mut g = lane_graph(&lane(), Resolution::Mode, Level::Power);
+    g.node("esa1", "electrical_spectrum_analyzer", json!({}))
+        .wire("tia.out", "esa1.in");
+    g.node(
+        "esa",
+        "electrical_spectrum_analyzer",
+        json!({ "channels": 2 }),
+    )
+    .wire("tia.out", "esa.in")
+    .wire("rxf.out", "esa.in2");
+    let mut e = GraphEngine::with_registry(g, nodes::registry());
+    e.run().unwrap();
+    let one = data(&e, "esa1");
+    let v = data(&e, "esa");
+    for k in [
+        "signal_db",
+        "noise_db",
+        "signal_rms",
+        "noise_rms",
+        "snr_db",
+        "dc",
+        "frequency",
+    ] {
+        assert_eq!(v[k], one[k], "{k}");
+    }
+    assert_eq!(v["channels"].as_array().unwrap().len(), 2);
+    let t = &v["transfer"][0];
+    assert_eq!(t["port"], "in2");
+    assert_eq!(t["unit"], "V/V");
+    let f: Vec<f64> = serde_json::from_value(v["frequency"].clone()).unwrap();
+    let g_db: Vec<Option<f64>> = serde_json::from_value(t["gain_db"].clone()).unwrap();
+    let gd: Vec<Option<f64>> = serde_json::from_value(t["group_delay"].clone()).unwrap();
+    let baud = 53.125e9;
+    let bt = lightstone_core::dsp::BesselThomson4::new(0.5 * baud);
+    let (mut worst_db, mut worst_gd, mut worst_gd_hi, mut checked) = (0f64, 0f64, 0f64, 0);
+    for (i, &fi) in f.iter().enumerate() {
+        // Away from the NRZ-hold nulls at multiples of the symbol rate.
+        let r = (fi / baud).fract();
+        if fi > 1.2 * baud || !(0.05..0.95).contains(&r) {
+            continue;
+        }
+        let (Some(gm), Some(gdm)) = (g_db[i], gd[i]) else {
+            continue;
+        };
+        let ga = 20.0 * bt.response(fi).norm().log10();
+        // Analytic group delay by a central difference of the phase.
+        let h = 1e6;
+        let ph = |x: f64| bt.response(x).arg();
+        let mut dp = ph(fi + h) - ph(fi - h);
+        dp -= (2.0 * std::f64::consts::PI) * (dp / (2.0 * std::f64::consts::PI)).round();
+        let gda = -dp / (2.0 * std::f64::consts::PI * 2.0 * h);
+        worst_db = worst_db.max((gm - ga).abs());
+        // The group delay is a phase difference over ±3 display bins; the weighting by the
+        // PRBS line powers within a bin makes it scatter by < 0.1 ps where the filter's own
+        // group delay changes fast (above f_3dB).
+        if fi <= 0.5 * baud {
+            worst_gd = worst_gd.max((gdm - gda).abs());
+        } else {
+            worst_gd_hi = worst_gd_hi.max((gdm - gda).abs());
+        }
+        checked += 1;
+    }
+    let f3 = t["f3db"].as_f64().unwrap();
+    let tau0 = t["delay"].as_f64().unwrap();
+    println!(
+        "{checked} bins: |H| within {worst_db:.4} dB, group delay within {:.3} ps (≤ f_3dB) / \
+         {:.3} ps (to 1.2 baud); f3dB {:.3} GHz, delay {:.3} ps (BT DC group delay {:.3} ps)",
+        worst_gd * 1e12,
+        worst_gd_hi * 1e12,
+        f3 / 1e9,
+        tau0 * 1e12,
+        bt.dc_group_delay() * 1e12
+    );
+    assert!(checked > 200, "{checked}");
+    assert!(worst_db < 0.02, "{worst_db} dB");
+    assert!(worst_gd < 0.01e-12, "{} ps", worst_gd * 1e12);
+    assert!(worst_gd_hi < 0.15e-12, "{} ps", worst_gd_hi * 1e12);
+    assert!((f3 / (0.5 * baud) - 1.0).abs() < 0.005, "{f3}");
+    assert!(t["gain_lf_db"].as_f64().unwrap().abs() < 0.01);
+    assert!((tau0 - bt.dc_group_delay()).abs() < 1e-12, "{tau0}");
+}
+
 #[test]
 fn osa_shows_each_source() {
     let mut g = lane_graph(&lane(), Resolution::Mode, Level::Power);

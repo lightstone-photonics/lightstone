@@ -8,6 +8,7 @@ export function createEngine() {
     graph: { busy: false, pending: null, resolve: new Map() },
     sweep: { busy: false, pending: null, resolve: new Map() },
     eye: { busy: false, pending: null, resolve: new Map() },
+    trace: { busy: false, pending: null, resolve: new Map() },
   };
   let onReady;
   const ready = new Promise((r) => (onReady = r));
@@ -25,7 +26,7 @@ export function createEngine() {
   worker.onmessage = (ev) => {
     const m = ev.data;
     if (m.type === 'ready') return onReady(m);
-    const channel = { graph: 'graph', sweep_point: 'sweep', eye_window: 'eye' }[m.type] ?? null;
+    const channel = { graph: 'graph', sweep_point: 'sweep', eye_window: 'eye', trace: 'trace' }[m.type] ?? null;
     const chs = channel ? [channels[channel]] : Object.values(channels);
     for (const ch of chs) {
       const r = ch.resolve.get(m.id);
@@ -56,5 +57,7 @@ export function createEngine() {
     sweepPoint: (graph, withEyes) => request('sweep', { type: 'sweep_point', graph, withEyes }),
     /** Part of an eye from the editor's last run (scope zoom and acquisition), see Graph.eye_window. */
     eyeWindow: (w) => request('eye', { type: 'eye_window', ...w }),
+    /** Waveforms at inputs of an electrical analyzer (scope time view): { node, ports, first, count } → { traces: [Float32Array] }. */
+    traces: (w) => request('trace', { type: 'trace', ...w }),
   };
 }

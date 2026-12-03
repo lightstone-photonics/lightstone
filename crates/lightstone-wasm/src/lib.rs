@@ -228,13 +228,17 @@ struct KindInfo {
 /// (mode index in the basis, power fraction, accumulated relative delay \[s\], mode group).
 type ModePower = (usize, f64, f64, u32);
 
+/// Noiseless and noisy waveform of one input.
+type Waves = Arc<(Vec<f64>, Vec<f64>)>;
+
 /// Browser-side component graph handle (core and analysis kinds).
 #[wasm_bindgen]
 pub struct Graph {
     engine: GraphEngine,
     eyes: HashMap<String, Vec<u32>>,
-    /// Noisy input waveform of eye nodes for [`Graph::eye_window`], with the node's result key.
-    eye_src: HashMap<String, (u64, Arc<Vec<f64>>)>,
+    /// Waveforms (noiseless, noisy) at monitor inputs, `node.port` → (node result key,
+    /// waveforms), for [`Graph::eye_window`] and [`Graph::trace`].
+    input_waves: HashMap<String, (u64, Waves)>,
     /// Port summaries per node, with the node's result key they were computed for.
     ports: HashMap<String, (u64, serde_json::Value)>,
 }
@@ -246,7 +250,7 @@ impl Graph {
         Ok(Graph {
             engine: GraphEngine::with_registry(graph_from(graph_json)?, ana::nodes::registry()),
             eyes: HashMap::new(),
-            eye_src: HashMap::new(),
+            input_waves: HashMap::new(),
             ports: HashMap::new(),
         })
     }
@@ -442,40 +446,77 @@ impl Graph {
         }
         let delay = value["delay"].as_u64().unwrap_or(0) as usize;
         let phase = value["phase"].as_f64().unwrap_or(0.5);
-        let samples = match self.eye_src.get(node) {
-            Some((k, x)) if *k == key => x.clone(),
-            _ => {
-                let to = format!("{node}.in");
-                let from = self
-                    .engine
-                    .graph()
-                    .wires
-                    .iter()
-                    .find(|w| w.to == to)
-                    .map(|w| w.from.clone())
-                    .ok_or_else(|| JsError::new("eye input is not connected"))?;
-                let (n, p) = from
-                    .split_once('.')
-                    .ok_or_else(|| JsError::new("bad wire"))?;
-                let sig = self
-                    .engine
-                    .output(n, p)
-                    .cloned()
-                    .ok_or_else(|| JsError::new("eye input has no value"))?;
-                let e = sig.as_electrical().map_err(|e| JsError::new(&e))?;
-                let sp = self.engine.spectral();
-                let x = Arc::new(e.materialize(&sp, self.engine.grid().fs()).signal);
-                self.eye_src.insert(node.to_string(), (key, x.clone()));
-                x
-            }
-        };
+        let samples = self.input_waveforms(node, "in", key)?;
         let win = ana::EyeWindow {
             t_range: (t0, t1),
             v_range: Some((v_lo, v_hi)),
             symbols: Some((first, count)),
         };
         let sps = self.engine.grid().sps;
-        Ok(ana::eye_window(&samples, sps, delay, phase, width, height, &win).counts)
+        Ok(ana::eye_window(&samples.1, sps, delay, phase, width, height, &win).counts)
+    }
+
+    /// Waveform at input `port` of an `electrical_spectrum_analyzer` node from the last run,
+    /// for its scope view: `count` symbols from symbol `first` (wrapping around the pattern),
+    /// as one array \[noiseless …, noisy …\] of `count · sps` samples each.
+    pub fn trace(
+        &mut self,
+        node: &str,
+        port: &str,
+        first: usize,
+        count: usize,
+    ) -> Result<Vec<f32>, JsError> {
+        let (Some(Report::Data { kind, .. }), Some(key)) =
+            (self.engine.report(node), self.engine.result_key(node))
+        else {
+            return Err(JsError::new(&format!("no analyzer result for “{node}”")));
+        };
+        if kind != "electrical_spectrum" {
+            return Err(JsError::new(&format!(
+                "“{node}” is not an electrical spectrum analyzer"
+            )));
+        }
+        let w = self.input_waveforms(node, port, key)?;
+        let (n, sps) = (w.0.len(), self.engine.grid().sps);
+        let len = (count.clamp(1, 4096) * sps).min(n);
+        let start = (first * sps) % n;
+        let mut out = Vec::with_capacity(2 * len);
+        out.extend((0..len).map(|i| w.0[(start + i) % n] as f32));
+        out.extend((0..len).map(|i| w.1[(start + i) % n] as f32));
+        Ok(out)
+    }
+
+    /// Noiseless and noisy waveform at the electrical input `port` of `node` (cached against
+    /// the node's result key).
+    fn input_waveforms(&mut self, node: &str, port: &str, key: u64) -> Result<Waves, JsError> {
+        let id = format!("{node}.{port}");
+        if let Some((k, w)) = self.input_waves.get(&id) {
+            if *k == key {
+                return Ok(w.clone());
+            }
+        }
+        let from = self
+            .engine
+            .graph()
+            .wires
+            .iter()
+            .find(|w| w.to == id)
+            .map(|w| w.from.clone())
+            .ok_or_else(|| JsError::new(&format!("input {id} is not connected")))?;
+        let (n, p) = from
+            .split_once('.')
+            .ok_or_else(|| JsError::new("bad wire"))?;
+        let sig = self
+            .engine
+            .output(n, p)
+            .cloned()
+            .ok_or_else(|| JsError::new(&format!("input {id} has no value")))?;
+        let e = sig.as_electrical().map_err(|e| JsError::new(&e))?;
+        let sp = self.engine.spectral();
+        let m = e.materialize(&sp, self.engine.grid().fs());
+        let w = Arc::new((m.noiseless, m.signal));
+        self.input_waves.insert(id, (key, w.clone()));
+        Ok(w)
     }
 
     /// Signal at an output port over a window of 32 symbols (from symbol 100), as JSON:

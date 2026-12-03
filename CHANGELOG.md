@@ -6,9 +6,14 @@ The version covers the Rust crates, the Python package [`lightstone`](https://py
 
 ## [Unreleased]
 
+### Fixed
+
+- Editor: nodes whose ports depend on their parameters (combiner inputs, splitter outputs, analyzer channels) showed the default ports after a change; the ports from the engine were not matched to their nodes.
+
 ### Added
 
 - **Scope view of the eye diagram** in the editor: graticule and scale readouts like a sampling scope, colour grade or grey persistence, hover readout, X/Y markers, zoom and pan recomputed at full resolution, Run / Stop / Single / Clear acquisition from the simulated waveform, fullscreen mode (also from the eye node: *↗ Scope* or double-click; the node shows a miniature of the scope screen), and a results table (levels, outer amplitude, eye heights and widths, R_LM, overshoot/undershoot at 1e-2 and 3e-3, SER, TDECQ of the graph).
+- **Electrical analyzer with 1–4 channels and a scope view**: the electrical spectrum analyzer gets a `channels` parameter (`in`, `in2` … `in4`) and, in the editor, a scope screen with Spectrum, Time and Transfer tabs (graticule, hover readout, markers, zoom/pan, fullscreen, Run/Single in the time view). The Transfer tab shows gain, phase and group delay of each channel relative to CH1 on three stacked screens, e.g. before and after a filter, with the −3 dB frequency and the delay (validated against the analytic Bessel–Thomson response, S3). The node shows a small scope screen with *↗ Scope*.
 - Eye report: level means, thresholds, eye heights and widths, SER, outer amplitude, R_LM and overshoot/undershoot. Rust: `eye_window` (time/voltage window and symbol range) and `eye_amplitude`.
 
 ## [0.2.0] – 2026-12-03

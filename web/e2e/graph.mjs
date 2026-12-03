@@ -203,6 +203,60 @@ await addAnalyzer('rxf', 'Electrical spectrum analyzer');
 const esa = await readout('esa');
 check(/^SNR \d+\.\d$/.test(esa), `ESA shows the SNR: ${esa} dB`);
 check((await nodeEl('esa').locator('figure.trace path.tr').count()) === 2, 'ESA node draws signal and noise traces');
+// Two channels across the receive filter: CH1 = TIA output, CH2 = filter output. The
+// Transfer tab shows the filter's response (Bessel–Thomson, −3 dB at 0.5 × 53.125 GBd).
+{
+  let b = await status();
+  await page.selectOption('.inspector label.row:has-text("Channels") select', '2');
+  await page.waitForFunction(() => document.querySelectorAll('.inspector label.row select').length > 0);
+  const inRow = (p) => page.locator('.inspector label.row').filter({ hasText: new RegExp(`^${p}\\s`) }).locator('select');
+  await inRow('in').selectOption('tia.out');
+  await inRow('in2').selectOption('rxf.out');
+  await page.waitForFunction(() => document.querySelector('.inspector .scope .results')?.textContent.includes('CH2'), null, { timeout: 30000 });
+  await page.click('.inspector .scope [role=tab]:text("Transfer")');
+  const res = await page.textContent('.inspector .scope .results');
+  const f3 = Number(/−3 dB frequency vs CH1—([\d.]+) GHz/.exec(res)?.[1]);
+  check(Math.abs(f3 - 26.56) < 0.2, `ESA transfer CH2/CH1 across the receive filter: −3 dB at ${f3} GHz (Bessel–Thomson 26.56 GHz)`);
+  const dly = Number(/Delay vs CH1—([\d.]+) ps/.exec(res)?.[1]);
+  check(dly > 12 && dly < 13.5, `filter delay ${dly} ps (Bessel–Thomson group delay 12.67 ps)`);
+  const tbox = (await page.textContent('.inspector .scope .scales')).replace(/\s+/g, ' ');
+  check((await page.locator('.inspector .scope canvas').count()) === 1 && /Gain.*dB\/div.*Phase.*°\/div.*Group delay.*ps\/div/.test(tbox),
+    `transfer view shows gain, phase and group delay at once: ${tbox}`);
+  {
+    const bx = await page.locator('.inspector .scope canvas').boundingBox();
+    await page.mouse.move(bx.x + bx.width * 0.3, bx.y + bx.height * 0.5);
+    await page.waitForFunction(() => /\|H\| .*dB · CH2\/CH1 phase .*° · CH2\/CH1 τg .*ps/.test(document.querySelector('.inspector .scope .canvaswrap')?.dataset.hover ?? ''), null, { timeout: 10000 });
+    check(true, `transfer hover reads all three: ${await page.getAttribute('.inspector .scope .canvaswrap', 'data-hover')}`);
+  }
+  await page.click('.inspector .scope [role=tab]:text("Time")');
+  await page.waitForFunction(() => /Timebase/.test(document.querySelector('.inspector .scope .scales')?.textContent ?? ''), null, { timeout: 10000 });
+  {
+    const bx = await page.locator('.inspector .scope canvas').boundingBox();
+    await page.mouse.move(bx.x + bx.width * 0.5, bx.y + bx.height * 0.5);
+    await page.waitForFunction(() => /CH1 .*V · CH2 .*V/.test(document.querySelector('.inspector .scope .canvaswrap')?.dataset.hover ?? ''), null, { timeout: 10000 });
+    check(true, `time view: hover reads both channels (${await page.getAttribute('.inspector .scope .canvaswrap', 'data-hover')})`);
+  }
+  check(/symbols 100 … 132/.test(await page.textContent('.inspector .scope .scales')), 'time view starts at symbol 100 with 32 symbols');
+  await page.click('.inspector .scope button:text("Single")');
+  await page.waitForFunction(() => /symbols 132 … 164/.test(document.querySelector('.inspector .scope .scales')?.textContent ?? ''), null, { timeout: 10000 });
+  check(true, 'Single moves the time window to the next 32 symbols');
+  await page.click('.inspector .scope [role=tab]:text("Spectrum")');
+  await page.check('.inspector .scope label:has-text("Markers") input');
+  check((await page.locator('.inspector .scope table.mread tr').count()) >= 4, 'spectrum markers read every channel at X1 and X2');
+  check((await nodeEl('esa').locator('figure.trace path.tr').count()) === 3, 'ESA node draws CH1 noise and both channel signals');
+  await shot('esa-scope');
+  await nodeEl('esa').locator('button.open').click();
+  await page.waitForSelector('.scope.full', { timeout: 10000 });
+  await page.click('.scope.full [role=tab]:text("Time")');
+  await page.waitForFunction(() => /symbols/.test(document.querySelector('.scope.full .scales')?.textContent ?? ''), null, { timeout: 10000 });
+  await page.waitForTimeout(300);
+  await shot('esa-time-fullscreen');
+  await page.click('.scope.full [role=tab]:text("Transfer")');
+  await shot('esa-transfer-fullscreen');
+  await page.keyboard.press('Escape');
+  check((await page.locator('.scope.full').count()) === 0, 'the ESA node’s Scope button opens the fullscreen analyzer; Escape closes it');
+  await clickNode('esa');
+}
 await page.click('button:text("Remove node")');
 
 // Example component written in Rust (rust_example, palette group "Custom"): with H = 1 and with

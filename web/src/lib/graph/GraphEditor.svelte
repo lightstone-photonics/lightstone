@@ -7,6 +7,7 @@
   import ParamEditor from '../ParamEditor.svelte';
   import MathPanel from '../MathPanel.svelte';
   import ScopeEye from '../ScopeEye.svelte';
+  import ElectricalScope from '../ElectricalScope.svelte';
   import Plot from '../Plot.svelte';
   import FiberZoom from '../FiberZoom.svelte';
   import FacetCanvas from '../FacetCanvas.svelte';
@@ -191,7 +192,7 @@
         outputs: ports[n.id].outputs,
         badge: badge(n.kind, n.params ?? {}, reports[n.id]),
         eye: n.kind === 'eye_diagram' && reports[n.id] ? { counts: result?.eyes?.[n.id], meta: reports[n.id] } : null,
-        onscope: n.kind === 'eye_diagram' ? openScope : null,
+        onscope: n.kind === 'eye_diagram' || n.kind === 'electrical_spectrum_analyzer' ? openScope : null,
         trace: trace(n.kind, reports[n.id]),
         issue: issueOf(n.id),
         warning: warnOf(n.id),
@@ -920,6 +921,14 @@
             <label class="row"><input type="checkbox" checked={node.params.isolation_db === null}
               onchange={(e) => setSwitch('isolation_db', e.currentTarget.checked ? null : 30)} /> Ideal (no isolation floor)</label>
           {/if}
+          {#if node.kind === 'electrical_spectrum_analyzer'}
+            <label class="row">Channels
+              <select value={node.params.channels ?? 1} onchange={(e) => setSwitch('channels', Number(e.currentTarget.value))}>
+                {#each [1, 2, 3, 4] as c}<option value={c}>{c}{c > 1 ? ` (in … in${c})` : ' (in)'}</option>{/each}
+              </select>
+            </label>
+            <p class="hint">CH1 is <code>in</code>; CH2 … CH4 are <code>in2</code> … <code>in4</code>. With 2 or more, the Transfer tab shows each channel relative to CH1 (gain, phase, group delay).</p>
+          {/if}
           {#if node.kind === 'combiner'}
             <label class="row">Inputs <input type="number" min="2" max="8" value={node.params.inputs ?? 2} onchange={(e) => setSwitch('inputs', Number(e.currentTarget.value))} /></label>
           {/if}
@@ -970,6 +979,14 @@
             {#key node.id}
               <ScopeEye {engine} nodeId={node.id} report={eyeReport} counts={eyeCounts} bind:full={scopeFull}
                 tdecqs={Object.entries(reports).filter(([, r]) => r?.type === 'tdecq').map(([id, r]) => ({ id, db: r.tdecq_db ?? null }))} />
+            {/key}
+          </div>
+        {/if}
+        {#if node.kind === 'electrical_spectrum_analyzer' && reports[node.id]?.frequency}
+          <div class="card">
+            <h2>Electrical analyzer “{node.id}”</h2>
+            {#key node.id}
+              <ElectricalScope {engine} nodeId={node.id} report={reports[node.id]} bind:full={scopeFull} />
             {/key}
           </div>
         {/if}

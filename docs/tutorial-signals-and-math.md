@@ -317,6 +317,8 @@ $$\mathrm{SER} = \tfrac32\thinspace Q\mskip-3mu \left(\frac{d}{2\sigma}\right)$$
 
 ### 8.2 TDECQ in one paragraph
 
+A full walkthrough with a worked example is [`tutorial-tdecq.md`](tutorial-tdecq.md).
+
 TDECQ (transmitter and dispersion eye closure, quaternary) is the IEEE figure of merit for PAM-4 optical links. Take the received optical waveform through the reference receiver and a 5-tap equalizer, then ask: **how much Gaussian noise σ_G can be added before the SER reaches 4.8 × 10⁻⁴?** Compare with an ideal transmitter:
 
 $$\mathrm{TDECQ} = 10\log_{10}\frac{\mathrm{OMA_{outer}}/(6\thinspace Q_t)}{\sigma_G / C_\text{eq}},\qquad Q_t = 3.414$$

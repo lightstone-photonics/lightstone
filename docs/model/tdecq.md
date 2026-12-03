@@ -2,7 +2,7 @@
 component: tdecq
 title: TDECQ
 validation: [V13, V14b, V19]
-references: [ieee-802.3, ieee-802.3bs-d31-tdecq, king-tdecq-eq-optimization-2017, king-tdecq-time-center-2017, dawe-tdecq-2018, ieee-tdecq-thresholds, ieee-802.3db-fiber-emulation, ghiasi-53gbd-tdecq]
+references: [ieee-802.3, ieee-802.3bs-d31-tdecq, king-tdecq-eq-optimization-2017, king-tdecq-time-center-2017, dawe-tdecq-2018, ieee-tdecq-thresholds, ieee-802.3db-fiber-emulation, ghiasi-53gbd-tdecq, lecheminant-tdecq-reference-receiver-2020, lecheminant-mmse-tdecq-2022]
 ---
 
 ## What it models

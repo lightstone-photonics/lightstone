@@ -54,6 +54,8 @@ function build(st) {
 }
 
 export const EYE_LUT = build(eyeStops);
+/** Channel colours of the electrical scope (CH1 … CH4), like a scope's channel keys. */
+export const CH_COLORS = ['#ffd84d', '#5ce1ff', '#ff6bd5', '#7dff8a'];
 /** Grey persistence (single colour, brighter = more hits), the scope's alternative to colour grade. */
 export const EYE_GRAY = build([[0, [70, 78, 70]], [1, [235, 245, 235]]]);
 /** Scope screen background behind the eye. */

@@ -67,7 +67,7 @@
   </div>
   {#if data.display}<InstrumentDisplay display={data.display} />{/if}
   {#if data.trace}
-    <TraceThumb {...data.trace} label="Spectrum of {id} from the last run" />
+    <TraceThumb {...data.trace} label="Spectrum of {id} from the last run" onopen={data.onscope ? () => data.onscope(id) : null} />
   {/if}
   {#if data.eye?.counts?.length && data.eye.meta}
     <EyeThumb counts={data.eye.counts} meta={data.eye.meta} label="Eye diagram of {id} from the last run" onopen={data.onscope ? () => data.onscope(id) : null} />

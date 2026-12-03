@@ -39,7 +39,8 @@ self.onmessage = async (ev) => {
       if (!graph) graph = new Graph(json);
       else graph.set_graph(json);
       const summary = JSON.parse(graph.run());
-      const ports = JSON.parse(graph.ports());
+      // Ports per node id (they depend on parameters: splitter outputs, combiner inputs, analyzer channels).
+      const ports = Object.fromEntries(JSON.parse(graph.ports()).map((p) => [p.id, p]));
       const transfer = [];
       const eyes = eyesOf(graph, summary, transfer);
       const previews = {};
@@ -59,6 +60,10 @@ self.onmessage = async (ev) => {
       // Scope view: a zoomed window or a chunk of symbols of an eye from the last editor run.
       const counts = graph.eye_window(msg.node, msg.width, msg.height, msg.t0, msg.t1, msg.vLo, msg.vHi, msg.first, msg.count);
       self.postMessage({ type: 'eye_window', id: msg.id, counts }, [counts.buffer]);
+    } else if (msg.type === 'trace') {
+      // Electrical scope, time view: noiseless + noisy samples of each requested input.
+      const traces = msg.ports.map((p) => graph.trace(msg.node, p, msg.first, msg.count));
+      self.postMessage({ type: 'trace', id: msg.id, traces }, traces.map((t) => t.buffer));
     } else if (msg.type === 'sweep_point') {
       const json = JSON.stringify(msg.graph);
       if (!sweepGraph) sweepGraph = new Graph(json);

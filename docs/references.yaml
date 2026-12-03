@@ -61,6 +61,24 @@
   used_by: [tdecq]
   note: "Measured TDECQ of 53 GBd VCSEL links (50 and 100 m), with fiber emulation filters of Table 167-12."
 
+- id: lecheminant-tdecq-reference-receiver-2020
+  title: "D. Leyba, G. D. Le Cheminant, K. Suiker, 'TDECQ and the reference receiver', IEEE P802.3db ad hoc, Dec. 2020"
+  type: contribution
+  url: https://www.ieee802.org/3/db/public/adhoc/presentations/le_cheminant_3db_adhoc_01_121720.pdf
+  access: free
+  checked: 2026-12-03
+  used_by: [tdecq]
+  note: "Reference receiver settings and their effect: 0.1 UI histogram spacing, ±1 % OMA thresholds, 5 taps with max. 2 precursors, MMSE vs. TDECQ-optimized taps (0.1–0.2 dB)."
+
+- id: lecheminant-mmse-tdecq-2022
+  title: "G. D. Le Cheminant, A. Ghiasi, 'Resolution of the ongoing discussion on use of MMSE tap-weight optimization for TDECQ', IEEE P802.3db ad hoc, Apr. 2022"
+  type: contribution
+  url: https://www.ieee802.org/3/db/public/adhoc/presentations/le_cheminant_3db_adhoc_01a_042822.pdf
+  access: free
+  checked: 2026-12-03
+  used_by: [tdecq]
+  note: "Scopes default to fast tap optimization; full search optional; MMSE within 0.1–0.2 dB; 802.3db exceptions (fiber emulation, wider threshold limits)."
+
 - id: dawe-tdecq-2018
   title: "P. Dawe, 'Completing the family of TDECQ-related specifications', IEEE 802.3cd, July 2018"
   type: contribution

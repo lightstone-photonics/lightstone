@@ -233,6 +233,8 @@ type ModePower = (usize, f64, f64, u32);
 pub struct Graph {
     engine: GraphEngine,
     eyes: HashMap<String, Vec<u32>>,
+    /// Noisy input waveform of eye nodes for [`Graph::eye_window`], with the node's result key.
+    eye_src: HashMap<String, (u64, Arc<Vec<f64>>)>,
     /// Port summaries per node, with the node's result key they were computed for.
     ports: HashMap<String, (u64, serde_json::Value)>,
 }
@@ -244,6 +246,7 @@ impl Graph {
         Ok(Graph {
             engine: GraphEngine::with_registry(graph_from(graph_json)?, ana::nodes::registry()),
             eyes: HashMap::new(),
+            eye_src: HashMap::new(),
             ports: HashMap::new(),
         })
     }
@@ -400,6 +403,79 @@ impl Graph {
     /// Eye density of an `eye_diagram` node from the last run (row-major, row 0 = top).
     pub fn eye(&self, node: &str) -> Vec<u32> {
         self.eyes.get(node).cloned().unwrap_or_default()
+    }
+
+    /// Part of the eye of an `eye_diagram` node from the last run, for the scope view: the
+    /// time window `t0 … t1` \[UI\] around the sampling instant (within −1 … 1), the vertical
+    /// range `v_lo … v_hi`, and the traces of symbols `first … first + count` (wrapping).
+    /// Same rasterization as the node; counts row-major, row 0 = top.
+    #[allow(clippy::too_many_arguments)]
+    pub fn eye_window(
+        &mut self,
+        node: &str,
+        width: usize,
+        height: usize,
+        t0: f64,
+        t1: f64,
+        v_lo: f64,
+        v_hi: f64,
+        first: usize,
+        count: usize,
+    ) -> Result<Vec<u32>, JsError> {
+        if !(2..=4096).contains(&width) || !(2..=4096).contains(&height) {
+            return Err(JsError::new(
+                "eye window: width and height must be 2 … 4096",
+            ));
+        }
+        let times_ok = t0 >= -1.0 && t1 <= 1.0 && t1 > t0;
+        let volts_ok = v_lo.is_finite() && v_hi.is_finite() && v_hi > v_lo;
+        if !times_ok || !volts_ok {
+            return Err(JsError::new("eye window: invalid time or voltage range"));
+        }
+        let (Some(Report::Data { kind, value }), Some(key)) =
+            (self.engine.report(node), self.engine.result_key(node))
+        else {
+            return Err(JsError::new(&format!("no eye diagram result for “{node}”")));
+        };
+        if kind != "eye_diagram" {
+            return Err(JsError::new(&format!("“{node}” is not an eye diagram")));
+        }
+        let delay = value["delay"].as_u64().unwrap_or(0) as usize;
+        let phase = value["phase"].as_f64().unwrap_or(0.5);
+        let samples = match self.eye_src.get(node) {
+            Some((k, x)) if *k == key => x.clone(),
+            _ => {
+                let to = format!("{node}.in");
+                let from = self
+                    .engine
+                    .graph()
+                    .wires
+                    .iter()
+                    .find(|w| w.to == to)
+                    .map(|w| w.from.clone())
+                    .ok_or_else(|| JsError::new("eye input is not connected"))?;
+                let (n, p) = from
+                    .split_once('.')
+                    .ok_or_else(|| JsError::new("bad wire"))?;
+                let sig = self
+                    .engine
+                    .output(n, p)
+                    .cloned()
+                    .ok_or_else(|| JsError::new("eye input has no value"))?;
+                let e = sig.as_electrical().map_err(|e| JsError::new(&e))?;
+                let sp = self.engine.spectral();
+                let x = Arc::new(e.materialize(&sp, self.engine.grid().fs()).signal);
+                self.eye_src.insert(node.to_string(), (key, x.clone()));
+                x
+            }
+        };
+        let win = ana::EyeWindow {
+            t_range: (t0, t1),
+            v_range: Some((v_lo, v_hi)),
+            symbols: Some((first, count)),
+        };
+        let sps = self.engine.grid().sps;
+        Ok(ana::eye_window(&samples, sps, delay, phase, width, height, &win).counts)
     }
 
     /// Signal at an output port over a window of 32 symbols (from symbol 100), as JSON:

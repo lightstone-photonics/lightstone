@@ -6,7 +6,7 @@
   import FrameNode from './FrameNode.svelte';
   import ParamEditor from '../ParamEditor.svelte';
   import MathPanel from '../MathPanel.svelte';
-  import EyeCanvas from '../EyeCanvas.svelte';
+  import ScopeEye from '../ScopeEye.svelte';
   import Plot from '../Plot.svelte';
   import FiberZoom from '../FiberZoom.svelte';
   import FacetCanvas from '../FacetCanvas.svelte';
@@ -72,6 +72,12 @@
     return () => mq.removeEventListener('change', on);
   });
   let paletteOpen = $state(false);
+  // Fullscreen scope of the selected eye node (ScopeEye in the inspector), opened from the node.
+  let scopeFull = $state(false);
+  function openScope(id) {
+    if (selected !== id) select(id);
+    scopeFull = true;
+  }
   let inspectorEl;
   let canvasEl;
   /** On a phone the inspector is below the canvas: bring it into view after tapping a node. */
@@ -185,6 +191,7 @@
         outputs: ports[n.id].outputs,
         badge: badge(n.kind, n.params ?? {}, reports[n.id]),
         eye: n.kind === 'eye_diagram' && reports[n.id] ? { counts: result?.eyes?.[n.id], meta: reports[n.id] } : null,
+        onscope: n.kind === 'eye_diagram' ? openScope : null,
         trace: trace(n.kind, reports[n.id]),
         issue: issueOf(n.id),
         warning: warnOf(n.id),
@@ -960,7 +967,10 @@
         {#if eyeReport && eyeCounts}
           <div class="card">
             <h2>Eye diagram “{node.id}” <button type="button" class="mini" onclick={(e) => canvasPNG(e.currentTarget.closest('.card').querySelector('canvas'), `eye-${safe(node.id)}.png`)}>PNG</button></h2>
-            <EyeCanvas eye={eyeCounts} meta={eyeReport} analysis={null} label="Eye diagram of node {node.id}" />
+            {#key node.id}
+              <ScopeEye {engine} nodeId={node.id} report={eyeReport} counts={eyeCounts} bind:full={scopeFull}
+                tdecqs={Object.entries(reports).filter(([, r]) => r?.type === 'tdecq').map(([id, r]) => ({ id, db: r.tdecq_db ?? null }))} />
+            {/key}
           </div>
         {/if}
         {#if fiberView}

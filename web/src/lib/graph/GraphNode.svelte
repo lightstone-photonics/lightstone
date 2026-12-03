@@ -10,6 +10,7 @@
    * Graph editor node. data: { label, kind, inputs, outputs, badge, issue, warning, linear,
    * eye } (inputs/outputs: [{ name, type, monitor }]; badge: a string or a list of lines;
    * eye: { counts, meta } of an eye_diagram node from the last run, drawn as a thumbnail;
+   * onscope(id): open the fullscreen scope of an eye node;
    * display: instrument readout of a measuring node, shown instead of the badge lines;
    * sized: the user resized the node; onsize(id, {x, y, width, height}) after a resize).
    */
@@ -69,7 +70,7 @@
     <TraceThumb {...data.trace} label="Spectrum of {id} from the last run" />
   {/if}
   {#if data.eye?.counts?.length && data.eye.meta}
-    <EyeThumb counts={data.eye.counts} meta={data.eye.meta} label="Eye diagram of {id} from the last run" />
+    <EyeThumb counts={data.eye.counts} meta={data.eye.meta} label="Eye diagram of {id} from the last run" onopen={data.onscope ? () => data.onscope(id) : null} />
   {/if}
   {#each data.outputs as p, i (p.name)}
     <Handle
@@ -111,6 +112,12 @@
     flex: 1;
     min-height: 0;
     overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .node.sized :global(.thumb .screen) {
+    flex: 1;
+    min-height: 0;
   }
   .node.sized .body,
   .node.sized.has-trace :global(.lcd) {

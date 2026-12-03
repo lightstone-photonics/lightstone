@@ -55,6 +55,10 @@ self.onmessage = async (ev) => {
         }
       }
       self.postMessage({ type: 'graph', id: msg.id, summary, ports, eyes, previews, fiber }, transfer);
+    } else if (msg.type === 'eye_window') {
+      // Scope view: a zoomed window or a chunk of symbols of an eye from the last editor run.
+      const counts = graph.eye_window(msg.node, msg.width, msg.height, msg.t0, msg.t1, msg.vLo, msg.vHi, msg.first, msg.count);
+      self.postMessage({ type: 'eye_window', id: msg.id, counts }, [counts.buffer]);
     } else if (msg.type === 'sweep_point') {
       const json = JSON.stringify(msg.graph);
       if (!sweepGraph) sweepGraph = new Graph(json);

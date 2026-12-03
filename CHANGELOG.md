@@ -6,6 +6,11 @@ The version covers the Rust crates, the Python package [`lightstone`](https://py
 
 ## [Unreleased]
 
+### Added
+
+- **Scope view of the eye diagram** in the editor: graticule and scale readouts like a sampling scope, colour grade or grey persistence, hover readout, X/Y markers, zoom and pan recomputed at full resolution, Run / Stop / Single / Clear acquisition from the simulated waveform, fullscreen mode (also from the eye node: *↗ Scope* or double-click; the node shows a miniature of the scope screen), and a results table (levels, outer amplitude, eye heights and widths, R_LM, overshoot/undershoot at 1e-2 and 3e-3, SER, TDECQ of the graph).
+- Eye report: level means, thresholds, eye heights and widths, SER, outer amplitude, R_LM and overshoot/undershoot. Rust: `eye_window` (time/voltage window and symbol range) and `eye_amplitude`.
+
 ## [0.2.0] – 2026-12-03
 
 ### Added

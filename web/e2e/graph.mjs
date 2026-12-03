@@ -601,6 +601,84 @@ check(await page.inputValue('.dropdown.settings input[aria-label="Symbol rate in
   'a typed comma (25,78125) is accepted and shown as 25.78125');
 await page.click('.dropdown.settings button:text("Close")');
 
+// Scope view of the eye diagram: results table, hover readout, markers, zoom, acquisition,
+// fullscreen (lib/ScopeEye.svelte).
+await clickNode('eye');
+await page.waitForSelector('.inspector .scope canvas');
+const scopeText = await page.textContent('.inspector .scope .results');
+check(['Levels', 'Outer amplitude', 'R_LM', 'Overshoot (1e-2)', 'Undershoot (3e-3)', 'SER', 'TDECQ (tq)'].every((k) => scopeText.includes(k)),
+  'scope results table: levels, outer amplitude, R_LM, overshoot/undershoot, SER and the graph’s TDECQ');
+const rlm = Number(/R_LM \(802\.3 Cl\. 94\)([\d.]+)/.exec(scopeText)?.[1]);
+check(rlm > 0.9 && rlm <= 1, `R_LM of the example ${rlm}`);
+const acqOf = async () => (await page.textContent('.inspector .scope .acq')).trim();
+const full = /^(\d+) \/ \1 UI$/;
+check(full.test(await acqOf()), `whole pattern acquired after a run: ${await acqOf()}`);
+const tb = async () => (await page.textContent('.inspector .scope .scales')).replace(/\s+/g, ' ');
+check((await tb()).includes('0.2 UI/div') && (await tb()).includes('whole eye'), 'timebase 0.2 UI/div over the whole 2-UI eye');
+{
+  const b = await page.locator('.inspector .scope canvas').boundingBox();
+  await page.mouse.move(b.x + b.width * 0.55, b.y + b.height * 0.45);
+  await page.waitForFunction(() => /UI .*V \d+ hits$/.test(document.querySelector('.inspector .canvaswrap')?.dataset.hover ?? ''), null, { timeout: 5000 });
+  check(true, `hover readout: ${await page.getAttribute('.inspector .canvaswrap', 'data-hover')}`);
+}
+await page.check('.inspector .scope label:has-text("Markers") input');
+check((await page.textContent('.inspector .scope .mread')).includes('ΔX 0.500 UI'), 'markers X1/X2 start ±0.25 UI apart (ΔX 0.500 UI)');
+{
+  // Drag X2 (at +0.25 UI) to the right: ΔX grows.
+  const geo = await page.$eval('.inspector .scope canvas', (c) => ({ cw: c.width, ch: c.height, r: c.getBoundingClientRect().toJSON() }));
+  // ScopeEye: plot of W canvas px plus 70 + 14 CSS px of padding (canvas px = CSS px · kk).
+  const kk = geo.cw / geo.r.width;
+  const plotL = geo.r.x + 70;
+  const plotW = (geo.cw - 84 * kk) / kk;
+  const x2 = plotL + plotW * 0.625, y = geo.r.y + geo.r.height * 0.5;
+  await page.mouse.move(x2, y);
+  await page.mouse.down();
+  await page.mouse.move(x2 + plotW * 0.1, y, { steps: 4 });
+  await page.mouse.up();
+  const dx = Number(/ΔX ([\d.]+) UI/.exec(await page.textContent('.inspector .scope .mread'))?.[1]);
+  check(dx > 0.6 && dx < 0.8, `dragging marker X2 moves it (ΔX ${dx} UI)`);
+}
+await page.click('.inspector .scope button[aria-label="Zoom in"]');
+await page.click('.inspector .scope button[aria-label="Zoom in"]');
+check((await tb()).includes('0.098 UI/div') && (await tb()).includes('zoomed'), `zoom in: ${await tb()}`);
+await page.click('.inspector .scope button:text("Auto scale")');
+check((await tb()).includes('0.2 UI/div') && (await tb()).includes('whole eye'), 'Auto scale returns to the whole eye');
+await page.click('.inspector .scope button:text("Clear")');
+check(/^0 \/ \d+ UI$/.test(await acqOf()), `Clear empties the display: ${await acqOf()}`);
+await page.click('.inspector .scope button:text("Single")');
+await page.waitForFunction(() => { const t = Number(document.querySelector('.inspector .scope .acq')?.dataset.traces); return t > 0; }, null, { timeout: 10000 });
+const midAcq = await acqOf();
+await page.waitForFunction(() => /^(\d+) \/ \1 UI$/.test(document.querySelector('.inspector .scope .acq')?.textContent.trim() ?? ''), null, { timeout: 30000 });
+check(true, `Single acquires the pattern symbol by symbol (${midAcq} … ${await acqOf()})`);
+await page.click('.inspector .scope .runstop');
+check((await page.textContent('.inspector .scope .runstop')).includes('Stop'), 'Run starts a continuous acquisition (button shows Stop)');
+await page.waitForTimeout(600);
+await page.click('.inspector .scope .runstop');
+check((await page.textContent('.inspector .scope .runstop')).includes('Run'), 'Stop ends it');
+await page.selectOption('.inspector .scope select[aria-label="Persistence display"]', 'gray');
+check((await tb()).includes('Grey'), 'grey persistence display');
+await page.click('.inspector .scope .fs');
+const fsBox = await page.locator('.scope.full').boundingBox();
+check(fsBox && fsBox.width >= 1590 && fsBox.height >= 1090, `fullscreen scope covers the window (${Math.round(fsBox?.width)} × ${Math.round(fsBox?.height)})`);
+await page.waitForFunction(() => /^(\d+) \/ \1 UI$/.test(document.querySelector('.scope.full .acq')?.textContent.trim() ?? ''), null, { timeout: 30000 });
+await shot('scope-fullscreen');
+await page.keyboard.press('Escape');
+check((await page.locator('.scope.full').count()) === 0, 'Escape closes the fullscreen scope');
+// The eye node is a small scope screen; its "↗ Scope" button and a double-click open the fullscreen scope.
+await page.click('.svelte-flow__pane', { position: { x: 30, y: 30 } });
+await page.click('.svelte-flow__controls-fitview');
+check(/V\/div · 0\.2 UI\/div/.test(await nodeEl('eye').locator('.thumb .cap').textContent()), 'eye node shows its scale like the scope (V/div, UI/div)');
+await nodeEl('eye').locator('button.open').click();
+await page.waitForSelector('.scope.full', { timeout: 10000 });
+check(await page.evaluate(() => document.activeElement?.classList.contains('close')), 'the node’s Scope button opens the fullscreen scope (focus on ✕)');
+await page.keyboard.press('Escape');
+await page.waitForSelector('.scope.full', { state: 'detached' });
+await nodeEl('eye').locator('.thumb .screen').dblclick();
+await page.waitForSelector('.scope.full', { timeout: 10000 });
+check(true, 'double-clicking the eye on the node opens the fullscreen scope');
+await page.click('.scope.full .close');
+check((await page.locator('.scope.full').count()) === 0, '✕ closes it');
+
 console.log('errors:', errors.length ? errors : 'none');
 await browser.close();
 server.close();

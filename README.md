@@ -19,7 +19,7 @@
 - **Measured waveforms:** load a scope capture and get TDECQ (5-tap reference equalizer, other tap counts, or none) and eye metrics with the same code ([`docs/measured-data.md`](docs/measured-data.md)). Test patterns PRBS13Q and SSPRQ.
 - **Runs, sweeps and comparisons** in the editor; graphs and results as JSON, CSV, PNG/SVG. A graph saved in the browser runs unchanged in Python and vice versa.
 
-![Fiber inspector: guided intensity at the fiber output, power per mode group, index profile, relative group delay per mode, the channel's transfer function and impulse response.](docs/img/screenshot-fiber.png)
+![Fullscreen scope view of the eye diagram: a 53 GBd PAM-4 eye after 100 m OM4 builds up symbol by symbol, with scale readouts and a results table (levels, outer amplitude, eye heights and widths, R_LM, overshoot, SER).](docs/img/scope-acquisition.gif)
 
 ## What it does not do (yet)
 

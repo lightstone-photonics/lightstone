@@ -14,9 +14,9 @@
 //! The core crate cannot depend on this crate, so these kinds are added to a registry with
 //! [`register`]; [`registry`] returns the core built-ins plus these nodes.
 
-use crate::eye_density;
 use crate::pam4::{analyze_levels, ber_from_ser, AnalysisOptions};
 use crate::tdecq::{tdecq, TdecqOptions};
+use crate::{eye_amplitude, eye_density};
 use lightstone_core::component::*;
 use lightstone_core::dsp::BesselThomson4;
 pub use lightstone_core::ffe::{design_ffe, FfeDesign, FfeParams};
@@ -25,6 +25,10 @@ use num_complex::Complex64;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+
+/// Hit ratios of the overshoot/undershoot measurement in the eye report (as in IEEE 802.3db
+/// contributions: 1e-2 and 3e-3).
+pub const EYE_HIT_RATIOS: [f64; 2] = [1e-2, 3e-3];
 
 /// Register the analysis nodes as built-in kinds.
 pub fn register(r: &mut Registry) {
@@ -229,9 +233,22 @@ impl Component for EyeNode {
             p.height,
             p.v_range.map(|r| (r[0], r[1])),
         );
+        let amp = eye_amplitude(&m.signal, &a.level_mean, &EYE_HIT_RATIOS);
         let mut v = json(&eye);
         v["delay"] = a.delay.into();
         v["phase"] = a.phase.into();
+        // Scope-style measurements, shown under the eye in the editor.
+        v["levels"] = json(&a.level_mean);
+        v["level_std"] = json(&a.level_std);
+        v["thresholds"] = json(&a.thresholds);
+        v["eye_height"] = json(&a.eye_height);
+        v["eye_width"] = json(&a.eye_width);
+        v["q_min"] = a.q_min.into();
+        v["ser"] = a.ser.unwrap_or(a.ser_counted).into();
+        v["amplitude"] = json(&amp);
+        v["symbols"] = sym.len().into();
+        v["baud"] = ctx.grid.baud.into();
+        v["sps"] = sps.into();
         Ok(data_report("eye_diagram", v))
     }
 }

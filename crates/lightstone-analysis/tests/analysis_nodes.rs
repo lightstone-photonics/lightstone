@@ -2,7 +2,9 @@
 //! Each analyzer must reproduce the analysis functions applied to the lane results.
 
 use lightstone_analysis::nodes::{self, design_ffe};
-use lightstone_analysis::{analyze, eye_density, tdecq, AnalysisOptions, TdecqOptions};
+use lightstone_analysis::{
+    analyze, eye_amplitude, eye_density, tdecq, AnalysisOptions, TdecqOptions,
+};
 use lightstone_core::component::{PortSpec, PortType, Report};
 use lightstone_core::custom::{register_custom, CustomBehavior, CustomSpec, Domain};
 use lightstone_core::graph::{GraphConfig, GraphEngine};
@@ -91,6 +93,15 @@ fn analyzers_match_analysis_functions() {
     let ev = data(&e, "eye");
     assert_eq!(ev["counts"], json!(eye.counts));
     assert_eq!(ev["max_count"], json!(eye.max_count));
+    // Scope measurements: the analyzer's levels, and amplitude metrics of the same waveform.
+    assert_eq!(ev["levels"], json!(a.level_mean));
+    assert_eq!(ev["eye_height"], json!(a.eye_height));
+    let amp = eye_amplitude(&r.rx.signal, &a.level_mean, &[1e-2, 3e-3]);
+    assert_eq!(ev["amplitude"], json!(amp));
+    let rlm = amp.rlm.unwrap();
+    assert!(rlm > 0.8 && rlm <= 1.0, "R_LM {rlm}");
+    assert!(amp.overshoot[1] >= amp.overshoot[0], "{:?}", amp.overshoot);
+    assert_eq!(ev["traces"], json!(r.symbols.len()));
 
     let t = tdecq(
         &r.rx.reference_optical,

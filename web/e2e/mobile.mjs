@@ -84,6 +84,16 @@ for (const id of ['vcsel', 'el1', 'ana', 'eye']) {
     `tap “${id}”: inspector scrolled into view (top ${Math.round(ib?.y)} px), no sideways scrolling (${await overflow()} px)`);
   await shot(`inspect-${id}`);
 }
+// The eye's scope view: fits the phone, fullscreen with touch, close button.
+check(inScreen(await box('.inspector .scope')) && inScreen(await box('.inspector .scope .results')), 'eye scope view and its results table fit on the screen');
+await page.tap('.inspector .scope .fs');
+await page.waitForTimeout(600);
+const fsb = await box('.scope.full');
+check(fsb && Math.abs(fsb.width - vw) <= 1 && (await overflow()) <= 1 && inScreen(await box('.scope.full canvas')),
+  `fullscreen scope fills the phone screen (${Math.round(fsb?.width)} px), no sideways scrolling`);
+await shot('scope-full');
+await page.tap('.scope.full .close');
+check((await page.locator('.scope.full').count()) === 0, 'the ✕ button closes the fullscreen scope');
 await page.tap('.inspector .backgraph');
 await page.waitForTimeout(900);
 check(Math.abs((await box('.canvas')).y) < 40, 'Back to the graph scrolls to the canvas');

@@ -54,6 +54,8 @@ function build(st) {
 }
 
 export const EYE_LUT = build(eyeStops);
+/** Grey persistence (single colour, brighter = more hits), the scope's alternative to colour grade. */
+export const EYE_GRAY = build([[0, [70, 78, 70]], [1, [235, 245, 235]]]);
 /** Scope screen background behind the eye. */
 export const EYE_BG = [15, 17, 15];
 

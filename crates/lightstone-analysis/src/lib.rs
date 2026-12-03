@@ -18,7 +18,7 @@ pub mod stats;
 pub mod tdecq;
 
 pub use align::{align, Sampler};
-pub use eye::{eye_density, EyeDiagram};
+pub use eye::{eye_amplitude, eye_density, eye_window, EyeAmplitude, EyeDiagram, EyeWindow};
 pub use pam4::{
     analyze, analyze_levels, ber_from_ser, infer_levels, AnalysisOptions, Pam4Analysis,
 };

@@ -329,6 +329,71 @@ def modulator():
     f.save("Isometric cut-away of a carrier-depletion phase shifter: a rib waveguide with p and n doped halves, metal electrodes on both sides and the optical mode at the junction.")
 
 
+def mesh():
+    """4 × 4 Clements mesh; light powers along the waveguides from the mesh's transfer
+    matrices (random phases, input on waveguide 1)."""
+    f = Fig("siph3d-mesh", "A programmable 4 × 4 MZI mesh computing with light", "Six MZIs with heaters form a 4 × 4 matrix; light entering at one input is spread over all outputs as the programmed matrix says.",
+            scale=0.58, origin=(430, 150))
+    N, X1, Y1 = 4, 900, 330
+    zd = f.wafer(0, 0, X1, Y1, -30, 0, 22)
+    ys = [70 + i * 64 for i in range(N)]
+    cols = [[(0, 1), (2, 3)], [(1, 2)], [(0, 1), (2, 3)], [(1, 2)]]
+    x0, dx = 110, 180
+    rng = np.random.default_rng(7)
+    B = np.array([[1, 1j], [1j, 1]]) / np.sqrt(2)
+    field = np.zeros(N, complex)
+    field[0] = 1.0
+    powers = [np.abs(field) ** 2]
+    mzis = []
+    for c, pairs in enumerate(cols):
+        for (i, j) in pairs:
+            th, ph = rng.uniform(0, np.pi), rng.uniform(0, 2 * np.pi)
+            T = B @ np.diag([np.exp(1j * th), 1]) @ B @ np.diag([np.exp(1j * ph), 1])
+            field[[i, j]] = T @ field[[i, j]]
+            mzis.append((c, i, j))
+        powers.append(np.abs(field) ** 2)
+    # waveguides: straight between MZIs, jogging together inside each MZI's couplers
+    for w in range(N):
+        pts, inten = [], []
+        for c in range(len(cols) + 1):
+            xa = 0 if c == 0 else x0 + (c - 1) * dx + 140
+            xb = X1 if c == len(cols) else x0 + c * dx
+            seg = straight((xa, ys[w]), (xb, ys[w]), 12)
+            pts += seg
+            inten += [float(powers[c][w])] * len(seg)
+            if c < len(cols):
+                partner = next(((i, j) for (i, j) in cols[c] if w in (i, j)), None)
+                if partner:
+                    yin = ys[w] + (14 if w == partner[0] else -14)
+                    mid = bez((xb, ys[w]), (xb + 25, ys[w]), (xb + 25, yin), (xb + 50, yin), 14)[1:] + straight((xb + 50, yin), (xb + 90, yin), 6)[1:] \
+                        + bez((xb + 90, yin), (xb + 115, yin), (xb + 115, ys[w]), (xb + 140, ys[w]), 14)[1:]
+                    pts += [tuple(p) for p in mid]
+                    inten += [float(0.5 * (powers[c][w] + powers[c + 1][w]))] * len(mid)
+                else:
+                    seg = straight((xb, ys[w]), (xb + 140, ys[w]), 10)[1:]
+                    pts += seg
+                    inten += [float(powers[c][w])] * len(seg)
+        f.ridge(pts, zd, zd + 10, 7, inten)
+    for c, i, j in mzis:
+        xb = x0 + c * dx
+        yh = ys[i] - 2
+        f.box(xb + 52, yh - 7, xb + 88, yh + 7, zd + 16, zd + 19, "#e3953a", "#8a5a20", "#a8702a")
+    f.cladding(0, 0, X1, Y1, zd, zd + 24)
+    P = f.P
+    for w in range(N):
+        f.arrow(P(-60, ys[w], zd + 12), P(-5, ys[w], zd + 12), GLOW if w == 0 else "#5b6378")
+    out = powers[-1]
+    for w in range(N):
+        x, y = P(X1 + 10, ys[w], zd + 12)
+        f.text(x + 8, y + 4, f"{100 * out[w]:.0f} %", 12.5, GLOW if out[w] > 0.05 else DIM, weight=600)
+    f.label(P(20, ys[0], zd + 10), 300, 140, "Input: light on waveguide 1", "the vector x = (1, 0, 0, 0)", GLOW)
+    c, i, j = mzis[0]
+    f.label(P(x0 + 70, ys[i] + 32, zd + 10), 300, 500, "One MZI = a programmable 2×2 block", "two couplers + heater: split θ, phase φ")
+    f.label(P(x0 + dx + 70, ys[1] - 2, zd + 19), 920, 110, "Heaters set the matrix", "6 MZIs = 4·3/2 for any 4 × 4", "#e3953a")
+    f.label(P(X1 - 30, ys[3], zd + 10), 920, 560, "Outputs: y = U x", "detected powers |y|² at each port", GLOW)
+    f.save("Isometric view of a 4 by 4 Clements mesh of six Mach-Zehnder interferometers with heaters; light entering waveguide 1 spreads over the four outputs, with the output percentages shown.")
+
+
 if __name__ == "__main__":
     waveguide()
     coupler()
@@ -336,3 +401,4 @@ if __name__ == "__main__":
     ring()
     grating()
     modulator()
+    mesh()

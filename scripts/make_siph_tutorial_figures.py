@@ -120,7 +120,45 @@ def ring() -> None:
     print(f"ring: FSR {fsr*1e9:.2f} nm, FWHM {fwhm*1e12:.0f} pm, Q {LAM0/fwhm:.0f}, through extinction {-10*np.log10(thru.min()):.1f} dB, drop peak {10*np.log10(drop.max()):.2f} dB")
 
 
+def mesh_fidelity() -> None:
+    # Fidelity of Clements meshes with Gaussian phase errors (Monte Carlo, random settings).
+    rng = np.random.default_rng(3)
+    B = np.array([[1, 1j], [1j, 1]]) / np.sqrt(2)
+
+    def mesh_u(n, th, ph):
+        U = np.eye(n, dtype=complex)
+        k = 0
+        for c in range(n):
+            for i in range(c % 2, n - 1, 2):
+                T = B @ np.diag([np.exp(1j * th[k]), 1]) @ B @ np.diag([np.exp(1j * ph[k]), 1])
+                G = np.eye(n, dtype=complex)
+                G[np.ix_([i, i + 1], [i, i + 1])] = T
+                U = G @ U
+                k += 1
+        return U
+
+    sig = np.linspace(0, 0.2, 21)
+    fig, ax = plt.subplots(figsize=(5.4, 2.8))
+    for n, ls in [(4, "-"), (8, (0, (4, 2))), (16, (0, (1.5, 1.5)))]:
+        m = n * (n - 1) // 2
+        f_mean = []
+        for s_ in sig:
+            vals = []
+            for _ in range(60):
+                th, ph = rng.uniform(0, np.pi, m), rng.uniform(0, 2 * np.pi, m)
+                U = mesh_u(n, th, ph)
+                Ue = mesh_u(n, th + rng.normal(0, s_, m), ph + rng.normal(0, s_, m))
+                vals.append(abs(np.trace(U.conj().T @ Ue)) ** 2 / n**2)
+            f_mean.append(np.mean(vals))
+        ax.plot(sig, f_mean, color=INK if n != 8 else ACCENT, lw=1.3, ls=ls, label=f"{n} × {n} ({m} MZIs)")
+    ax.set(xlabel="phase error per phase shifter (rms) [rad]", ylabel="fidelity", xlim=(0, 0.2), ylim=(0, 1.02), xticks=[0, 0.05, 0.1, 0.15, 0.2], xticklabels=["0", "0.05", "0.10", "0.15", "0.20"])
+    ax.legend(frameon=False, fontsize=9, loc="lower left")
+    save(fig, "siph-mesh-fidelity", "Fidelity of MZI meshes vs. phase error",
+         "Mean fidelity of 4x4, 8x8 and 16x16 Clements meshes with Gaussian errors on every phase shifter: larger meshes lose fidelity faster.")
+
+
 if __name__ == "__main__":
     coupler()
     mzi()
     ring()
+    mesh_fidelity()

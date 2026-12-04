@@ -264,7 +264,72 @@ with the quantum efficiency η, the elementary charge q, Planck's constant h and
 
 **A loss budget for the chip.** From fiber in to fiber out on the through path: two grating couplers at 3.5 dB each, two MMIs at 0.2 dB, 3 mm of waveguide at 2 dB/cm (0.6 dB) and the ring's through port off resonance (≈ 0 dB): about 8 dB, of which the gratings are almost 90 %. This is typical: coupling to the fiber dominates the loss of most silicon photonics chips, which is why edge couplers are used in products where every dB counts.
 
-## 10. How such a chip is simulated
+## 10. Optical computing: matrices made of light
+
+Most of the arithmetic in a neural network is matrix–vector multiplication, y = M x. A linear photonic circuit does exactly this to the light passing through it: the output fields are a matrix times the input fields. The multiplication happens while the light propagates, in picoseconds, and costs no energy by itself. The energy goes into writing the inputs onto the light, holding the matrix (heaters) and reading the outputs. This is why programmable photonic circuits are studied as accelerators for AI.
+
+### 10.1 The MZI as a programmable 2×2 matrix
+
+An MZI built from two 50:50 directional couplers (Section 6), with a phase shifter θ on one inner arm and a phase shifter φ at one input, has the 2×2 transfer matrix
+
+$$T(\theta, \varphi) = B\thinspace D(\theta)\thinspace B\thinspace D(\varphi)$$
+
+where B is the 50:50 coupler (through amplitude 1/√2, cross amplitude j/√2) and D(α) applies the phase α to the first waveguide. θ sets the split: a fraction sin²(θ/2) of the power entering the first input stays on the first waveguide, the rest crosses over. φ sets the relative phase. With both, the MZI can realize any 2×2 unitary matrix (any lossless way of mixing two waveguides), up to output phases.
+
+### 10.2 Meshes: any N × N unitary
+
+Arranging MZIs in a mesh, each one mixing two neighbouring waveguides, builds up larger matrices. Two layouts are known to reach **every** N × N unitary matrix U with N(N − 1)/2 MZIs:
+
+- **Reck** (triangular, 1994): a triangle of MZIs; simple, but the paths through it have different lengths and losses.
+- **Clements** (rectangular, 2016): alternating columns of MZIs on the pairs (1, 2), (3, 4), … and (2, 3), (4, 5), …; all paths pass the same number of MZIs, so losses are balanced and errors hurt less.
+
+For a 4 × 4 matrix that is 6 MZIs, for 8 × 8 it is 28, for 64 × 64 it is 2016. Finding the θ and φ of every MZI for a target U is a known algorithm (the "decomposition" of the matrix), so the chip is programmed by computing phases and setting heater powers.
+
+![Illustrative 3D view of a 4 × 4 Clements mesh: four waveguides, six MZIs with heaters; light entering on waveguide 1 spreads over the four outputs (6 %, 35 %, 56 %, 2 %).](img/siph3d-mesh.svg)
+
+*Illustrative, not to scale: a 4 × 4 mesh with six MZIs. The output percentages are computed from the mesh's transfer matrices for random heater settings and light on input 1.*
+
+A matrix that is not unitary (most neural-network weights) is split by the **singular value decomposition** M = U Σ V†: two meshes for U and V† and a column of attenuators (or MZIs used as variable attenuators) for the diagonal Σ. This was the architecture of the first demonstrations of optical neural networks on silicon chips.
+
+### 10.3 The incoherent alternative: weight banks
+
+Instead of mixing fields, each input can travel on its own wavelength in one shared waveguide. A tunable ring per wavelength (Section 8) sends a chosen fraction of that wavelength to its drop port; a pair of photodiodes on the drop and through ports subtracts the two powers (**balanced detection**). The output is a weighted sum of the input powers with weights between −1 and +1. Phases do not matter here, which makes the scheme robust, but the rings must be tuned precisely and their neighbouring resonances must not overlap (crosstalk).
+
+### 10.4 What limits the accuracy
+
+Digital hardware computes exactly; a photonic chip computes with errors. The main ones:
+
+- **Phase errors:** every heater setting is off by a little (fabrication, temperature, the resolution of the DAC that drives it). The errors add up through the mesh: the larger the mesh, the faster the implemented matrix drifts from the target.
+- **Split errors** of the couplers: an MZI whose couplers are not exactly 50:50 cannot reach full extinction (Section 7), so some matrices cannot be reached exactly.
+- **Loss** grows with the number of MZIs a path passes; unequal losses distort the matrix.
+- **Thermal crosstalk:** a heater also warms its neighbours, so setting one MZI disturbs others.
+- **Noise at the detectors** (thermal, shot and laser noise, as in a link receiver): it limits the precision of each output to a number of effective bits, ENOB ≈ (SNR_dB − 1.76)/6.02.
+
+How close the implemented matrix U' is to the target U is measured by the **fidelity**
+
+$$F = \frac{\lvert\mathrm{tr}(U^\dagger U')\rvert^2}{N^2}$$
+
+which is 1 for a perfect match. Its decline with the phase error shows why large meshes need calibration:
+
+![Mean fidelity of 4 × 4, 8 × 8 and 16 × 16 Clements meshes versus the rms phase error of every phase shifter: the 16 × 16 mesh falls to about 0.6 at 0.2 rad, the 4 × 4 stays above 0.9.](img/siph-mesh-fidelity.svg)
+
+*Monte Carlo over random mesh settings with Gaussian errors on every phase shifter (`scripts/make_siph_tutorial_figures.py`).*
+
+In practice, chips are calibrated after fabrication (measuring and correcting each MZI), heater crosstalk is compensated in software, and the nonlinear activation function between layers is usually applied electronically. Typical precisions reported are a few to about 8 bits, enough for inference with networks trained to tolerate it.
+
+### 10.5 How it could be simulated in Lightstone (planned)
+
+A photonic matrix processor is a passive circuit, so the planned circuit simulator could model it completely:
+
+- generate Reck or Clements meshes of any size, and program them to a target matrix;
+- compute the matrix the circuit really implements (with loss and wavelength dependence) and its fidelity;
+- add fabrication and control errors and thermal crosstalk, and run Monte Carlo over them;
+- add the input modulators and the detector noise of Lightstone's receiver models, giving SNR and effective bits per output;
+- in Python, map a trained neural-network layer onto the simulated chip and compare its classification accuracy with the digital layer.
+
+This is not implemented yet.
+
+## 11. How such a chip is simulated
 
 Designing a chip happens on three levels:
 
@@ -278,10 +343,13 @@ A silicon photonics extension of Lightstone would work at the circuit level, wit
 
 *Concept image, not implemented: a circuit editor with a wavelength sweep and automatic measurements, and the circuit used as one component of a link.*
 
-## 11. Further reading
+## 12. Further reading
 
 - L. Chrostowski, M. Hochberg, *Silicon Photonics Design: From Devices to Systems*, Cambridge University Press, 2015: the standard textbook, from waveguides to circuits and layout.
 - W. Bogaerts et al., "Silicon microring resonators", *Laser & Photonics Reviews* 6(1), 2012: rings in depth, with all formulas.
 - G. T. Reed, A. P. Knights, *Silicon Photonics: An Introduction*, Wiley, 2004.
 - R. A. Soref, B. R. Bennett, "Electrooptical effects in silicon", *IEEE J. Quantum Electron.* 23(1), 1987: the plasma dispersion effect behind silicon modulators.
+- M. Reck et al., "Experimental realization of any discrete unitary operator", *Phys. Rev. Lett.* 73, 1994; W. R. Clements et al., "Optimal design for universal multiport interferometers", *Optica* 3, 2016: the two mesh layouts.
+- Y. Shen et al., "Deep learning with coherent nanophotonic circuits", *Nature Photonics* 11, 2017: an optical neural network on a silicon MZI mesh.
+- A. N. Tait et al., "Neuromorphic photonic networks using silicon photonic weight banks", *Scientific Reports* 7, 2017: ring weight banks.
 - In this repository: [`tutorial-signals-and-math.md`](tutorial-signals-and-math.md) (signals, noise and PAM-4 in Lightstone's link simulator), [`tutorial-tdecq.md`](tutorial-tdecq.md) (how transmitters are graded).

@@ -8,7 +8,7 @@
 
   const display = (s) => {
     const v = get(target, s.path);
-    return v === undefined || v === null ? s.min : v / (s.scale ?? 1);
+    return v === undefined || v === null ? (s.def ?? s.min) : v / (s.scale ?? 1);
   };
   function emit(s, ev, final) {
     const v = Number(ev.currentTarget.value) * (s.scale ?? 1);

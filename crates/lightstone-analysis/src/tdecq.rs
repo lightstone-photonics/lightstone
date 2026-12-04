@@ -27,6 +27,7 @@
 //!   (reference/lightstone_ref, V19); not against a commercial scope.
 
 use crate::align::{align, Sampler};
+use crate::eye::{eye_amplitude, EyeAmplitude};
 use crate::stats::{q_func, q_inv};
 use lightstone_core::dsp::BesselThomson4;
 use lightstone_core::ffe::{measure_oma, plateau_center, solve_dense};
@@ -50,9 +51,19 @@ pub struct TdecqOptions {
     /// OMA_outer measured separately (e.g. per 121.8.4); `None` = settled runs of the pattern.
     pub oma_outer: Option<f64>,
     /// Taps of the T-spaced reference equalizer (odd, 1 … 15; default 5 as in IEEE 802.3).
-    /// 1 = no equalization (the single tap is 1 because Σc = 1). The main cursor is the middle
-    /// tap.
+    /// 1 = no equalization (the single tap is 1 because Σc = 1).
     pub ffe_taps: usize,
+    /// Taps before the main cursor (precursors); `None` = (ffe_taps − 1)/2, the main cursor in
+    /// the middle. Scopes call this "max precursors"; 802.3db measurements with 9 taps use 3.
+    pub precursors: Option<usize>,
+    /// Threshold adjustment (`eq:tdecq-threshold-adjust`): each of the three thresholds may
+    /// move by up to this fraction of OMA_outer to minimize TDECQ (802.3cd: 0.01, 802.3db:
+    /// 0.02). 0 = fixed thresholds.
+    pub threshold_adjust: f64,
+    /// Fiber emulation filter (`eq:tdecq-fiber-emulation`, 802.3db Table 167-12): a Gaussian
+    /// low-pass with |H|² = ½ at this frequency \[Hz\] (e.g. 18.0e9 for 100 m OM4), applied
+    /// to the reference-receiver waveform. `None` = none (TECQ / back-to-back).
+    pub fiber_emulation: Option<f64>,
 }
 
 impl Default for TdecqOptions {
@@ -64,6 +75,9 @@ impl Default for TdecqOptions {
             histogram_bins: 1000,
             oma_outer: None,
             ffe_taps: 5,
+            precursors: None,
+            threshold_adjust: 0.0,
+            fiber_emulation: None,
         }
     }
 }
@@ -77,9 +91,36 @@ impl TdecqOptions {
                 "ffe_taps must be odd and 1 … 15 (1 = no equalizer, 5 = IEEE reference); got {l}"
             ));
         }
+        if let Some(p) = self.precursors {
+            if p >= l {
+                return Err(format!(
+                    "precursors must be less than ffe_taps ({l}); got {p}"
+                ));
+            }
+        }
+        if !(0.0..=0.1).contains(&self.threshold_adjust) {
+            return Err(format!(
+                "threshold_adjust must be 0 … 0.1 (fraction of OMA; 0.01 = 1 %); got {}",
+                self.threshold_adjust
+            ));
+        }
+        if let Some(f) = self.fiber_emulation {
+            if !(f > 0.0 && f.is_finite()) {
+                return Err("fiber_emulation must be a positive frequency in Hz".into());
+            }
+        }
         Ok(())
     }
+
+    /// Index of the main cursor among the equalizer taps.
+    pub fn main_cursor(&self) -> usize {
+        self.precursors.unwrap_or((self.ffe_taps - 1) / 2)
+    }
 }
+
+/// Hit ratios of the overshoot/undershoot reported with TDECQ (802.3cu: 1e-2; proposed for
+/// 802.3db: 3e-3).
+pub const TDECQ_HIT_RATIOS: [f64; 2] = [1e-2, 3e-3];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TdecqResult {
@@ -95,6 +136,9 @@ pub struct TdecqResult {
     pub sigma_g: f64,
     pub phase: f64,
     pub delay: usize,
+    /// Overshoot/undershoot of the reference-receiver waveform (before the fiber emulation
+    /// and the equalizer) at [`TDECQ_HIT_RATIOS`], relative to OMA_outer; also its R_LM.
+    pub amplitude: EyeAmplitude,
 }
 
 /// Q_t such that 1.5·Q(Q_t) = SER_TARGET (≈ 3.414).
@@ -102,11 +146,11 @@ pub fn q_t() -> f64 {
     q_inv(SER_TARGET / 1.5)
 }
 
-/// Constrained LS FFE with `l` taps, main cursor `m = (l − 1)/2`: minimize
+/// Constrained LS FFE with `l` taps, main cursor at index `main`: minimize
 /// Σ(Σⱼ cⱼ y_{n+m−j} − tₙ)² subject to Σcⱼ = 1. Returns (taps, mean squared error).
-fn design_ffe(y: &[f64], t: &[f64], l: usize) -> (Vec<f64>, f64) {
+fn design_ffe(y: &[f64], t: &[f64], l: usize, main: usize) -> (Vec<f64>, f64) {
     let n = y.len();
-    let m = (l - 1) as i64 / 2;
+    let m = main as i64;
     let at = |i: i64| y[i.rem_euclid(n as i64) as usize];
     let mut r = vec![vec![0.0; l + 1]; l + 1];
     let mut p = vec![0.0; l + 1];
@@ -213,10 +257,15 @@ impl SliceHist {
     }
 }
 
-/// OMA_outer per IEEE 802.3 121.8.4: P3 is the mean over the central 2 UI of a run of exactly
-/// 7 threes, P0 the same for a run of exactly 6 zeros (all such runs averaged). `None` if the
-/// pattern has no such runs.
-fn oma_outer_121(waveform: &[f64], symbols: &[u8], sps: usize, delay: usize) -> Option<f64> {
+/// Outer levels per IEEE 802.3 121.8.4: P3 is the mean over the central 2 UI of a run of
+/// exactly 7 threes, P0 the same for a run of exactly 6 zeros (all such runs averaged).
+/// Returns (P0, P3); `None` if the pattern has no such runs.
+fn outer_levels_121(
+    waveform: &[f64],
+    symbols: &[u8],
+    sps: usize,
+    delay: usize,
+) -> Option<(f64, f64)> {
     let n = symbols.len();
     let nw = waveform.len();
     let level = |k: u8, run: usize| -> Option<f64> {
@@ -240,7 +289,7 @@ fn oma_outer_121(waveform: &[f64], symbols: &[u8], sps: usize, delay: usize) -> 
         }
         (cnt > 0).then(|| acc / cnt as f64)
     };
-    Some(level(3, 7)? - level(0, 6)?)
+    Some((level(0, 6)?, level(3, 7)?))
 }
 
 /// Mean P_ave crossing phase of the waveform \[UI, circular mean\], relative to the symbols.
@@ -267,14 +316,72 @@ pub fn tdecq(
     baud: f64,
     opts: &TdecqOptions,
 ) -> TdecqResult {
+    if let Err(e) = opts.validate() {
+        panic!("{e}");
+    }
+    let reference = waveform;
+    // Fiber emulation (eq:tdecq-fiber-emulation): Gaussian |H|² = ½ at f_A, zero phase.
+    let emulated;
+    let waveform: &[f64] = match opts.fiber_emulation {
+        Some(fa) => {
+            let sp = lightstone_core::dsp::Spectral::new(waveform.len());
+            let g = std::f64::consts::LN_2 / 2.0;
+            emulated = sp.filter(waveform, baud * sps as f64, |f| {
+                Complex64::new((-g * (f / fa).powi(2)).exp(), 0.0)
+            });
+            &emulated
+        }
+        None => waveform,
+    };
     let delay = opts.delay.unwrap_or_else(|| align(waveform, symbols, sps));
     let s = Sampler::new(waveform, sps, delay);
     let n = symbols.len();
     let p_ave = waveform.iter().sum::<f64>() / waveform.len() as f64;
     let oma = opts
         .oma_outer
-        .or_else(|| oma_outer_121(waveform, symbols, sps, delay))
+        .or_else(|| outer_levels_121(waveform, symbols, sps, delay).map(|(p0, p3)| p3 - p0))
         .unwrap_or_else(|| measure_oma(&s, symbols, 4));
+    // Overshoot of the reference-receiver waveform (before fiber emulation), against its own
+    // outer levels.
+    let amplitude = {
+        let d0 = opts.delay.unwrap_or_else(|| align(reference, symbols, sps));
+        let ave = reference.iter().sum::<f64>() / reference.len() as f64;
+        let (p0, p3) = outer_levels_121(reference, symbols, sps, d0).unwrap_or_else(|| {
+            let o = measure_oma(&Sampler::new(reference, sps, d0), symbols, 4);
+            (ave - o / 2.0, ave + o / 2.0)
+        });
+        let s0 = Sampler::new(reference, sps, d0);
+        let mut means = [0.0; 4];
+        let mut cnt = [0usize; 4];
+        // Inner level means at the eye centre of the reference waveform (mean P_ave
+        // crossing + 0.5 UI), for R_LM.
+        let y = s0.at_phase((crossing_phase(reference, sps, d0, ave) + 0.5).rem_euclid(1.0));
+        // Settled levels: the middle symbol of runs of at least five equal symbols (three if
+        // the pattern has none), so the transmitter's ISI has died out.
+        let ns = symbols.len();
+        let settled = |i: usize, h: usize| {
+            (1..=h).all(|d| {
+                symbols[(i + d) % ns] == symbols[i] && symbols[(i + ns - d) % ns] == symbols[i]
+            })
+        };
+        for h in [2usize, 1] {
+            for i in 0..ns {
+                if settled(i, h) {
+                    means[symbols[i] as usize] += y[i];
+                    cnt[symbols[i] as usize] += 1;
+                }
+            }
+            if cnt.iter().all(|&c| c > 0) {
+                break;
+            }
+            means = [0.0; 4];
+            cnt = [0; 4];
+        }
+        let mut lv: Vec<f64> = (0..4).map(|k| means[k] / cnt[k].max(1) as f64).collect();
+        lv[0] = p0;
+        lv[3] = p3;
+        eye_amplitude(reference, &lv, &TDECQ_HIT_RATIOS)
+    };
     let thresholds = [p_ave - oma / 3.0, p_ave, p_ave + oma / 3.0];
     let target: Vec<f64> = symbols
         .iter()
@@ -286,15 +393,12 @@ pub fn tdecq(
     // 1) MMSE phase search (cheap).
     let mut mses = Vec::with_capacity(np);
     let l = opts.ffe_taps;
-    if let Err(e) = opts.validate() {
-        panic!("{e}");
-    }
-    let main = (l - 1) / 2;
+    let main = opts.main_cursor();
     let mut per_phase: Vec<Vec<f64>> = Vec::with_capacity(np);
     for i in 0..np {
         let ph = i as f64 / np as f64;
         let y = s.at_phase(ph);
-        let (c, mse) = design_ffe(&y, &target, l);
+        let (c, mse) = design_ffe(&y, &target, l, main);
         per_phase.push(c);
         mses.push(mse);
     }
@@ -320,7 +424,7 @@ pub fn tdecq(
             }
         }
     }
-    let mut best: Option<TdecqResult> = None;
+    let mut evaluated: Vec<(TdecqResult, Vec<SliceHist>, f64)> = Vec::new();
     for idx in candidates {
         let ph = idx as f64 / np as f64;
         let c = per_phase[idx].clone();
@@ -345,31 +449,9 @@ pub fn tdecq(
                 opts.histogram_bins,
             ));
         }
-        let ser_at = |sg: f64| {
-            hists
-                .iter()
-                .map(|h| h.ser(sg, &thresholds))
-                .fold(0.0, f64::max)
-        };
-        let (tdecq_db, sigma_g) = if oma <= 0.0 || ser_at(0.0) > SER_TARGET {
-            (None, 0.0)
-        } else {
-            let (mut lo, mut hi) = (0.0, oma);
-            // 40 halvings: σ_G resolved to 1e-12 of OMA.
-            for _ in 0..40 {
-                let mid = 0.5 * (lo + hi);
-                if ser_at(mid) <= SER_TARGET {
-                    lo = mid;
-                } else {
-                    hi = mid;
-                }
-            }
-            let sg = lo;
-            let r = (oma / (6.0 * qt)) / (sg / ceq);
-            (Some(10.0 * r.log10()), sg)
-        };
+        let sigma_g = sigma_g_of(&hists, &thresholds, oma);
         let res = TdecqResult {
-            tdecq_db,
+            tdecq_db: tdecq_of(sigma_g, oma, qt, ceq),
             ceq_db: 10.0 * ceq.log10(),
             taps: c,
             oma_outer: oma,
@@ -378,17 +460,92 @@ pub fn tdecq(
             sigma_g,
             phase: ph,
             delay,
+            amplitude: amplitude.clone(),
         };
-        let better = match (&best, res.tdecq_db) {
-            (None, _) => true,
-            (Some(b), Some(t)) => b.tdecq_db.is_none_or(|bt| t < bt),
-            (Some(_), None) => false,
-        };
-        if better {
-            best = Some(res);
+        evaluated.push((res, hists, ceq));
+    }
+    let key = |r: &TdecqResult| r.tdecq_db.unwrap_or(f64::INFINITY);
+    evaluated.sort_by(|a, b| key(&a.0).total_cmp(&key(&b.0)));
+    // 3) Threshold adjustment (eq:tdecq-threshold-adjust) at the three best phases.
+    if opts.threshold_adjust > 0.0 && oma > 0.0 {
+        let lim = opts.threshold_adjust * oma;
+        for (res, hists, ceq) in evaluated.iter_mut().take(3) {
+            let th = adjust_thresholds(hists, &thresholds, lim, oma, res.sigma_g);
+            let sg = sigma_g_of(hists, &th, oma);
+            if sg > res.sigma_g {
+                res.sigma_g = sg;
+                res.thresholds = th;
+                res.tdecq_db = tdecq_of(sg, oma, qt, *ceq);
+            }
+        }
+        evaluated.sort_by(|a, b| key(&a.0).total_cmp(&key(&b.0)));
+    }
+    evaluated
+        .into_iter()
+        .next()
+        .expect("at least one phase evaluated")
+        .0
+}
+
+/// Largest σ (at the equalizer output) with SER ≤ target in both slices; 0 if the eye fails
+/// the target even without noise.
+fn sigma_g_of(hists: &[SliceHist], th: &[f64; 3], oma: f64) -> f64 {
+    let ser_at = |sg: f64| hists.iter().map(|h| h.ser(sg, th)).fold(0.0, f64::max);
+    if oma <= 0.0 || ser_at(0.0) > SER_TARGET {
+        return 0.0;
+    }
+    let (mut lo, mut hi) = (0.0, oma);
+    // 40 halvings: σ_G resolved to 1e-12 of OMA.
+    for _ in 0..40 {
+        let mid = 0.5 * (lo + hi);
+        if ser_at(mid) <= SER_TARGET {
+            lo = mid;
+        } else {
+            hi = mid;
         }
     }
-    best.expect("at least one phase evaluated")
+    lo
+}
+
+fn tdecq_of(sigma_g: f64, oma: f64, qt: f64, ceq: f64) -> Option<f64> {
+    (sigma_g > 0.0).then(|| 10.0 * ((oma / (6.0 * qt)) / (sigma_g / ceq)).log10())
+}
+
+/// Thresholds within ±`lim` of the fixed ones that minimize the worst-slice SER at the noise
+/// σ_G of the fixed thresholds (or a small probe noise if the eye was closed): coordinate
+/// search over the three thresholds, a grid and two refinements each, two sweeps. Lowering
+/// the SER at σ_G raises σ_G, so TDECQ never increases.
+fn adjust_thresholds(
+    hists: &[SliceHist],
+    fixed: &[f64; 3],
+    lim: f64,
+    oma: f64,
+    sigma0: f64,
+) -> [f64; 3] {
+    let sigma = if sigma0 > 0.0 { sigma0 } else { 0.02 * oma };
+    let ser = |th: &[f64; 3]| hists.iter().map(|h| h.ser(sigma, th)).fold(0.0, f64::max);
+    let mut th = *fixed;
+    let mut best = ser(&th);
+    for _ in 0..2 {
+        for k in 0..3 {
+            let (mut c, mut step) = (th[k], lim / 6.0);
+            for _ in 0..3 {
+                for i in -6..=6 {
+                    let v = (c + i as f64 * step).clamp(fixed[k] - lim, fixed[k] + lim);
+                    let mut t = th;
+                    t[k] = v;
+                    let e = ser(&t);
+                    if e < best {
+                        best = e;
+                        th = t;
+                    }
+                }
+                c = th[k];
+                step /= 6.0;
+            }
+        }
+    }
+    th
 }
 
 #[cfg(test)]
@@ -472,6 +629,153 @@ mod tests {
             };
             assert!(o.validate().is_err());
         }
+    }
+
+    /// PAM-4 waveform through the reference receiver, optionally with compressed inner levels.
+    fn filtered(lv: [f64; 4], sps: usize, baud: f64, f3_rel: f64) -> (Vec<f64>, Vec<u8>) {
+        use lightstone_core::dsp::Spectral;
+        let syms = prbs13q(PRBS13_DEFAULT_SEED);
+        let w: Vec<f64> = syms
+            .iter()
+            .flat_map(|&s| std::iter::repeat_n(lv[s as usize], sps))
+            .collect();
+        let bt = BesselThomson4::new(f3_rel * baud);
+        (
+            Spectral::new(w.len()).filter(&w, baud * sps as f64, |f| bt.response(f)),
+            syms,
+        )
+    }
+
+    /// Fiber emulation: a Gaussian of f_A applied by the option equals the same Gaussian
+    /// applied to the waveform beforehand; a narrower filter gives more TDECQ.
+    #[test]
+    fn fiber_emulation_option() {
+        use lightstone_core::dsp::Spectral;
+        let (sps, baud) = (16, 53.125e9);
+        let (y, syms) = filtered([0.2e-3, 0.6e-3, 1.0e-3, 1.4e-3], sps, baud, 0.5);
+        let g = |fa: f64| {
+            let k = std::f64::consts::LN_2 / 2.0;
+            Spectral::new(y.len()).filter(&y, baud * sps as f64, |f| {
+                Complex64::new((-k * (f / fa).powi(2)).exp(), 0.0)
+            })
+        };
+        let opt = |fa| TdecqOptions {
+            fiber_emulation: Some(fa),
+            ..TdecqOptions::default()
+        };
+        let a = tdecq(&y, &syms, sps, baud, &opt(18.0e9));
+        let b = tdecq(&g(18.0e9), &syms, sps, baud, &TdecqOptions::default());
+        assert!((a.tdecq_db.unwrap() - b.tdecq_db.unwrap()).abs() < 1e-9);
+        let t50 = tdecq(&y, &syms, sps, baud, &opt(33.6e9)).tdecq_db.unwrap();
+        let t0 = tdecq(&y, &syms, sps, baud, &TdecqOptions::default())
+            .tdecq_db
+            .unwrap();
+        let t100 = a.tdecq_db.unwrap();
+        println!("TDECQ b2b {t0:.3}, f_A 33.6 GHz {t50:.3}, 18.0 GHz {t100:.3} dB");
+        assert!(t0 < t50 && t50 < t100);
+        assert!(TdecqOptions {
+            fiber_emulation: Some(-1.0),
+            ..TdecqOptions::default()
+        }
+        .validate()
+        .is_err());
+    }
+
+    /// Precursors: the main cursor (largest tap) sits at the configured index; the default is
+    /// the middle tap; out-of-range counts are rejected.
+    #[test]
+    fn precursor_option() {
+        let (sps, baud) = (16, 53.125e9);
+        let (y, syms) = filtered([0.2e-3, 0.6e-3, 1.0e-3, 1.4e-3], sps, baud, 0.4);
+        let run = |p: Option<usize>| {
+            tdecq(
+                &y,
+                &syms,
+                sps,
+                baud,
+                &TdecqOptions {
+                    ffe_taps: 9,
+                    precursors: p,
+                    ..TdecqOptions::default()
+                },
+            )
+        };
+        let (mid, p3, p1) = (run(None), run(Some(3)), run(Some(1)));
+        assert_eq!(
+            TdecqOptions {
+                ffe_taps: 9,
+                ..TdecqOptions::default()
+            }
+            .main_cursor(),
+            4
+        );
+        // The main tap carries most of the weight, at the configured position.
+        let argmax = |c: &[f64]| {
+            c.iter()
+                .enumerate()
+                .fold((0, f64::MIN), |m, (i, &v)| if v > m.1 { (i, v) } else { m })
+                .0
+        };
+        assert_eq!(argmax(&mid.taps), 4);
+        assert_eq!(argmax(&p3.taps), 3);
+        assert_eq!(argmax(&p1.taps), 1);
+        println!(
+            "TDECQ 9 taps: 4 pre {:.3}, 3 pre {:.3}, 1 pre {:.3} dB",
+            mid.tdecq_db.unwrap(),
+            p3.tdecq_db.unwrap(),
+            p1.tdecq_db.unwrap()
+        );
+        for bad in [9, 12] {
+            assert!(TdecqOptions {
+                ffe_taps: 9,
+                precursors: Some(bad),
+                ..TdecqOptions::default()
+            }
+            .validate()
+            .is_err());
+        }
+    }
+
+    /// Threshold adjustment: with equally spaced levels it changes TDECQ by almost nothing; with
+    /// uneven levels the fixed thresholds are off-centre and adjusting them lowers TDECQ, more
+    /// with 2 % than with 1 %; the thresholds stay within the limit.
+    #[test]
+    fn threshold_adjustment() {
+        let (sps, baud) = (16, 53.125e9);
+        let opt = |a| TdecqOptions {
+            threshold_adjust: a,
+            ..TdecqOptions::default()
+        };
+        let (y, syms) = filtered([0.2e-3, 0.6e-3, 1.0e-3, 1.4e-3], sps, baud, 0.5);
+        let (t0, t2) = (
+            tdecq(&y, &syms, sps, baud, &opt(0.0)),
+            tdecq(&y, &syms, sps, baud, &opt(0.02)),
+        );
+        let d_lin = t0.tdecq_db.unwrap() - t2.tdecq_db.unwrap();
+        assert!((0.0..0.05).contains(&d_lin), "linear: {d_lin}");
+        // Both inner levels shifted up (a compressive transmitter): the middle eye is centred
+        // 2 % of OMA above the fixed threshold P_ave; R_LM = 0.75.
+        let (y, syms) = filtered([0.2e-3, 0.65e-3, 1.05e-3, 1.4e-3], sps, baud, 0.5);
+        let (a0, a1, a2) = (
+            tdecq(&y, &syms, sps, baud, &opt(0.0)),
+            tdecq(&y, &syms, sps, baud, &opt(0.01)),
+            tdecq(&y, &syms, sps, baud, &opt(0.02)),
+        );
+        let (x0, x1, x2) = (
+            a0.tdecq_db.unwrap(),
+            a1.tdecq_db.unwrap(),
+            a2.tdecq_db.unwrap(),
+        );
+        println!(
+            "R_LM {:.3}: TDECQ fixed {x0:.3}, 1 % {x1:.3}, 2 % {x2:.3} dB",
+            a0.amplitude.rlm.unwrap()
+        );
+        assert!(x1 < x0 - 0.02 && x2 < x1 - 0.02, "{x0} {x1} {x2}");
+        for (t, f) in a2.thresholds.iter().zip(&a0.thresholds) {
+            assert!((t - f).abs() <= 0.02 * a0.oma_outer * (1.0 + 1e-9));
+        }
+        assert!((a0.amplitude.rlm.unwrap() - 0.75).abs() < 0.03);
+        assert!(opt(0.2).validate().is_err());
     }
 
     #[test]

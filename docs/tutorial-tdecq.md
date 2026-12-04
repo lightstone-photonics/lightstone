@@ -222,7 +222,7 @@ for n in (5, 9):                                        # 802.3cd vs 802.3db equ
 
 **Measured waveforms:** a scope capture can be graded with the same code ([`measured-data.md`](measured-data.md)).
 
-**Where Lightstone differs from the standard** (all documented in [`model/tdecq.md`](model/tdecq.md), measured against an independent implementation in V19): MMSE taps instead of the full search, a phase search for the eye centre, per-symbol histograms. Together they make Lightstone 0.02–0.09 dB *conservative* (slightly higher TDECQ). Threshold adjustment and the 802.3db fiber emulation filter are not options of the node yet.
+**Where Lightstone differs from the standard** (all documented in [`model/tdecq.md`](model/tdecq.md), measured against an independent implementation in V19): MMSE taps instead of the full search, a phase search for the eye centre, per-symbol histograms. Together they make Lightstone 0.02–0.09 dB *conservative* (slightly higher TDECQ). The node also has the options a scope uses for 802.3db measurements: `fiber_emulation` (the Gaussian filter of Step 2, e.g. 18.0e9 for 100 m), `precursors` (e.g. 3 with 9 taps) and `threshold_adjust` (0.01 or 0.02), and it reports the overshoot and R_LM of the waveform.
 
 ---
 

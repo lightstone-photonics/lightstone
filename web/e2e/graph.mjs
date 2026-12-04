@@ -628,6 +628,28 @@ await computed(before);
 await page.waitForFunction(() => document.querySelectorAll('.svelte-flow__node-component').length === 13, null, { timeout: 30000 });
 check(/^TDECQ \d/.test(await readout('tq')) && (await page.textContent('.inspector')).includes('V14b'),
   `100G SR example: ${await readout('tq')} dB, source and validation shown in the graph panel`);
+// TDECQ node options like a scope: 802.3db fiber emulation (100 m, 18 GHz) raises TDECQ;
+// threshold adjustment 2 % never raises it; the readout shows the overshoot.
+{
+  const t0 = Number((await readout('tq')).split(' ')[1]);
+  await clickNode('tq');
+  let b = await status();
+  await page.selectOption('.inspector label.row:has-text("Fiber emulation") select', String(18e9));
+  await computed(b);
+  const t1 = Number((await readout('tq')).split(' ')[1]);
+  b = await status();
+  await page.selectOption('.inspector label.row:has-text("Precursors") select', '3');
+  await computed(b);
+  const thr = page.locator('.inspector .slider:has-text("Threshold adjustment") input[type=range]');
+  b = await status();
+  await thr.fill('2');
+  await computed(b);
+  const t2 = Number((await readout('tq')).split(' ')[1]);
+  const rows = await lcdRows('tq');
+  check(t1 > t0 && t2 <= t1 + 1e-9 && /%$/.test(rows['Overshoot'] ?? ''),
+    `TDECQ ${t0} dB → with 18 GHz fiber emulation ${t1} dB → 3 precursors, ±2 % thresholds ${t2} dB; overshoot ${rows['Overshoot']}`);
+  await page.keyboard.press('Control+z'); await page.keyboard.press('Control+z'); await page.keyboard.press('Control+z');
+}
 
 // Settings (toolbar): symbol rate with line rate, presets, and a warning for a slow VCSEL.
 await page.click('button.setbtn');

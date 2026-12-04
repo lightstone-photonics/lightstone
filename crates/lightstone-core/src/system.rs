@@ -351,6 +351,7 @@ pub fn lane_graph(cfg: &LaneConfig, resolution: Resolution, level: Level) -> Gra
         serde_json::to_value(crate::components::DriverParams {
             jitter: cfg.tx.jitter.clone(),
             seed: Some(cfg.seed ^ crate::components::JITTER_SEED_XOR),
+            ..Default::default()
         })
         .expect("serializable"),
     )

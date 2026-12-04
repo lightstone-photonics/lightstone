@@ -83,6 +83,8 @@
   let canvasEl;
   /** On a phone the inspector is below the canvas: bring it into view after tapping a node. */
   const showInspector = () => phone && requestAnimationFrame(() => inspectorEl?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  /** Fiber emulation filters of 802.3db (Table 167-12) and the VR value used in IEEE contributions [Hz]. */
+  const FIBER_EMULATION = [[33.6e9, '33.6 GHz · 50 m OM4 (SR)'], [20.7e9, '20.7 GHz · VR'], [18.0e9, '18.0 GHz · 100 m OM4 (SR)']];
   /** Common symbol rates [Bd] with the PMD family they belong to. */
   const BAUD_PRESETS = [
     [10.3125e9, '10GBASE-SR (NRZ)'], [25.78125e9, '25GBASE-SR (NRZ)'], [26.5625e9, '50G per lane PAM-4 (802.3cd, cm)'],
@@ -931,6 +933,28 @@
           {/if}
           {#if node.kind === 'combiner'}
             <label class="row">Inputs <input type="number" min="2" max="8" value={node.params.inputs ?? 2} onchange={(e) => setSwitch('inputs', Number(e.currentTarget.value))} /></label>
+          {/if}
+          {#if node.kind === 'driver'}
+            <label class="row">Tx FIR taps (pre-emphasis; empty = none)
+              <input type="text" placeholder="e.g. -0.05, 1, -0.15" value={(node.params.tx_fir ?? []).join(', ')}
+                onchange={(e) => { const t = e.currentTarget.value.split(',').map((x) => x.trim()).filter(Boolean).map(parseNum); if (t.every(isFinite)) setSwitch('tx_fir', t); else e.currentTarget.value = (node.params.tx_fir ?? []).join(', '); }} />
+            </label>
+            <p class="hint">T-spaced taps such as c₋₁, c₀, c₁, normalized to Σc = 1; the largest tap is the main cursor.</p>
+          {/if}
+          {#if node.kind === 'tdecq'}
+            <label class="row">Precursors
+              <select value={node.params.precursors ?? ''} onchange={(e) => setSwitch('precursors', e.currentTarget.value === '' ? null : Number(e.currentTarget.value))}>
+                <option value="">auto (main tap in the middle)</option>
+                {#each Array.from({ length: node.params.ffe_taps ?? 5 }, (_, i) => i) as p}<option value={p}>{p}</option>{/each}
+              </select>
+            </label>
+            <label class="row">Fiber emulation (802.3db)
+              <select value={node.params.fiber_emulation == null ? '' : String(node.params.fiber_emulation)} onchange={(e) => setSwitch('fiber_emulation', e.currentTarget.value === '' ? null : Number(e.currentTarget.value))}>
+                <option value="">none (as measured at the input)</option>
+                {#each FIBER_EMULATION as [v, lab]}<option value={String(v)}>{lab}</option>{/each}
+                {#if node.params.fiber_emulation != null && !FIBER_EMULATION.some(([v]) => v === node.params.fiber_emulation)}<option value={String(node.params.fiber_emulation)}>{(node.params.fiber_emulation / 1e9).toFixed(2)} GHz (custom)</option>{/if}
+              </select>
+            </label>
           {/if}
           {#if node.kind === 'ffe'}
             <label class="row">Fixed taps (empty = adapt)

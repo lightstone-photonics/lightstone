@@ -102,6 +102,29 @@ def test_tdecq_ffe_taps(link):
         lightstone.tdecq(r.reference_optical, r.symbols, r.sps, r.baud, ffe_taps=4)
 
 
+def test_tdecq_scope_options(link):
+    """802.3db-style options from Python: fiber emulation = pre-filtered waveform; precursors
+    move the main tap; threshold adjustment never raises TDECQ; overshoot and R_LM reported."""
+    r, _ = link
+    w, s, sps, baud = np.asarray(r.reference_optical), r.symbols, r.sps, r.baud
+    fa = 18.0e9
+    f = np.fft.rfftfreq(w.size, 1 / (baud * sps))
+    pre = np.fft.irfft(np.fft.rfft(w) * np.exp(-np.log(2) / 2 * (f / fa) ** 2), n=w.size)
+    a = lightstone.tdecq(w, s, sps, baud, fiber_emulation=fa)
+    b = lightstone.tdecq(pre, s, sps, baud)
+    assert a["tdecq_db"] == pytest.approx(b["tdecq_db"], abs=1e-6)
+    t9 = lightstone.tdecq(w, s, sps, baud, ffe_taps=9, precursors=3, fiber_emulation=fa)
+    assert int(np.argmax(t9["taps"])) == 3
+    t9a = lightstone.tdecq(w, s, sps, baud, ffe_taps=9, precursors=3, fiber_emulation=fa, threshold_adjust=0.02)
+    assert t9a["tdecq_db"] <= t9["tdecq_db"] + 1e-12
+    amp = a["amplitude"]
+    assert 0.9 < amp["rlm"] <= 1.0 and len(amp["overshoot"]) == 2
+    print(f"\nTDECQ b2b-reference + 18 GHz emulation {a['tdecq_db']:.3f}; 9 taps/3 pre {t9['tdecq_db']:.3f}; "
+          f"+2 % thresholds {t9a['tdecq_db']:.3f} dB; R_LM {amp['rlm']:.3f}, overshoot {100 * amp['overshoot'][1]:.1f} %")
+    with pytest.raises(ValueError, match="precursors"):
+        lightstone.tdecq(w, s, sps, baud, ffe_taps=5, precursors=5)
+
+
 def test_ssprq_in_a_graph():
     g = lightstone.Graph.reference(lane_config={"tx": {"sps": 8}})
     g.settings["pattern_length"] = 65535

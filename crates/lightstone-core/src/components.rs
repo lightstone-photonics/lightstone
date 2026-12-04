@@ -237,13 +237,76 @@ impl Component for Prbs {
 
 /// Driver parameters (node kind `driver`): transmitter jitter and the seed of its random
 /// part.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DriverParams {
     #[serde(flatten)]
     pub jitter: JitterConfig,
     #[serde(with = "crate::seed::opt")]
     pub seed: Option<u64>,
+    /// Transmitter FIR (pre-emphasis, `eq:tx-fir`): T-spaced taps, e.g. \[c₋₁, c₀, c₁\] as in
+    /// a SerDes. Normalized to Σc = 1 (the settled levels keep their values). Empty = none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tx_fir: Vec<f64>,
+    /// Index of the main tap in `tx_fir`; `None` = the largest tap.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tx_fir_main: Option<usize>,
+    /// Level separation mismatch R_LM of PAM-4 (`eq:tx-rlm`): the inner drive levels move
+    /// towards the middle, 0.5 ∓ R_LM/6. 1 = equally spaced (default); ignored for NRZ.
+    #[serde(skip_serializing_if = "is_one")]
+    pub rlm: f64,
+}
+
+fn is_one(x: &f64) -> bool {
+    *x == 1.0
+}
+
+impl Default for DriverParams {
+    fn default() -> Self {
+        Self {
+            jitter: JitterConfig::default(),
+            seed: None,
+            tx_fir: Vec::new(),
+            tx_fir_main: None,
+            rlm: 1.0,
+        }
+    }
+}
+
+impl DriverParams {
+    /// T-spaced FIR transfer function H(f) = Σ c_k e^{−j2πf(k − main)T} / Σc, or `None`.
+    pub fn fir_response(&self, baud: f64) -> Option<impl Fn(f64) -> Complex64 + '_> {
+        if self.tx_fir.is_empty() {
+            return None;
+        }
+        let main = self.fir_main();
+        let sum: f64 = self.tx_fir.iter().sum();
+        Some(move |f: f64| {
+            self.tx_fir
+                .iter()
+                .enumerate()
+                .map(|(k, c)| {
+                    Complex64::from_polar(
+                        c / sum,
+                        -2.0 * std::f64::consts::PI * f * (k as f64 - main as f64) / baud,
+                    )
+                })
+                .sum()
+        })
+    }
+
+    fn fir_main(&self) -> usize {
+        self.tx_fir_main.unwrap_or_else(|| {
+            self.tx_fir
+                .iter()
+                .enumerate()
+                .fold(
+                    (0, f64::MIN),
+                    |m, (i, &c)| if c.abs() > m.1 { (i, c.abs()) } else { m },
+                )
+                .0
+        })
+    }
 }
 
 /// RJ above this fraction of a UI makes the first-order slope-noise model questionable.
@@ -274,6 +337,23 @@ impl Driver {
         }
         if j.sj_amplitude > 0.0 && !(j.sj_frequency > 0.0 && j.sj_frequency.is_finite()) {
             return Err("sj_frequency must be > 0.".into());
+        }
+        if !p.tx_fir.is_empty() {
+            if p.tx_fir.len() > 7 || p.tx_fir.iter().any(|c| !c.is_finite()) {
+                return Err("tx_fir must have 1 … 7 finite taps.".into());
+            }
+            let sum: f64 = p.tx_fir.iter().sum();
+            if sum.abs() < 1e-3 * p.tx_fir.iter().map(|c| c.abs()).sum::<f64>().max(1e-300) {
+                return Err(
+                    "tx_fir taps must not sum to zero (they are normalized to Σc = 1).".into(),
+                );
+            }
+            if p.tx_fir_main.is_some_and(|m| m >= p.tx_fir.len()) {
+                return Err("tx_fir_main must index a tap of tx_fir.".into());
+            }
+        }
+        if !(p.rlm > 0.0 && p.rlm <= 1.0) {
+            return Err("rlm must be in (0, 1] (1 = equally spaced levels).".into());
         }
         let seed = p
             .seed
@@ -371,7 +451,12 @@ impl Component for Driver {
                 d.levels
             ));
         }
-        let levels = tx::drive_levels(d.levels);
+        let mut levels = tx::drive_levels(d.levels);
+        if d.levels == 4 && self.p.rlm != 1.0 {
+            // eq:tx-rlm: inner levels 0.5 ∓ R_LM/6 (R_LM = 3·ES with ES = (L₁ − ½)/(L₀ − ½)).
+            levels[1] = 0.5 - self.p.rlm / 6.0;
+            levels[2] = 0.5 + self.p.rlm / 6.0;
+        }
         let (sps, baud) = (ctx.grid.sps, ctx.grid.baud);
         let j = &self.p.jitter;
         let mut warnings = Vec::new();
@@ -446,6 +531,22 @@ impl Component for Driver {
                     &ctx.spectral,
                 ))),
             });
+        }
+        // eq:tx-fir: the T-spaced pre-emphasis acts on the drive waveform, jitter included.
+        let mut base = base;
+        if let Some(h) = self.p.fir_response(baud) {
+            let (n, fs) = (ctx.grid.n(), ctx.grid.fs());
+            let hf: Vec<Complex64> = (0..n).map(|k| h(freq(k, n, fs))).collect();
+            for (c, h) in base.iter_mut().zip(&hf) {
+                *c *= h;
+            }
+            let hf = Arc::new(hf);
+            for t in noise.iter_mut() {
+                t.filter = Some(match &t.filter {
+                    Some(f) => Arc::new(f.iter().zip(hf.iter()).map(|(a, b)| a * b).collect()),
+                    None => hf.clone(),
+                });
+            }
         }
         let mut out = one_electrical(ElectricalSignal {
             quantity: Quantity::Dimensionless,

@@ -80,7 +80,8 @@ export function connects(from, to) {
   return b === null || (a !== null && a === b);
 }
 
-const s = (path, label, unit, min, max, step, digits, scale) => ({ path, label, unit, min, max, step, digits, scale });
+// `def`: value shown when the parameter is absent (the engine omits some defaults, e.g. the driver's rlm).
+const s = (path, label, unit, min, max, step, digits, scale, def) => ({ path, label, unit, min, max, step, digits, scale, def });
 
 export const SPECS = {
   driver: [
@@ -89,12 +90,16 @@ export const SPECS = {
     s('sj_amplitude', 'Sinusoidal jitter (peak)', 'ps', 0, 20, 0.1, 1, 1e-12),
     s('sj_frequency', 'SJ frequency', 'MHz', 1, 2000, 1, 0, 1e6),
     s('cdr_corner', 'Clock recovery corner', 'MHz', 0, 20, 0.1, 1, 1e6),
+    s('rlm', 'Level mismatch R_LM (PAM-4)', '', 0.6, 1, 0.005, 3, undefined, 1),
   ],
   rust_example: [
     s('gain', 'Gain g', '', 0, 2, 0.01, 2),
     s('delay', 'Delay τ', 'ps', 0, 20, 0.1, 1, 1e-12),
   ],
-  tdecq: [s('ffe_taps', 'Reference FFE taps (1 = none)', '', 1, 15, 2, 0)],
+  tdecq: [
+    s('ffe_taps', 'Reference FFE taps (1 = none)', '', 1, 15, 2, 0),
+    s('threshold_adjust', 'Threshold adjustment (± of OMA)', '%', 0, 5, 0.1, 1, 0.01),
+  ],
   pam4_analyzer: [s('clock_rj_rms_ui', 'Receiver clock jitter (RMS)', 'mUI', 0, 50, 0.5, 1, 1e-3)],
   vcsel: [
     s('p_avg_dbm', 'Average power', 'dBm', -8, 4, 0.1, 1),
@@ -349,6 +354,7 @@ export function display(kind, params, r) {
           ['C_eq', `${fmt(r.ceq_db)} dB`],
           ['Taps', `${r.taps.length}${r.taps.length === 1 ? ' (no EQ)' : ''}`],
           ['OMA', r.oma_outer > 0 ? `${(10 * Math.log10(r.oma_outer / 1e-3)).toFixed(2)} dBm` : '—'],
+          ...(r.amplitude?.overshoot ? [['Overshoot', `${(100 * r.amplitude.overshoot[1]).toFixed(1)} %`]] : []),
         ],
       };
     default:
@@ -421,14 +427,24 @@ export function badge(kind, params, r) {
             `EW ${r.eye_width.map((x) => x.toFixed(2)).join(' / ')} UI`,
           ]
         : '';
-    case 'tdecq':
-      return r ? (r.tdecq_db === null ? 'eye closed' : `${fmt(r.tdecq_db)} dB`) : '';
     case 'ffe':
       return r ? `${r.taps.length} taps${r.adapted ? ', adapted' : ''}` : '';
     case 'splitter':
       return (params.ratios ?? []).map((x) => fmt(x, 2)).join(' : ');
-    case 'driver':
-      return jitterText(params);
+    case 'driver': {
+      const extra = [];
+      if (params.tx_fir?.length > 1) extra.push(`FIR ${params.tx_fir.map((x) => fmt(x, 2)).join(' / ')}`);
+      if (params.rlm != null && params.rlm !== 1) extra.push(`R_LM ${fmt(params.rlm, 3)}`);
+      const j = jitterText(params);
+      return extra.length ? `${extra.join(' · ')} · ${j}` : j;
+    }
+    case 'tdecq': {
+      const p = [];
+      if (params.fiber_emulation) p.push(`f_A ${fmt(params.fiber_emulation / 1e9, 1)} GHz`);
+      if ((params.ffe_taps ?? 5) !== 5) p.push(`${params.ffe_taps} taps`);
+      if (params.threshold_adjust > 0) p.push(`±${fmt(100 * params.threshold_adjust, 1)} % th`);
+      return [r ? (r.tdecq_db === null ? 'eye closed' : `${fmt(r.tdecq_db)} dB`) : '', p.join(' · ')].filter(Boolean);
+    }
     case 'bandpass_filter':
       return `${nm(params.center ?? 850e-9, 0)} · ${nm(params.width ?? 22e-9, 0)} wide · ${fmt(params.insertion_loss_db ?? 0.5, 1)} dB`;
     case 'wdm_mux':
@@ -502,6 +518,11 @@ export function liveValues(kind, r) {
         ['TDECQ', r.tdecq_db === null ? 'eye closed' : `${fmt(r.tdecq_db)} dB`],
         ['C_eq', `${fmt(r.ceq_db)} dB`],
         ['Reference FFE taps', r.taps.map((x) => x.toFixed(3)).join(', ')],
+        ...(r.amplitude ? [
+          ['R_LM', fmt(r.amplitude.rlm, 3)],
+          ['Overshoot / undershoot (1e-2)', `${(100 * r.amplitude.overshoot[0]).toFixed(1)} / ${(100 * r.amplitude.undershoot[0]).toFixed(1)} %`],
+          ['Overshoot / undershoot (3e-3)', `${(100 * r.amplitude.overshoot[1]).toFixed(1)} / ${(100 * r.amplitude.undershoot[1]).toFixed(1)} %`],
+        ] : []),
       ];
     case 'ffe':
       return [

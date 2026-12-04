@@ -17,9 +17,17 @@ $$P_\text{ref}(t) = \mathcal{F}^{-1}\Big\lbrace H_\text{BT}(f)\sum_\text{sources
 
 Here $P_\text{ref}(t)$ is the filtered optical power in W and $\mathcal{F}^{-1}$ the inverse Fourier transform (an inverse FFT on the time grid). $H_\text{BT}(f)$ is the reference receiver, $f$ the frequency in Hz, $f_\text{3dB}$ the filter's −3 dB frequency in Hz and baud the symbol rate in Bd. The sum runs over the optical sources. For each source, $\hat P_\text{tx}(f)$ is the spectrum of its transmitted power, $\hat P_\text{RIN}(f)$ the spectrum of its RIN realization (`vcsel.md`), $\hat P_\text{J}(f)$ that of its transmitter-jitter noise (zero without jitter, `driver.md`), and $H_\text{ch}(f)$ the power transfer function of its channel from the transmitter to the node, with all light collected.
 
+**Fiber emulation** (`eq:tdecq-fiber-emulation`, option `fiber_emulation`): multimode PMDs (802.3db) test the transmitter through a filter that stands for the worst-case fiber instead of a real fiber. It is a Gaussian low-pass with zero phase and $|H|^2 = \tfrac12$ at $f_A$:
+
+$$H_A(f) = \exp\mskip-3mu\left(-\frac{\ln 2}{2}\left(\frac{f}{f_A}\right)^2\right)$$
+
+applied to $P_\text{ref}(t)$. Table 167-12 of 802.3db gives $f_A$ = 33.6 GHz for 50 m and 18.0 GHz for 100 m OM4 (SR); IEEE contributions also use 20.7 GHz for VR links. The derivation of these values is validated in V14b. The receiver noise in $C_\text{eq}$ is still shaped by the reference receiver only: the noise is added after the fiber. Use it on the transmitter's own signal (a TDECQ node at the VCSEL or connector output); after a real fiber it would count the fiber twice.
+
 **Thresholds** (fixed): $P_\text{ave} - \mathrm{OMA_{outer}}/3,\ P_\text{ave},\ P_\text{ave} + \mathrm{OMA_{outer}}/3$. Here $P_\text{ave}$ is the average optical power of the waveform in W and $\mathrm{OMA_{outer}}$ the outer optical modulation amplitude in W (the power difference between levels 3 and 0). As in IEEE 802.3 121.8.4, $P_3$ is the mean over the central 2 UI of a run of 7 threes and $P_0$ the mean over the central 2 UI of a run of 6 zeros (PRBS13Q has both); for patterns without such runs, the mid-symbol values of settled runs are used. The three thresholds separate the four PAM-4 levels.
 
-**Equalizer** (`eq:ffe`): $L$ T-spaced taps (option `ffe_taps`, default 5 as in IEEE 802.3; odd, 1 … 15; $L = 1$ is no equalization, the single tap is then 1) with the middle tap as main cursor and $\sum c_i = 1$, where $c_i$ ($i = 0 \dots L-1$) are the dimensionless tap weights and $T$ is the symbol period. The constraint keeps the DC gain at 1. Its noise enhancement for noise shaped by the reference receiver is
+**Threshold adjustment** (`eq:tdecq-threshold-adjust`, option `threshold_adjust` $a$): 802.3cd allows each threshold to move by up to 1 % of OMA_outer to minimize TDECQ, 802.3db by up to 2 %. With $a > 0$, Lightstone searches the three thresholds within $\pm a\thinspace\mathrm{OMA_{outer}}$ (coordinate search: a 13-point grid and two finer grids per threshold, two sweeps) for the lowest worst-slice SER at the fixed-threshold σ_G, at the three best phases, and recomputes σ_G with them. TDECQ never increases.
+
+**Equalizer** (`eq:ffe`): $L$ T-spaced taps (option `ffe_taps`, default 5 as in IEEE 802.3; odd, 1 … 15; $L = 1$ is no equalization, the single tap is then 1) with the main cursor at index `precursors` (default the middle tap; 802.3db measurements with 9 taps use 3 precursors) and $\sum c_i = 1$, where $c_i$ ($i = 0 \dots L-1$) are the dimensionless tap weights and $T$ is the symbol period. The constraint keeps the DC gain at 1. Its noise enhancement for noise shaped by the reference receiver is
 
 $$C_\text{eq} = \sqrt{\frac{\int |H_\text{ref}(f)\thinspace H_\text{FFE}(f)|^2 df}{\int |H_\text{ref}(f)|^2 df}}$$
 
@@ -35,7 +43,7 @@ Here $\mathrm{OMA_{outer}}$ is the outer optical modulation amplitude in W, $Q(x
 
 An ideal, ISI-free transmitter gives 0 dB.
 
-Graph node: `tdecq` with inputs `in` (optical, monitor) and `ref` (the transmitted symbols from the pattern source, `prbs-pattern.md`; PRBS13Q or SSPRQ). Option `ffe_taps` (default 5). A measured scope waveform can be analyzed with the same function from Python (`measured-data.md`).
+Graph node: `tdecq` with inputs `in` (optical, monitor) and `ref` (the transmitted symbols from the pattern source, `prbs-pattern.md`; PRBS13Q or SSPRQ). Options `ffe_taps` (default 5), `precursors`, `threshold_adjust` and `fiber_emulation`. A measured scope waveform can be analyzed with the same function from Python (`measured-data.md`).
 
 ![Optical eye after the reference receiver and the 5-tap reference equalizer, with the two TDECQ time slices and the three fixed thresholds.](img/tdecq-eye.svg)
 
@@ -50,7 +58,8 @@ The implementation follows the IEEE 802.3 method (121.8.5.3, with the histogram 
 - **Histograms per symbol.** The pattern tells which level each sample belongs to. The standard's symbol-agnostic histograms give the same TDECQ while no sample lies beyond its threshold. When samples do (strong RIN, TDECQ far above any limit), Lightstone counts them as errors and reports a closed eye (`tdecq_db = None`), while the standard method returns a finite value (V19: 9.9 dB at RIN −135 dB/Hz, 100 m).
 - **OMA_outer** is measured on the PRBS13Q waveform itself, which 121.8.4 allows. Before V19 it used mid-symbol values of settled runs; that gave 0.85–1.2 % less OMA and 0.10–0.13 dB less TDECQ. `oma_outer` can be given as an option (for example from a separate square-wave measurement).
 - **Window sampling.** 16 times per 0.04 UI window, converged to ~0.003 dB. Fewer points matter: 3 points within ±1/64 UI changed TDECQ by up to 0.05 dB at 150 m.
-- No threshold adjustment and no scope noise $\sigma_S$ (the RMS noise of the measuring oscilloscope).
+- No scope noise $\sigma_S$ (the RMS noise of the measuring oscilloscope). Threshold adjustment is an option (default off, the fixed thresholds of Clause 121); its search is a coordinate search, not an exhaustive one.
+- **Overshoot / undershoot and R_LM** are reported with every result (`amplitude`): overshoot at hit ratios 10⁻² (802.3cu) and 3 × 10⁻³ (proposed for 802.3db) is the level exceeded by that fraction of all samples of the reference-receiver waveform (before fiber emulation and equalizer), above $P_3$, relative to OMA_outer; undershoot likewise below $P_0$. $P_3$, $P_0$ as for OMA_outer; the inner levels for R_LM are the means at the eye centre (mean $P_\text{ave}$ crossing + 0.5 UI) of the middle symbols of runs of five equal symbols. The exact definitions of the standard have not been checked against its text; treat these as indicative.
 - The node collects all light (lens-coupled reference receiver), regardless of a photodiode's `detector_radius` elsewhere in the graph. Receiver clock jitter is not included, as in the standard.
 
 ## Validation
@@ -64,4 +73,5 @@ The implementation follows the IEEE 802.3 method (121.8.5.3, with the histogram 
   - Analytic: ISI-free PAM-4 with Gaussian noise of RMS $\sigma_s$ has $\mathrm{TDECQ} = 10\log_{10}\big(\sigma_\text{ideal}/\sqrt{\sigma_\text{ideal}^2 - \sigma_s^2}\big)$, $\sigma_\text{ideal} = \mathrm{OMA_{outer}}/(6Q_t)$. Both implementations agree within 0.02 dB for $\sigma_s/\sigma_\text{ideal}$ = 0 … 0.7.
   - Mechanics: with Lightstone's taps, phase and per-symbol histograms the oracle gives Lightstone's TDECQ within 0.02 dB (measured ≤ 0.011 dB), $C_\text{eq}$ within 10⁻⁶ dB, and the same OMA_outer.
   - Method: Lightstone minus the full standard method is +0.05 to +0.06 dB on the reference link at 32 samples/UI (0, 100, 150 m, RJ 0.01 UI); test bound −0.02 … +0.15 dB.
+- Options (`tdecq.rs`, `tests/tx_fir_rlm.rs`, `test_measured.py`): `fiber_emulation` equals the same Gaussian applied to the waveform beforehand (10⁻⁹ dB) and raises TDECQ monotonically (b2b 0.33, 33.6 GHz 0.92, 18.0 GHz 2.48 dB on a filtered ideal signal); `precursors` places the largest tap at the configured index; `threshold_adjust` leaves equally spaced levels unchanged (< 0.05 dB) and lowers TDECQ for uneven levels (0.68 → 0.60 → 0.58 dB at 0 / 1 / 2 %), with the thresholds within the limit; R_LM of 0.75 levels measured as 0.749.
 - Not done: comparison with measured TDECQ or a commercial scope (802.3db uses a 9-tap FFE; here the default is 5 taps, and `ffe_taps = 9` is possible).

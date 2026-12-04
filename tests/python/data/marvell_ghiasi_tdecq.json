@@ -1,0 +1,186 @@
+{
+ "source": "A. Ghiasi (Ghiasi Quantum/Marvell), A. Nachum, R. Bemra (Marvell), '53 Gbaud VCSEL MMF System Measurements', IEEE 802.3db interim, Sept 24, 2021",
+ "url": "https://www.ieee802.org/3/db/public/September-09-September-29-2021/ghiasi_802.3db_01_092321.pdf",
+ "note": "Extracted by Lightstone for validation V21; not data from the authors. 'screenshot': values typed from the FlexDCA results table on slide 6 (one acquisition). 'slide9'/'slide10': marker positions read from the slides' vector graphics (PDF content stream, axis calibration from gridlines and labels; resolution about 0.02 dB). 'taps_slide6': equalizer taps listed on slide 6 (fractions; main cursor at index 3). 'ceq_slide11': C_eq read from slide 11 at the 13 % and 30.7 % overshoot points.",
+ "setup": {
+  "baud": 53125000000.0,
+  "pattern": "SSPRQ (slide 4; the screenshot shows a 2047 UI frame trigger)",
+  "reference_receiver": "4th-order Bessel-Thomson 26.55 GHz",
+  "ffe_taps": 9,
+  "precursors": 3,
+  "threshold_adjust": 0.02,
+  "tap_optimization": "MMSE",
+  "fiber_emulation_ghz": {
+   "F1": null,
+   "F2": 33.6,
+   "F3": 20.7,
+   "F4": 18.0
+  },
+  "tx_fir": "3 taps [C-1, C0, C1], values not published",
+  "flexdca": "N1010100A A.06.80.147, DCA-M N1092A",
+  "scope_display": "272 uW/div, centre 1.28 mW (used for the ER estimate ~3.1 dB, assuming the centre is P_ave)"
+ },
+ "screenshot": {
+  "F1": 2.12,
+  "F2": 2.56,
+  "F3": 3.41,
+  "F4": 3.77,
+  "overshoot_1e-2": 0.1518,
+  "overshoot_3e-3": 0.2185,
+  "rlm": 0.938,
+  "outer_oma_dbm": -0.573
+ },
+ "taps_slide6": {
+  "F2": [
+   -0.01,
+   0.11,
+   -0.06,
+   1.09,
+   0.006,
+   -0.08,
+   -0.02,
+   -0.021,
+   -0.014
+  ],
+  "F3": [
+   -0.026,
+   0.156,
+   -0.157,
+   1.28,
+   -0.144,
+   -0.044,
+   -0.031,
+   -0.018,
+   -0.016
+  ],
+  "F4": [
+   -0.034,
+   0.181,
+   -0.21,
+   1.4,
+   -0.25,
+   -0.0018,
+   -0.046,
+   -0.011,
+   -0.017
+  ]
+ },
+ "slide9_tdecq_vs_taps_22pct_overshoot": {
+  "taps": [
+   5,
+   6,
+   7,
+   8,
+   9,
+   10
+  ],
+  "F1": [
+   2.317,
+   2.199,
+   2.116,
+   2.066,
+   2.066,
+   2.048
+  ],
+  "F2": [
+   2.801,
+   2.674,
+   2.55,
+   2.441,
+   2.463,
+   2.463
+  ],
+  "F3": [
+   3.5,
+   3.409,
+   3.167,
+   3.148,
+   3.098,
+   3.098
+  ],
+  "F4": [
+   4.82,
+   3.838,
+   3.486,
+   3.518,
+   3.468,
+   3.436
+  ]
+ },
+ "slide10_tdecq_vs_overshoot_3e-3": {
+  "overshoot_pct": [
+   13.0,
+   14.2,
+   15.0,
+   17.8,
+   19.3,
+   22.0,
+   26.0,
+   30.7
+  ],
+  "F2_th2": [
+   2.758,
+   2.758,
+   2.752,
+   2.591,
+   2.657,
+   2.467,
+   2.33,
+   2.437
+  ],
+  "F3_th2": [
+   3.506,
+   3.559,
+   3.488,
+   3.185,
+   3.339,
+   3.227,
+   3.025,
+   3.084
+  ],
+  "F4_th2": [
+   3.808,
+   3.897,
+   3.868,
+   3.66,
+   3.749,
+   3.571,
+   3.458,
+   3.417
+  ],
+  "F2_th1": [
+   2.799,
+   2.817,
+   2.68,
+   2.621,
+   2.769,
+   2.686,
+   2.401,
+   2.669
+  ],
+  "F3_th1": [
+   3.494,
+   3.476,
+   3.452,
+   3.185,
+   3.351,
+   3.256,
+   3.013,
+   3.013
+  ],
+  "F4_th1": [
+   3.909,
+   4.01,
+   3.862,
+   3.684,
+   3.85,
+   3.761,
+   3.494,
+   3.559
+  ]
+ },
+ "ceq_slide11_db": {
+  "13pct": 1.54,
+  "30.7pct": 0.74
+ }
+}

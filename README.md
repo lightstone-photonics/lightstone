@@ -13,10 +13,12 @@
   - NRZ eye closure vs. length agrees with the IEEE 802.3ae 10G link model within 0.2 dB (0–300 m, V14a).
   - PAM-4 TDECQ over worst-case OM4 agrees with the 802.3db fiber emulation within 0.15 dB (V14b).
   - TDECQ agrees with an independent implementation of the 802.3 method; Lightstone is 0.02–0.09 dB conservative (V19).
+  - Consistent with a published measurement: Broadcom's TDECQ of 3.7 dB after 75 m worst-case OM4, with the VCSEL response from the deck; ISI alone gives 2.2–2.5 dB, and the unpublished RIN would have to be about −139 dB/Hz (V20).
+  - Predicts a published measurement after calibrating only on back-to-back numbers: Marvell's TDECQ through the 802.3db fiber emulation, within 0.1 dB at 33.6 GHz and 0.1–0.5 dB pessimistic at 20.7 and 18 GHz (their own repeatability is 0.3 dB) (V21).
   - Plus analytic checks of the mode solver, coupling, noise and analysis, and a NumPy reference implementation of the whole chain (V1–V15).
 - **A component graph, not a fixed link.** Transmitters, connectors, OM3/OM4/OM5 or custom fibers, attenuators, splitters, combiners, WDM mux/demux and bandpass filters, PIN/TIA, Bessel–Thomson filter, FFE; analyzers for PAM-4/NRZ, eye diagram, TDECQ, power, and optical and electrical spectra. Transmitter jitter (RJ, DCD, SJ with clock recovery) included.
 - **Your own components** in Python (as H(f), impulse response, FIR taps, or a nonlinear function on waveforms) or in Rust; see [`docs/model/example-component.md`](docs/model/example-component.md) and [`docs/model/rust-example.md`](docs/model/rust-example.md).
-- **Measured waveforms:** load a scope capture and get TDECQ (5-tap reference equalizer, other tap counts, or none) and eye metrics with the same code ([`docs/measured-data.md`](docs/measured-data.md)). Test patterns PRBS13Q and SSPRQ.
+- **Measured waveforms:** load a scope capture and get TDECQ (5-tap reference equalizer, other tap counts, or none) and eye metrics with the same code ([`docs/measured-data.md`](docs/measured-data.md)). Test patterns PRBS13Q, PRBS15Q and SSPRQ.
 - **Runs, sweeps and comparisons** in the editor; graphs and results as JSON, CSV, PNG/SVG. A graph saved in the browser runs unchanged in Python and vice versa.
 
 ![Fullscreen scope view of the eye diagram: a 53 GBd PAM-4 eye after 100 m OM4 builds up symbol by symbol, with scale readouts and a results table (levels, outer amplitude, eye heights and widths, R_LM, overshoot, SER).](docs/img/scope-acquisition.gif)
@@ -25,9 +27,9 @@
 
 - Single-mode fiber, DFB/EML lasers, 1310/1550 nm, optical amplifiers, coherent links and fiber nonlinearity.
 - Measured fibers: the OM3/OM4/OM5 presets are minimum-spec fibers calibrated at 850 nm. Away from 850 nm they are optimistic (V18: OM4 bandwidth +24 % at 918 nm against the TIA worst case), so WDM results at 880–940 nm are too.
-- Comparison with measured links. **If you have measured eye diagrams, SER or TDECQ of a multimode link, please open an issue** – that is the most useful contribution right now.
+- Comparison with measured waveforms; V20 uses a published TDECQ value with unknown RIN. **If you have measured eye diagrams, SER or TDECQ of a multimode link, please open an issue** – that is the most useful contribution right now.
 
-Lightstone is *compared with* IEEE 802.3 and TIA material; it is not certified or endorsed by them. Known limits are listed in [`docs/validation.md`](docs/validation.md), Section 5, and in each component's model document.
+Lightstone is *compared with* IEEE 802.3 and TIA material; it is not certified or endorsed by them. Known limits are listed in [`docs/validation.md`](docs/validation.md), Section 7, and in each component's model document.
 
 ## Roadmap
 

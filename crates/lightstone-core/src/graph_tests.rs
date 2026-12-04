@@ -1423,6 +1423,19 @@ mod ssprq_source {
     }
 
     #[test]
+    fn prbs15q_link_runs_on_a_32767_symbol_grid() {
+        let e = lane_with("prbs15q", crate::prbs::PRBS15Q_LEN).expect("PRBS15Q link runs");
+        let Some(Signal::Data(d)) = e.output("src", "out") else {
+            panic!("no data output");
+        };
+        assert_eq!(
+            *d.symbols,
+            crate::prbs::prbs15q(crate::prbs::PRBS15_DEFAULT_SEED)
+        );
+        assert!(lane_with("prbs15q", crate::signal::PATTERN_PERIOD).is_err());
+    }
+
+    #[test]
     fn ssprq_on_the_default_grid_is_an_error() {
         let err = lane_with("ssprq", crate::signal::PATTERN_PERIOD)
             .err()

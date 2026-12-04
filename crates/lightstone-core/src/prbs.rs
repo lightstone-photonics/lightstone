@@ -47,6 +47,40 @@ pub fn prbs13q(seed: u16) -> Vec<u8> {
         .collect()
 }
 
+/// Length of the PRBS15Q pattern in PAM-4 symbols.
+pub const PRBS15Q_LEN: usize = 32767;
+
+/// Default nonzero PRBS15 seed.
+pub const PRBS15_DEFAULT_SEED: u16 = 0x7FFF;
+
+/// `n` bits of PRBS15 (`eq:tx-prbs15`, ITU-T O.150 polynomial 1 + x¹⁴ + x¹⁵, period 32767,
+/// maximal length) from a 15-bit nonzero seed.
+pub fn prbs15(n: usize, seed: u16) -> Vec<u8> {
+    let mut s: u16 = seed & 0x7FFF;
+    assert!(s != 0, "PRBS15 seed must be nonzero");
+    let mut out = Vec::with_capacity(n);
+    for _ in 0..n {
+        // Feedback from the last two stages (x^15, x^14).
+        let b = ((s >> 14) ^ (s >> 13)) & 1;
+        out.push((s >> 14) as u8 & 1);
+        s = ((s << 1) | b) & 0x7FFF;
+    }
+    out
+}
+
+/// PRBS15Q: two PRBS15 periods (65534 bits) in pairs, Gray-coded to 32767 PAM-4 symbols, by
+/// the same construction as PRBS13Q. Test equipment offers it as a longer PAM-4 pattern; it
+/// is not defined in IEEE 802.3, so the bit order and seed of a given instrument may differ
+/// (an offset in the pattern does not change any statistic).
+pub fn prbs15q(seed: u16) -> Vec<u8> {
+    let bits = prbs15(2 * PRBS15Q_LEN, seed);
+    bits.as_chunks::<2>()
+        .0
+        .iter()
+        .map(|p| gray_pam4(p[0], p[1]))
+        .collect()
+}
+
 /// One period of the test pattern for an alphabet of `levels` symbols: PRBS13Q (8191 PAM-4
 /// symbols) for 4, PRBS13 (8191 NRZ bits) for 2. Both have the period
 /// [`crate::signal::PATTERN_PERIOD`].
@@ -123,14 +157,17 @@ pub fn ssprq() -> Vec<u8> {
     out
 }
 
-/// Named PAM-4 test pattern: `"prbs13q"` (8191 symbols, `seed` = PRBS13 seed) or `"ssprq"`
-/// (65 535 symbols, fixed). NRZ (`levels` = 2) supports only PRBS13.
+/// Named PAM-4 test pattern: `"prbs13q"` (8191 symbols, `seed` = PRBS13 seed), `"prbs15q"`
+/// (32 767 symbols, fixed seed) or `"ssprq"` (65 535 symbols, fixed). NRZ (`levels` = 2)
+/// supports only PRBS13.
 pub fn named_pattern(name: &str, levels: u8, seed: u16) -> Result<Vec<u8>, String> {
     match (name, levels) {
         ("prbs13q" | "prbs", _) => pattern(levels, seed),
         ("ssprq", 4) => Ok(ssprq()),
         ("ssprq", _) => Err("SSPRQ is a PAM-4 pattern (levels = 4)".into()),
-        (o, _) => Err(format!("unknown pattern '{o}' (prbs13q or ssprq)")),
+        ("prbs15q", 4) => Ok(prbs15q(PRBS15_DEFAULT_SEED)),
+        ("prbs15q", _) => Err("PRBS15Q is a PAM-4 pattern (levels = 4)".into()),
+        (o, _) => Err(format!("unknown pattern '{o}' (prbs13q, prbs15q or ssprq)")),
     }
 }
 
@@ -194,6 +231,35 @@ mod tests {
         // Periodicity.
         let long = prbs13(3 * 8191, 1);
         assert_eq!(&long[..8191], &long[8191..2 * 8191]);
+    }
+
+    #[test]
+    fn prbs15q_period_and_symbols() {
+        // PRBS15 is maximal length: the state returns after 32767 bits and not before.
+        let b = prbs15(2 * PRBS15Q_LEN, PRBS15_DEFAULT_SEED);
+        assert_eq!(b[..PRBS15Q_LEN], b[PRBS15Q_LEN..]);
+        let ones: usize = b[..PRBS15Q_LEN].iter().map(|&x| x as usize).sum();
+        assert_eq!(ones, 16384);
+        let p = prbs15q(PRBS15_DEFAULT_SEED);
+        assert_eq!(p.len(), PRBS15Q_LEN);
+        // Bit pairs over two periods: every 2-bit combination 8192 times, except 00 (8191).
+        let mut c = [0usize; 4];
+        for &s in &p {
+            c[s as usize] += 1;
+        }
+        assert_eq!(c.iter().sum::<usize>(), PRBS15Q_LEN);
+        assert_eq!(c, [8191, 8192, 8192, 8192]);
+        // Runs of exactly 7 threes and 6 zeros exist (needed for OMA_outer per 121.8.4).
+        let run = |k: u8, len: usize| {
+            (0..p.len()).any(|i| {
+                p[(i + p.len() - 1) % p.len()] != k
+                    && (0..len).all(|d| p[(i + d) % p.len()] == k)
+                    && p[(i + len) % p.len()] != k
+            })
+        };
+        assert!(run(3, 7) && run(0, 6));
+        assert_eq!(named_pattern("prbs15q", 4, 1).unwrap(), p);
+        assert!(named_pattern("prbs15q", 2, 1).is_err());
     }
 
     #[test]

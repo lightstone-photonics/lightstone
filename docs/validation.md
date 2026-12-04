@@ -31,6 +31,8 @@ The references are analytic results, an independent NumPy implementation (`refer
 | V17a | WDM | SWDM4 (4 VCSELs, mux, 100 m OM5, demux) with ideal filters | Each single-wavelength link | < 10⁻⁹ (waveforms, σ, realization) |
 | V17b | WDM | Crosstalk at a demux port (isolation 15 dB) | Σⱼ T(λⱼ)·yⱼ of the single-wavelength waveforms | < 10⁻⁹ |
 | V19 | Analysis | TDECQ: ISI-free PAM-4 with Gaussian noise; reference link 0–150 m, jitter | Analytic TDECQ; independent implementation of the IEEE 802.3 method (`reference/lightstone_ref`) | Analytic < 0.02 dB; same mechanics < 0.02 dB; vs. full method −0.02 … +0.15 dB |
+| V20 | System | TDECQ after 75 m worst-case OM4, 53.125 GBd PRBS15Q, VCSEL S21 digitized from the deck | Published measurement: Broadcom, 3.7 dB (ingham_100GSR_01_0120) | Consistency check: ISI-only TDECQ below 3.7 dB; implied RIN reported (RIN, ER not published) |
+| V21 | Transmitter + TDECQ | Calibrate on back-to-back numbers (overshoot, R_LM, TDECQ), predict TDECQ through the 802.3db fiber emulation (33.6 / 20.7 / 18 GHz), vs. FFE taps, overshoot at 1e-2 | Published measurement: Marvell (ghiasi_802.3db_01_092321) | Prediction within 0.5 dB of the mean published value (their own repeatability: 0.3 dB) |
 | V18 | Fiber | OM3/OM4 effective bandwidth 844–918 nm (presets, modes at each λ, same dispersion term) | IEEE 802.3cm table (TIA worst-case EMB + 10G-model dispersion) | 850 nm within 1 %; gap pinned: OM4 +20…28 %, OM3 +6…12 % at 918 nm (documented, not a pass criterion) |
 | S1/S2 | Analysis | Electrical / optical spectrum analyzer | Parseval (signal variance, mean σ²), Bessel–Thomson −3 dB point; OSA total power and line shape | 10⁻⁹ / 10⁻³ |
 | S3 | Analysis | Electrical analyzer transfer function CH2/CH1 across the receive filter (TIA output → Bessel–Thomson output) | Analytic 4th-order Bessel–Thomson H(f): gain, group delay, −3 dB frequency, delay | gain < 0.02 dB; group delay < 0.01 ps (≤ f_3dB), < 0.15 ps (≤ 1.2 baud); f_3dB < 0.5 % |
@@ -96,9 +98,70 @@ Findings:
 - **With matched dispersion, Lightstone agrees with 802.3db within 0.15 dB** (target ≤ 0.5 dB). The measured TDECQ of a 100 m SR transmitter in [ghiasi_802.3db_01_092321](https://www.ieee802.org/3/db/public/September-09-September-29-2021/ghiasi_802.3db_01_092321.pdf) (about 3.5–4.3 dB, real VCSEL, 9 taps) is in the same range; this is not a quantitative check, since the transmitter differs.
 - **Dispersion gap, found by V14b and mostly closed in v0.12.** With the pure-silica fiber of v0.11 the launched modes had D ≈ −87 ps/(nm·km) at 844 nm against the 802.3 MMF value of −101, and the 100 m TDECQ was 0.4–0.6 dB optimistic. v0.12 models the core as germania-doped silica (Fleming 1984, `docs/model/custom-fiber.md`): D ≈ −95.5 ps/(nm·km), and the unmatched gap at 100 m is now 0.09–0.30 dB. The remaining 6 % may come from real fibers' higher or non-uniform GeO₂ content.
 
+## 4. V20: TDECQ against a published measurement (Broadcom, 75 m OM4)
+
+**Reference.** [ingham_100GSR_01_0120](https://www.ieee802.org/3/100GSR/public/Jan20/ingham_100GSR_01_0120.pdf) (Murty, Ingham, Broadcom; IEEE 802.3 100GSR Study Group, Jan 2020). Slide 4: **TDECQ 3.7 dB** measured after 75 m of "worst-case" OM4 (estimated EMB ≈ 4700 MHz·km), PAM-4 at 53.125 GBd, PRBS15Q, 853 nm, 0.56 nm RMS, DCA with 34 GHz optical plug-in, 4th-order Bessel–Thomson reference receiver at 26.6 GHz, 5-tap T-spaced FFE, SER target 4.8 × 10⁻⁴. Slide 3: the S21 of the VCSEL.
+
+**Known and unknown.** The setup above is known. Not published: the RIN (the deck names low RIN as a design target), the extinction ratio, jitter, the fiber's actual index profile, and the k factor of mode-partition noise (slide 5: 0.04–0.15 dB MPN penalty at 75 m for k = 0.05–0.1). So V20 cannot be a pass/fail comparison of one number. It checks that Lightstone is consistent with the measurement and reports which RIN the measurement implies.
+
+**How** (`tests/python/test_v20_broadcom.py`):
+1. **VCSEL.** The blue S21 curve was digitized from the slide image (`tests/python/data/broadcom_vcsel_s21.csv`, 0–30 GHz, resolution ≈ 0.05 dB; digitized by us, not data from the authors). Lightstone's 2nd-order response fits it with f_r = 22.21 GHz, ζ = 0.554 (rms 0.17 dB, f_3dB 26.8 GHz); 2nd order × a parasitic pole (a custom component) fits better: f_r = 24.01 GHz, ζ = 0.468, f_p = 30.9 GHz (rms 0.065 dB).
+2. **Fiber.** Two OM4-class profiles on either side of the optimum (α = 2.0098 and 2.0763) whose computed EMB at 853 nm with the default launch is 4700 MHz·km, 75 m.
+3. **TDECQ** with PRBS15Q (`docs/model/prbs-pattern.md`), 5 taps, 26.5625 GHz reference receiver, 8 samples/UI (16 changes it by 0.02 dB).
+
+**Result:**
+
+| | α = 2.0098 (below the optimum) | α = 2.0763 (above the optimum) |
+|---|---|---|
+| No RIN, 2nd-order VCSEL / + pole | 2.22 / 2.31 dB | 2.38 / 2.47 dB |
+| RIN −140 dB/Hz (Lightstone default), ER 4 dB | 3.14 dB | 3.32 dB |
+| Implied RIN for 3.7 dB, ER 3 / 4 / 5 dB | −140.5 / −138.6 / −137.4 dB/Hz | −140.9 / −139.0 / −137.7 dB/Hz |
+| Implied RIN, ER 4 dB, + pole | −138.9 dB/Hz | −139.3 dB/Hz |
+| Measured | 3.7 dB | |
+
+Back-to-back (0.5 m, no RIN) the link gives 1.17 dB. Findings:
+- **ISI alone stays below the measurement** (2.2–2.5 dB vs. 3.7 dB): the fiber and VCSEL bandwidth explain about 60 % of the TDECQ in dB, and noise the rest.
+- **The measurement implies a RIN of about −139 dB/Hz at ER 4 dB**, for both profiles and both VCSEL fits (within 0.7 dB/Hz). Lightstone's RIN is relative to the instantaneous power (`vcsel.md`), so the value depends on ER: −140.5 … −137.4 dB/Hz for ER 3–5 dB. Whether the real VCSEL has this RIN is not known; MPN, jitter and modal noise would take part of the 1.2–1.5 dB gap, which would raise the implied RIN.
+- The result depends on Lightstone's RIN model (white, no relaxation-oscillation peak) and on the ER, both unconfirmed for this VCSEL. V20 is evidence of consistency, not a validation of the noise model.
+
+## 5. V21: calibration and prediction against a published measurement (Marvell, 802.3db)
+
+**Reference.** [ghiasi_802.3db_01_092321](https://www.ieee802.org/3/db/public/September-09-September-29-2021/ghiasi_802.3db_01_092321.pdf) (Ghiasi, Nachum, Bemra; Marvell, Sept 2021). A 100G SR VCSEL die on the driver substrate, a 3-tap Tx FIR [C₋₁, C₀, C₁] (values not published), SSPRQ, a Keysight DCA (FlexDCA A.06.80) with TDECQ through the 802.3db fiber emulation filters, 9-tap MMSE FFE with 3 precursors and 2 % threshold adjustment. One acquisition (slide 6, 22 % overshoot) lists:
+
+| F1 back-to-back | F2 33.6 GHz (50 m SR) | F3 20.7 GHz (VR) | F4 18.0 GHz (100 m SR) | Overshoot 1e-2 / 3e-3 | R_LM | Outer OMA |
+|---|---|---|---|---|---|---|
+| 2.12 dB | 2.56 dB | 3.41 dB | 3.77 dB | 15.18 / 21.85 % | 0.938 | −0.573 dBm |
+
+Slide 9 (TDECQ vs. number of FFE taps at 22 % overshoot) and slide 10 (TDECQ vs. overshoot, 13–30.7 %) are vector graphics; their marker positions were read from the PDF (`tests/python/data/marvell_ghiasi_tdecq.json`, ≈ 0.02 dB resolution; extracted by us, not data from the authors). At the same nominal setting (22 %, 9 taps, 2 %) the three sources give F2 2.56 / 2.46 / 2.47, F3 3.41 / 3.10 / 3.23 and F4 3.77 / 3.47 / 3.57 dB: **the measurement repeats to about 0.3 dB**.
+
+**Why this is a real test.** Unlike V20, the compared numbers are not used to set anything. The transmitter is calibrated on back-to-back quantities only, and the fiber-emulation results are predicted.
+
+**How** (`tests/python/test_v21_marvell.py`; extraction and calibration in `scripts/v21_marvell.py`): transmitter only (pattern → driver → VCSEL → TDECQ nodes), 8 samples/UI.
+1. **Fixed:** symbol rate, SSPRQ, reference receiver, the FFE (9 taps, 3 precursors, 2 %), the filters. ER = 3.1 dB, estimated from the screenshot's scale (272 µW/div, centre 1.28 mW taken as P_ave, outer OMA 0.877 mW).
+2. **Calibrated** to the back-to-back numbers: Tx FIR strength → overshoot at 3e-3 = 21.85 % (on the noisy eye, as the scope histograms it); driver R_LM → R_LM = 0.938 (from the noise-free waveform, which is what averaging over pattern repetitions gives; we assume the scope's R_LM is averaged like that); RIN → F1 = 2.12 dB. Two rounds of coordinate iteration.
+3. **Unknown, spanned:** VCSEL f_r = 22 / 28 / 34 GHz with ζ = 0.5 / 0.7 / 0.9, and the Tx FIR shape C₋₁/C₁ = 0, 0.5, 1: nine calibrations. Each needs RIN −136.0 … −138.0 dB/Hz.
+
+**Result** (spread over the nine calibrations; the test runs the central one, f_r 28 GHz, ζ 0.7, C₋₁/C₁ = 0.5):
+
+| Predicted | Lightstone | Published | Δ to the published mean |
+|---|---|---|---|
+| F2, 33.6 GHz | 2.43 … 2.55 dB | 2.46 … 2.56 dB | −0.07 … +0.05 dB |
+| F3, 20.7 GHz | 3.32 … 3.53 dB | 3.10 … 3.41 dB | +0.07 … +0.28 dB |
+| F4, 18.0 GHz | 3.88 … 4.12 dB | 3.47 … 3.77 dB | +0.28 … +0.52 dB |
+| Overshoot at 1e-2 | 16.0 … 17.2 % | 15.2 % | +0.8 … +2.0 points |
+| F4, 5 → 7 → 9 taps (central) | 4.31 → 3.96 → 3.95 dB | 4.82 → 3.49 → 3.47 dB | 7 taps are enough in both |
+
+Findings:
+- **The predictions do not depend much on the unknown VCSEL and Tx FIR** (±0.12 dB): with the overshoot and F1 pinned, the transmitter is constrained well enough.
+- **The 33.6 GHz case is predicted within 0.1 dB, the 20.7 and 18 GHz cases are 0.1–0.5 dB pessimistic**, growing as the filter narrows. Within 0.5 dB of the published mean for the central calibration, but systematically high, so TDECQ through narrow filters is not validated to the measurement's 0.3 dB.
+- **Equalizer taps.** The published 9-tap equalizers have a stronger first post-cursor and second precursor (F4: c₋₂ = 18 %, c₁ = −25 %, main 1.40) than Lightstone's (6–13 %, −10 … −23 %, main 1.23–1.36). The real transmitter has ISI that a 2nd-order VCSEL with a 3-tap FIR does not have. Back-to-back, the published TDECQ improves by 0.25 dB from 5 to 9 taps, Lightstone's by < 0.05 dB.
+- **Overshoot sweep: not reproduced.** Slide 10 is nearly flat (F4: 3.81 dB at 13 %, 3.46 dB at 26 %). Lightstone, with the calibrated transmitter and only the FIR strength changed, gives 7.06 → 3.33 dB. The deck says the FIR *and the VCSEL driver* were re-optimized for each overshoot, so the measured points are not one transmitter; the comparison is not clean, and the test pins the difference instead of a pass.
+- **Noise type matters.** Calibrating F1 with random jitter instead of RIN (1.47 ps RMS) closes the eye for all three filters, so the measurement is not jitter-limited. RIN in Lightstone is white; a real VCSEL's RIN peaks near f_r, where the narrow filters remove more of it. That is one plausible cause of the pessimistic F3/F4; it is not tested.
+- **Found during V21:** the R_LM in the TDECQ result is computed from the noisy waveform and reads low with strong RIN (0.89–0.93 for a noise-free 0.938, depending on the noise seed). A scope that averages the pattern before measuring levels would not show this. To be fixed; V21 uses the noise-free value.
+
 ---
 
-## 4. Results by test
+## 6. Results by test
 
 | ID | Where | Result |
 |---|---|---|
@@ -115,11 +178,13 @@ Findings:
 | V19 | `tests/python/test_v19_tdecq.py` | Pass. No public IEEE TDECQ code or waveforms exist; the oracle is an independent NumPy implementation of the standard's text (symbol-agnostic histograms, crossing-time center with histogram shift, taps optimized for minimum TDECQ, OMA_outer per 121.8.4). Analytic ISI-free cases within 0.02 dB for both; Lightstone is 0.02–0.09 dB conservative on the reference link (0–150 m, jitter). V19 found and fixed three deviations: OMA_outer from mid-symbol settled runs (now 121.8.4, was 0.10–0.13 dB low), a 0.031 UI histogram window sampled at 3 points (now 0.04 UI, 16 points), and an eye center taken only from the MMSE optimum (now also the crossing-time center; a flat eye with symbol-constant noise read 0.5 dB high) (`docs/model/tdecq.md`) |
 | V14a | `tests/python/test_v14_ieee_link_model.py` | Pass (v0.11). The re-implemented link model equations reproduce the five 850 nm sheets (T_e, T_c to 10⁻⁷, P_isi to 2 × 10⁻³ dB). Lightstone vs. the link model at 0–300 m: max. \|Δ\| 0.06 dB (α = 1.917) and 0.18 dB (α = 2.07), see Section 2 |
 | V14b | `tests/python/test_v14b_pam4_link_model.py` | Pass (v0.12). The 802.3db method reproduces Table 167-12 (18.0 / 33.6 GHz) and the baseline reference responses (15.0 / 21.0 GHz) within 1.7 %. Lightstone's mode-resolved fiber and a Gaussian of the same bandwidth give the same TDECQ within 0.08 dB. Worst case vs. Table 167-12: within 0.15 dB with the chromatic dispersion matched; 0.09–0.30 dB less TDECQ at 100 m with Lightstone's own dispersion (germania-doped core; pure silica: 0.4–0.6 dB) (Section 3) |
+| V20 | `tests/python/test_v20_broadcom.py` | Consistent. The digitized S21 is fitted within 0.17 dB rms (2nd order) and 0.065 dB (with parasitic pole); both fibers have EMB 4700 MHz·km at 853 nm. ISI-only TDECQ 2.2–2.5 dB, below the measured 3.7 dB; the measurement implies RIN ≈ −139 dB/Hz at ER 4 dB (Section 4). The test pins these values |
+| V21 | `tests/python/test_v21_marvell.py` | Partial. Calibrated on back-to-back overshoot, R_LM and TDECQ; predicted TDECQ through the 802.3db fiber emulation: 33.6 GHz within 0.1 dB, 20.7 GHz +0.1…+0.3 dB, 18 GHz +0.3…+0.5 dB against the published mean (repeatability 0.3 dB). TDECQ vs. overshoot not reproduced (driver re-optimized per point in the measurement) (Section 5) |
 | V15 | `tests/python` | Pass, with the tolerances in Section 1. The original 10⁻⁹ target was not reachable: finite-difference derivatives of n_eff(λ) amplify the ~10⁻¹³ eigenvalue differences between the two solvers |
 
 ---
 
-## 5. Known limitations
+## 7. Known limitations
 
 - TDECQ uses MMSE taps and symbol-aware histograms; V19 sizes the deviations against an independent implementation of the IEEE method (0.02–0.09 dB conservative). Not compared with a commercial scope or measured TDECQ.
 - α is a calibrated parameter, not a measured profile. Profile dispersion is modeled since v0.12 (germania-doped core).
@@ -127,10 +192,12 @@ Findings:
 - SER, EH and EW are for an unequalized slicer. At ≥ 100 m the default link needs equalization, which matches practice for 100G/lane SR.
 - Fiber presets are single fibers with ideal power-law profiles, calibrated at 850 nm. Away from 850 nm they are optimistic against the TIA worst-case bandwidth (V18: OM4 +24 % at 918 nm), so WDM results at 880–940 nm over OM3/OM4 are optimistic. Import of measured DMD data is planned.
 - Chromatic dispersion of the launched modes is about 6 % below the IEEE 802.3 MMF value (V14b), which makes the 100 m TDECQ 0.1–0.3 dB optimistic.
-- No comparison with measured links yet. If you have measured eye diagrams, SER or TDECQ of a multimode link, please open an issue.
+- Two comparisons with published measurements: V20 (RIN and ER unknown and fitted) and V21 (calibrated back-to-back, predicted with fiber emulation: up to 0.5 dB pessimistic for the 18 GHz filter). No comparison with measured waveforms.
+- RIN is white (no relaxation-oscillation peak); V21 suggests this may make TDECQ through narrow fiber-emulation filters pessimistic.
+- The R_LM reported with TDECQ is measured on the noisy waveform and reads low with strong RIN (V21). If you have measured eye diagrams, SER or TDECQ of a multimode link, please open an issue.
 
 ---
 
-## 6. Browser performance
+## 8. Browser performance
 
 Measured in headless Chromium in a development VM (software rendering), not on a laptop: a fiber-length change ≈ 95–100 ms engine time (≈ 125 ms until painted), a connector-offset change ≈ 150 ms (includes re-coupling); TDECQ runs only on slider release (≈ 70 ms).

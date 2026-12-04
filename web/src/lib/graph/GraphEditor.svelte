@@ -470,12 +470,12 @@
       for (const k of sp.path.split('.').slice(0, -1)) o = o[k] ??= {};
     }
   }
-  /** Pattern source: pattern and alphabet; SSPRQ also sets the grid's symbols per period. */
+  /** Pattern source: pattern and alphabet; PRBS15Q and SSPRQ also set the grid's symbols per period. */
   function setPattern(v) {
     ensureParams(node);
     node.params.levels = v === 'nrz' ? 2 : 4;
-    node.params.pattern = v === 'ssprq' ? 'ssprq' : 'prbs13q';
-    const len = v === 'ssprq' ? 65535 : 8191;
+    node.params.pattern = v === 'ssprq' || v === 'prbs15q' ? v : 'prbs13q';
+    const len = { ssprq: 65535, prbs15q: 32767 }[v] ?? 8191;
     if ((graph.settings.pattern_length ?? 8191) !== len) {
       graph.settings.pattern_length = len;
       message = `Simulation grid set to ${len} symbols per pattern period.`;
@@ -891,11 +891,13 @@
             <label class="row">Pattern
               <select value={(node.params.levels ?? 4) === 2 ? 'nrz' : (node.params.pattern ?? 'prbs13q')} onchange={(e) => setPattern(e.currentTarget.value)}>
                 <option value="prbs13q">PAM-4, PRBS13Q (8191 symbols)</option>
+                <option value="prbs15q">PAM-4, PRBS15Q (32 767 symbols)</option>
                 <option value="ssprq">PAM-4, SSPRQ (65 535 symbols, unverified)</option>
                 <option value="nrz">NRZ, PRBS13 (8191 bits)</option>
               </select>
             </label>
             {#if node.params.pattern === 'ssprq'}<p class="hint">SSPRQ sets the grid to 65 535 symbols per period (8 × longer runs). Its construction follows the public IEEE 802.3bs contributions and is not yet checked against the standard (see the model doc).</p>{/if}
+            {#if node.params.pattern === 'prbs15q'}<p class="hint">PRBS15Q sets the grid to 32 767 symbols per period (4 × longer runs). It is an instrument pattern, not defined in IEEE 802.3 (see the model doc).</p>{/if}
           {/if}
           {#if node.kind === 'tia'}
             <label class="check"><input type="checkbox" checked={!!node.params.clip}

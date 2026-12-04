@@ -397,7 +397,7 @@ export function trace(kind, r) {
 export function badge(kind, params, r) {
   switch (kind) {
     case 'prbs13q':
-      return (params.levels ?? 4) === 2 ? 'NRZ (PRBS13)' : params.pattern === 'ssprq' ? 'PAM-4 (SSPRQ, unverified)' : 'PAM-4 (PRBS13Q)';
+      return (params.levels ?? 4) === 2 ? 'NRZ (PRBS13)' : params.pattern === 'ssprq' ? 'PAM-4 (SSPRQ, unverified)' : params.pattern === 'prbs15q' ? 'PAM-4 (PRBS15Q)' : 'PAM-4 (PRBS13Q)';
     case 'mmf':
       return `${fmt(params.length ?? 100, 0)} m · ${(params.type ?? 'om4').toUpperCase()}${r?.emb_length ? ` · EMB ${mhzkm(r.emb_length)}` : ''}`;
     case 'custom_fiber':

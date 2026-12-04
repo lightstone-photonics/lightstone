@@ -618,6 +618,11 @@ const ssSt = await computed(before);
 check((await badgeOf('src')) === 'PAM-4 (SSPRQ, unverified)' && /^SER \d/.test(await readout('ana')),
   `SSPRQ from the pattern selector: ${await badgeOf('src')}, ${await readout('ana')} (${ssSt})`);
 check((await page.textContent('.message')).includes('65535 symbols'), 'SSPRQ sets the grid length');
+before = await status();
+await page.selectOption('label.row:has-text("Pattern") select', 'prbs15q');
+const p15St = await computed(before);
+check((await badgeOf('src')) === 'PAM-4 (PRBS15Q)' && /^SER \d/.test(await readout('ana')) && (await page.textContent('.message')).includes('32767 symbols'),
+  `PRBS15Q from the pattern selector sets the grid: ${await badgeOf('src')}, ${await readout('ana')} (${p15St})`);
 
 // Link-type examples: 100G SR lane with TDECQ (9-tap reference equalizer) and its source card.
 before = await status();

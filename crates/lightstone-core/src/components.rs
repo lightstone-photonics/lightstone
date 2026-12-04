@@ -163,7 +163,8 @@ struct PrbsParams {
     seed: Option<u16>,
     /// Alphabet size: 4 = PAM-4 (PRBS13Q), 2 = NRZ (PRBS13).
     levels: u8,
-    /// `"prbs13q"` (default; PRBS13 for NRZ) or `"ssprq"` (PAM-4 only, 65 535 symbols; needs
+    /// `"prbs13q"` (default; PRBS13 for NRZ), `"prbs15q"` (PAM-4 only, 32 767 symbols; needs
+    /// `settings.pattern_length = 32767`) or `"ssprq"` (PAM-4 only, 65 535 symbols; needs
     /// `settings.pattern_length = 65535`).
     pattern: String,
 }

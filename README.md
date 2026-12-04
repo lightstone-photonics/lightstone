@@ -84,6 +84,7 @@ All values are SI units unless a key says otherwise (`*_dbm`, `*_db`, `*_db_per_
 | [`tutorial-signals-and-math.md`](docs/tutorial-signals-and-math.md) | Introduction: signals, modes, noise, SER and TDECQ, without prerequisites |
 | [`tutorial-reference-link.md`](docs/tutorial-reference-link.md) | The reference link node by node |
 | [`tutorial-tdecq.md`](docs/tutorial-tdecq.md) | TDECQ: what it measures, how it is computed, why it is used, with a worked example |
+| [`tutorial-silicon-photonics.md`](docs/tutorial-silicon-photonics.md) | Silicon photonics basics: waveguides, couplers, MZI, rings, photodiodes (not simulated yet; illustrative images) |
 | [`tutorial-component-graph.md`](docs/tutorial-component-graph.md) | Python graph API, custom components, the browser editor |
 | [`model/`](docs/model/) | One document per component: equations, limits, validation, references |
 | [`validation.md`](docs/validation.md) | Validation suite, results and known limitations |

@@ -113,3 +113,15 @@ def test_v21_overshoot_trend_known_gap():
     m_lo, m_hi = (s10["F4_th2"][s10["overshoot_pct"].index(x)] for x in (13.0, 26.0))
     print(f"\nV21 F4 at 13 % / 26 % overshoot: Lightstone {lo:.2f} / {hi:.2f} dB, published {m_lo:.2f} / {m_hi:.2f} dB")
     assert lo - hi > 1.5 and m_lo - m_hi < 0.5
+
+
+def test_v21_example_graph_is_this_calibration(nine_taps):
+    """examples/graphs/v21-marvell.json (the editor example, `scripts/v21_marvell.py example`)
+    is this calibrated transmitter, and the numbers in its result note are its TDECQs."""
+    ex = json.loads((Path(__file__).resolve().parents[2] / "examples/graphs/v21-marvell.json").read_text())
+    g = ls.Graph(ex).run()
+    note = next(n["text"] for n in ex["layout"]["notes"] if n["text"].startswith("## Result"))
+    for k in FA:
+        t = g.report(k)["tdecq_db"]
+        assert t == pytest.approx(nine_taps[k]["tdecq_db"], abs=1e-9), k
+        assert f"**{t:.2f}**" in note, k

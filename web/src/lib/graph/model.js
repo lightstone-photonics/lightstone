@@ -349,3 +349,32 @@ export function duplicateFrame(g, fid, sizes = {}, label) {
   frames(g).push({ ...f, id, y: f.y + dy, label: label ?? `${f.label} (copy)` });
   return id;
 }
+
+// ---- notes: Markdown text boxes on the canvas (layout.notes), ignored by the engine --------
+
+export function notes(g) {
+  g.layout ??= {};
+  g.layout.notes ??= [];
+  return g.layout.notes;
+}
+
+export function addNote(g, box, text = '') {
+  const ids = new Set(notes(g).map((n) => n.id));
+  let i = 1;
+  while (ids.has(`note${i}`)) i++;
+  const [x, y, w, h] = box.map(Math.round);
+  notes(g).push({ id: `note${i}`, x, y, w, h, text });
+  return `note${i}`;
+}
+
+export function removeNote(g, id) {
+  g.layout.notes = notes(g).filter((n) => n.id !== id);
+}
+
+/** Notes whose center lies inside frame `f` (they move with it). */
+export function notesInFrame(g, f) {
+  return notes(g).filter((n) => {
+    const [cx, cy] = [n.x + n.w / 2, n.y + n.h / 2];
+    return cx >= f.x && cx <= f.x + f.w && cy >= f.y && cy <= f.y + f.h;
+  }).map((n) => n.id);
+}

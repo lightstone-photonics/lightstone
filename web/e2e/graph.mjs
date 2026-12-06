@@ -760,6 +760,74 @@ check(true, 'double-clicking the eye on the node opens the fullscreen scope');
 await page.click('.scope.full .close');
 check((await page.locator('.scope.full').count()) === 0, '✕ closes it');
 
+// Notes: Markdown text boxes on the canvas, saved in layout.notes (the engine ignores them).
+const noteCount = () => page.locator('.svelte-flow__node-note').count();
+const savedGraph = async () => JSON.parse(await page.evaluate(() => localStorage.getItem('lightstone.graph-editor.v1')));
+const comps = await page.locator('.svelte-flow__node-component').count();
+await page.click('button:text("+ Note")');
+await page.waitForFunction(() => document.querySelectorAll('.svelte-flow__node-note').length === 1);
+const note = page.locator('.svelte-flow__node-note').first();
+check((await note.locator('.md h3').textContent()) === 'Note' && (await note.locator('.md .katex').count()) === 1,
+  'Add note: a note with rendered Markdown and math');
+check((await page.locator('.svelte-flow__node-component').count()) === comps && (await savedGraph()).layout.notes.length === 1,
+  'the note is not a component node and is saved in layout.notes');
+await page.click('.svelte-flow__controls-fitview');
+await note.dblclick();
+await note.locator('textarea').fill('## Link budget\n\nSee [the docs](https://example.com) and <img src=x onerror="window.__xss=1">\n\n| a | b |\n|---|---|\n| 1 | 2');
+await note.locator('textarea').press('Backspace'); // edits the text, does not delete the note
+await note.locator('textarea').type('3');
+await note.locator('textarea').press('Control+Enter');
+await page.waitForSelector('.svelte-flow__node-note .md h2');
+check((await note.locator('.md h2').textContent()) === 'Link budget' && (await note.locator('.md td').last().textContent()) === '3'
+  && (await note.locator('.md a[target=_blank]').getAttribute('href')) === 'https://example.com',
+  'double-click edits in place: heading, table and an external link');
+check((await note.locator('.md img').count()) === 0 && (await page.evaluate(() => window.__xss)) === undefined && /&lt;img|<img/.test(await note.locator('.md').innerHTML()),
+  'raw HTML in a note is shown as text (no script, no image)');
+check((await savedGraph()).layout.notes[0].text.startsWith('## Link budget'), 'the edited text is autosaved');
+// Delete the selected note, undo brings it back.
+await note.click({ position: { x: 20, y: 10 } });
+check((await page.locator('.inspector h2').first().textContent()) === 'Note' && (await page.locator('.inspector textarea.notetext').inputValue()).startsWith('## Link budget'),
+  'selecting a note shows its text in the inspector');
+await page.keyboard.press('Delete');
+await page.waitForFunction(() => document.querySelectorAll('.svelte-flow__node-note').length === 0);
+await page.click('button[aria-label="Undo"]');
+await page.waitForFunction(() => document.querySelectorAll('.svelte-flow__node-note').length === 1);
+check(true, 'Delete removes a note, undo restores it');
+await shot('note');
+
+// Links: "Copy link to this graph" puts the graph (with notes) into the URL fragment.
+await page.evaluate(() => { window.__clip = null; navigator.clipboard.writeText = async (t) => { window.__clip = t; }; });
+await page.click('button.menubtn');
+await page.click('.dropdown button:has-text("Copy link to this graph")');
+await page.waitForFunction(() => window.__clip !== null);
+const link = await page.evaluate(() => window.__clip);
+check(/^http:\/\/localhost:4175\/#g=[A-Za-z0-9_-]+$/.test(link) && (await page.textContent('.message')).startsWith('Link copied'), `copy link: ${link.length} characters`);
+const before0b = await savedGraph();
+const p2 = await browser.newPage({ viewport: { width: 1600, height: 1100 } });
+p2.on('pageerror', (e) => errors.push(String(e)));
+await p2.goto(link);
+await p2.waitForFunction(() => document.querySelector('.message')?.textContent.includes('Opened the graph from the link'), null, { timeout: 60000 });
+await p2.waitForFunction((n) => document.querySelectorAll('.svelte-flow__node-component').length === n, before0b.nodes.length, { timeout: 30000 });
+check((await p2.locator('.svelte-flow__node-note .md h2').textContent()) === 'Link budget' && p2.url() === 'http://localhost:4175/',
+  'opening the link shows the same graph with its note; the address is cleaned (reload keeps edits)');
+await p2.goto('http://localhost:4175/#g=AAAA');
+await p2.waitForFunction(() => document.querySelector('.message')?.textContent.startsWith('Could not open the link'), null, { timeout: 30000 });
+check(true, 'a damaged link gives a message and keeps the previous graph');
+await p2.close();
+
+// Example links: ?example=<id> opens a bundled example (here: the V21 validation graph with notes).
+const p3 = await browser.newPage({ viewport: { width: 1600, height: 1100 } });
+p3.on('pageerror', (e) => errors.push(String(e)));
+const t3 = Date.now();
+await p3.goto('http://localhost:4175/?example=v21-marvell');
+await p3.waitForFunction(() => /Computed 7 of 7/.test(document.querySelector('.canvas .status')?.textContent ?? ''), null, { timeout: 120000 });
+const tq = async (id) => (await p3.locator(`.svelte-flow__node[data-id="${id}"] .lcd .value`).first().textContent()).trim();
+check((await p3.locator('.svelte-flow__node-note').count()) === 3 && (await tq('F2')) === '2.45' && (await tq('F4')) === '3.95',
+  `?example=v21-marvell (new visitor): 3 notes, TDECQ F2 ${await tq('F2')}, F4 ${await tq('F4')} dB as in Python (${Date.now() - t3} ms)`);
+check(!(await p3.textContent('.message')).includes('Undo') && p3.url() === 'http://localhost:4175/', 'no previous graph to undo to; the address is cleaned');
+await p3.screenshot({ path: `${process.env.SCREENSHOT ?? 'graph'}-v21-example.png` });
+await p3.close();
+
 console.log('errors:', errors.length ? errors : 'none');
 await browser.close();
 server.close();

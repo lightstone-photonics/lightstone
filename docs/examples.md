@@ -8,6 +8,7 @@ The graphs in [`examples/graphs/`](../examples/graphs/) are in the editor's menu
 | `100g-sr-lane.json` | One lane of 100GBASE-SR / 200GBASE-SR2 / 400GBASE-SR4 (IEEE 802.3db, Clause 167): 53.125 GBd PAM-4, 100 m OM4; TDECQ with the 9-tap 802.3db reference equalizer | Yes (V14b, V19) |
 | `25g-sr-nrz.json` | 25GBASE-SR (IEEE 802.3by, Clause 112): 25.78125 GBd NRZ, 100 m OM4, Bessel–Thomson receive filter at 0.75 × baud, no equalizer | Partly: the NRZ path is validated against the 10G link model at 10.3125 GBd (V14a, V14c, V16b), not at 25.78 GBd |
 | `200g-lane-preview.json` | 200 Gb/s per lane preview: 106.25 GBd PAM-4, 50 m OM4, assumed 50 GHz VCSEL, 9-tap FFE | **No.** No IEEE multimode PMD at this rate is referenced; the symbol rate is that of 802.3dj, the rest are assumptions |
+| `v21-marvell.json` | Validation V21 as a graph: the transmitter calibrated to Marvell's back-to-back measurement (SSPRQ, driver with a 3-tap Tx FIR and level mismatch, VCSEL) and four TDECQ nodes through the 802.3db fiber emulation, with notes that explain the method and compare with the published values. Made by `python scripts/v21_marvell.py example`; link: `?example=v21-marvell` | It is the validation (V21): F2 within 0.1 dB, F3/F4 0.1–0.5 dB pessimistic. About 20 s for the first run in the browser |
 | `swdm4-wdm-link.json` | SWDM4: four VCSELs at 850–940 nm, WDM mux, 100 m OM5, optical spectrum analyzer, demux, four receivers | WDM mechanics (V17a/b); fiber bandwidth away from 850 nm is optimistic (V18) |
 
 Results (8 samples/UI, one PRBS13Q period):

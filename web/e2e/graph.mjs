@@ -31,6 +31,16 @@ const shot = (name) => page.screenshot({ path: `${process.env.SCREENSHOT ?? 'gra
 const check = (cond, msg) => { if (!cond) { errors.push('CHECK FAILED: ' + msg); console.log('FAIL', msg); } else console.log('ok  ', msg); };
 // `before` is the run counter before an action; resolves with the status after the next run.
 const status = async () => Number(await page.getAttribute('.canvas .status', 'data-runs'));
+// Wait until no run has completed for `ms` (results of superseded or queued runs are in).
+async function idle(ms = 800) {
+  let last = await status();
+  for (let t = 0; t < 120000; t += 100) {
+    await page.waitForTimeout(100);
+    const now = await status();
+    if (now !== last) { last = now; t = 0; continue; }
+    if (t >= ms && /^Computed/.test((await page.textContent('.canvas .status')) ?? '')) return;
+  }
+}
 async function computed(before) {
   await page.waitForFunction((b) => Number(document.querySelector('.canvas .status')?.dataset.runs ?? 0) > b, before, { timeout: 60000 });
   return page.textContent('.canvas .status');
@@ -640,11 +650,15 @@ check(/^TDECQ \d/.test(await readout('tq')) && (await page.textContent('.inspect
 // TDECQ node options like a scope: 802.3db fiber emulation (100 m, 18 GHz) raises TDECQ;
 // threshold adjustment 2 % never raises it; the readout shows the overshoot.
 {
+  // The previous graph (PRBS15Q) may still be running: read only once the canvas is idle.
+  await idle();
   const t0 = Number((await readout('tq')).split(' ')[1]);
   await clickNode('tq');
+  await idle();
   let b = await status();
   await page.selectOption('.inspector label.row:has-text("Fiber emulation") select', String(18e9));
   await computed(b);
+  await idle();
   const t1 = Number((await readout('tq')).split(' ')[1]);
   b = await status();
   await page.selectOption('.inspector label.row:has-text("Precursors") select', '3');
@@ -653,6 +667,7 @@ check(/^TDECQ \d/.test(await readout('tq')) && (await page.textContent('.inspect
   b = await status();
   await thr.fill('2');
   await computed(b);
+  await idle();
   const t2 = Number((await readout('tq')).split(' ')[1]);
   const rows = await lcdRows('tq');
   check(t1 > t0 && t2 <= t1 + 1e-9 && /%$/.test(rows['Overshoot'] ?? ''),

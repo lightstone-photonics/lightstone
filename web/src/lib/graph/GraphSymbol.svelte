@@ -58,9 +58,11 @@
     <path d="M4,4 l9,6 M4,10 l9,6" class="o" />
     <line x1="23" y1="18" x2="23" y2="25" class="l" /><line x1="23" y1="3" x2="23" y2="8" class="l" />
   {:else if kind === 'tia'}
-    <path d="M10,9 L30,17 L10,25 Z" class="b" />
-    <path d="M12,13 V4 H18 l1.5,-2 l3,4 l3,-4 l3,4 l1.5,-2 H34 V17" class="l thin" />
+    <!-- Feedback resistor from the input node (x 6) to the output node (x 34). -->
+    <path d="M6,17 V4 H18 l1.5,-2 l3,4 l3,-4 l3,4 l1.5,-2 H34 V17" class="l thin" />
     <line x1="2" y1="17" x2="10" y2="17" class="l" /><line x1="30" y1="17" x2="42" y2="17" class="l" />
+    <path d="M10,9 L30,17 L10,25 Z" class="b" />
+    <circle cx="6" cy="17" r="1.3" class="dot" /><circle cx="34" cy="17" r="1.3" class="dot" />
   {:else if kind === 'bessel_thomson'}
     <rect x="4" y="3" width="36" height="22" rx="2" class="b" />
     <path d="M8,10 H20 Q28,10 33,21" class="l" />
@@ -96,7 +98,8 @@
 
 <style>
   .sym { width: 44px; height: 28px; flex: none; display: block; }
-  .b { fill: #161b28; stroke: #c9d1e0; stroke-width: 1.2; }
+  .b { fill: #161b28; stroke: #c9d1e0; stroke-width: 1.2; stroke-linejoin: round; }
+  .dot { fill: #c9d1e0; }
   .l { fill: none; stroke: #c9d1e0; stroke-width: 1.2; }
   .o { fill: none; stroke: #f08a5d; stroke-width: 1.6; }
   .thin { stroke-width: 0.9; }

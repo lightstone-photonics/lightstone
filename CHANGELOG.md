@@ -8,6 +8,7 @@ The version covers the Rust crates, the Python package [`lightstone`](https://py
 
 ### Fixed
 
+- Editor: the TIA symbol's feedback resistor now starts at the input line (it ended inside the amplifier).
 - Editor: nodes whose ports depend on their parameters (combiner inputs, splitter outputs, analyzer channels) showed the default ports after a change; the ports from the engine were not matched to their nodes.
 
 ### Added
@@ -19,8 +20,9 @@ The version covers the Rust crates, the Python package [`lightstone`](https://py
 - **PRBS15Q test pattern** (32 767 symbols, ITU-T O.150 PRBS15 Gray-coded like PRBS13Q), as used by scopes and in published TDECQ measurements; not defined in IEEE 802.3. Editor: pattern selector (sets the grid length).
 - **Validation V20** against a published measurement: Broadcom's TDECQ of 3.7 dB after 75 m worst-case OM4 (802.3 100GSR, Jan 2020), with the VCSEL response digitized from the deck. ISI alone gives 2.2–2.5 dB; the measurement implies a RIN of about −139 dB/Hz at ER 4 dB (RIN and ER are not published). See [`docs/validation.md`](docs/validation.md).
 - **Validation V21** against a published measurement (Marvell, 802.3db, Sept 2021): the transmitter is calibrated on back-to-back overshoot, R_LM and TDECQ, and TDECQ through the fiber emulation is predicted (33.6 GHz within 0.1 dB; 20.7 / 18 GHz 0.1–0.5 dB pessimistic). TDECQ vs. overshoot is not reproduced. Data read from the deck's charts in `tests/python/data/marvell_ghiasi_tdecq.json`.
-- **Notes on the canvas:** Markdown text boxes with tables, links and math (`layout.notes`, ignored by the engine). "+ Note" in the toolbar; double-click to edit in place. Raw HTML is not rendered and only safe link types are allowed, since notes can come from shared links.
+- **Text boxes on the canvas:** Markdown with tables, links and math (`layout.notes`, ignored by the engine). "+ Text" in the toolbar; double-click to edit in place. Raw HTML is not rendered and only safe link types are allowed, since notes can come from shared links.
 - **Links that open a graph:** `?example=<id>` opens a bundled example, and *Menu → Copy link to this graph* puts the whole graph with its notes into the link (`#g=…`, compressed; nothing is uploaded). New example `v21-marvell` (validation V21 with explanatory notes): `https://lightstone-photonics.github.io/lightstone/?example=v21-marvell`.
+- **Example graphs reorganized:** `examples/graphs/links/` and `examples/graphs/validation/`, two groups in the menu, and text boxes that explain each example. New: `v20-broadcom` (validation V20 as a graph). The 100G SR lane is the start page; the former start page `pam4-100m-om4` (the same link without TDECQ) is removed, and links to it open the 100G SR lane.
 - Eye report: level means, thresholds, eye heights and widths, SER, outer amplitude, R_LM and overshoot/undershoot. Rust: `eye_window` (time/voltage window and symbol range) and `eye_amplitude`.
 
 ## [0.2.0] – 2026-12-03

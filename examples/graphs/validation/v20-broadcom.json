@@ -1,0 +1,204 @@
+{
+  "settings": {
+    "baud": 53125000000.0,
+    "sps": 8,
+    "pattern_periods": 1,
+    "pattern_length": 32767,
+    "resolution": "mode",
+    "level": "power",
+    "seed": 0,
+    "backward_waves": false
+  },
+  "nodes": [
+    {
+      "id": "src",
+      "kind": "prbs13q",
+      "params": {
+        "levels": 4,
+        "seed": 2731,
+        "pattern": "prbs15q"
+      }
+    },
+    {
+      "id": "drv",
+      "kind": "driver",
+      "params": {
+        "cdr_corner": 4000000.0,
+        "dcd": 0.0,
+        "rj_rms": 0.0,
+        "seed": "5355905856850362371",
+        "sj_amplitude": 0.0,
+        "sj_frequency": 100000000.0
+      }
+    },
+    {
+      "id": "vcsel",
+      "kind": "vcsel",
+      "params": {
+        "beam_radius": 4e-06,
+        "er_db": 4.0,
+        "p_avg_dbm": 0.0,
+        "rin_enabled": true,
+        "seed": "8383450706350178305",
+        "stokes": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "vcsel": {
+          "wavelength": 8.53e-07,
+          "spectral_width_rms": 5.6e-10,
+          "resonance_freq": 22210000000.0,
+          "damping": 0.554,
+          "rin_db_hz": -138.6
+        },
+        "vcsel_mode_groups": 4
+      }
+    },
+    {
+      "id": "el0",
+      "kind": "connector",
+      "params": {
+        "loss_db": 0.0,
+        "offset": 0.0,
+        "tilt": 0.0
+      }
+    },
+    {
+      "id": "el1",
+      "kind": "custom_fiber",
+      "params": {
+        "attenuation_db_per_km": 3.5,
+        "attenuation_spectrum": "rayleigh",
+        "core_material": "germania_doped",
+        "core_radius": 2.5e-05,
+        "domain_factor": 2.0,
+        "extra_loss_db": 0.0,
+        "grid_points_per_radius": 300,
+        "length": 75.0,
+        "na": 0.2,
+        "profile": {
+          "kind": "graded",
+          "alpha": 2.009813
+        }
+      }
+    },
+    {
+      "id": "tq",
+      "kind": "tdecq",
+      "params": {}
+    }
+  ],
+  "wires": [
+    {
+      "from": "src.out",
+      "to": "drv.in"
+    },
+    {
+      "from": "drv.out",
+      "to": "vcsel.in"
+    },
+    {
+      "from": "vcsel.out",
+      "to": "el0.in"
+    },
+    {
+      "from": "el0.out",
+      "to": "el1.in"
+    },
+    {
+      "from": "el1.out",
+      "to": "tq.in"
+    },
+    {
+      "from": "src.out",
+      "to": "tq.ref"
+    }
+  ],
+  "layout": {
+    "positions": {
+      "src": [
+        0,
+        0
+      ],
+      "drv": [
+        290,
+        0
+      ],
+      "vcsel": [
+        580,
+        0
+      ],
+      "el0": [
+        870,
+        0
+      ],
+      "el1": [
+        1160,
+        0
+      ],
+      "tq": [
+        1450,
+        -20
+      ]
+    },
+    "frames": [
+      {
+        "id": "frame1",
+        "label": "Transmitter (Broadcom 50 GBd VCSEL, fitted)",
+        "x": -20,
+        "y": -40,
+        "w": 860,
+        "h": 140
+      },
+      {
+        "id": "frame2",
+        "label": "Channel: 75 m OM4, EMB 4700 MHz·km",
+        "x": 850,
+        "y": -40,
+        "w": 570,
+        "h": 140
+      },
+      {
+        "id": "frame3",
+        "label": "Scope",
+        "x": 1430,
+        "y": -60,
+        "w": 260,
+        "h": 200
+      }
+    ],
+    "notes": [
+      {
+        "id": "note1",
+        "x": -20,
+        "y": -260,
+        "w": 1710,
+        "h": 200,
+        "text": "# Reproducing Broadcom's 3.7 dB TDECQ after 75 m OM4\n\nBroadcom measured a 50 GBd PAM-4 VCSEL after 75 m of \"worst-case\" OM4 and reported **TDECQ 3.7 dB** ([Murty, Ingham, 802.3 100GSR, Jan 2020](https://www.ieee802.org/3/100GSR/public/Jan20/ingham_100GSR_01_0120.pdf)): 53.125 GBd, PRBS15Q, 853 nm, 0.56 nm RMS, 26.6 GHz reference receiver, 5-tap equalizer.\n\n**Known, set from the deck:** the VCSEL's frequency response (digitized from slide 3 and fitted: resonance 22.21 GHz, damping 0.554), wavelength, spectral width, pattern, fiber EMB ≈ 4700 MHz·km (here 4700 MHz·km at 853 nm, 75 m).\n\n**Unknown:** the VCSEL's RIN, the extinction ratio, jitter, the fiber's exact index profile.\n"
+      },
+      {
+        "id": "note2",
+        "x": -20,
+        "y": 170,
+        "w": 1100,
+        "h": 280,
+        "text": "## Result\n\n| | TDECQ |\n|---|---|\n| Measured (Broadcom) | 3.7 dB |\n| Lightstone, no RIN (bandwidth only) | 2.22 dB |\n| Lightstone, RIN -138.6 dB/Hz, ER 4 dB | **3.72 dB** |\n\nFiber and VCSEL bandwidth explain 2.2 dB. The rest is noise: the measurement implies a RIN of **about −139 dB/Hz** at ER 4 dB, a normal value for a VCSEL.\n\nThis is a **consistency check, not a validation**: the RIN was chosen to give 3.7 dB. What could have failed: the bandwidth alone could have exceeded 3.7 dB, or the needed RIN could have been unrealistic. Neither happened.\n\nTry it: switch RIN off in the VCSEL (TDECQ drops to 2.22 dB), or change the fiber length. Details: [validation V20](https://github.com/lightstone-photonics/lightstone/blob/main/docs/validation.md#4-v20-tdecq-against-a-published-measurement-broadcom-75-m-om4). A real prediction test is the Marvell example (Menu → Validation).\n"
+      }
+    ],
+    "example": {
+      "label": "Broadcom VCSEL, 75 m OM4 (validation V20)",
+      "note": "the measured TDECQ of 3.7 dB with the VCSEL response from the deck; consistency check, with notes",
+      "describes": "The link of Murty, Ingham (Broadcom), IEEE 802.3 100GSR, Jan 2020: their 50 GBd VCSEL (S21 fitted), 75 m of worst-case OM4 and a TDECQ node set like their scope.",
+      "from_standard": [
+        "TDECQ: 4th-order Bessel-Thomson reference receiver at 26.5625 GHz, 5-tap equalizer"
+      ],
+      "lightstone_defaults": [
+        "from the deck: VCSEL S21 (fitted), 853 nm, 0.56 nm, PRBS15Q, EMB 4700 MHz km",
+        "chosen: RIN -138.6 dB/Hz so that TDECQ = 3.7 dB; ER 4 dB and the index profile are assumed"
+      ],
+      "validated": "Consistency check V20 (tests/python/test_v20_broadcom.py): bandwidth alone gives 2.2 dB, below the measurement; the implied RIN is realistic."
+    }
+  }
+}

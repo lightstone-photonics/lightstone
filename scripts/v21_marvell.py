@@ -3,6 +3,7 @@ calibrate the transmitter. Not run in CI (≈ 2–3 min per calibration).
 
     python scripts/v21_marvell.py extract ghiasi_802.3db_01_092321.pdf   # slides 9/10 → JSON
     python scripts/v21_marvell.py calibrate 28e9 0.7 0.5                  # f_r, ζ, C₋₁/C₁
+    python scripts/v21_marvell.py example                                 # examples/graphs/validation/v21-marvell.json
 
 The PDF is public: https://www.ieee802.org/3/db/public/September-09-September-29-2021/ghiasi_802.3db_01_092321.pdf
 
@@ -125,7 +126,7 @@ DOC = ("https://github.com/lightstone-photonics/lightstone/blob/main/docs/valida
 
 
 def example():
-    """examples/graphs/v21-marvell.json: the calibrated transmitter, four TDECQ nodes and notes."""
+    """examples/graphs/validation/v21-marvell.json: the calibrated transmitter, four TDECQ nodes and notes."""
     import lightstone as ls
 
     c = CAL
@@ -183,7 +184,7 @@ Nine calibrations with different VCSEL bandwidths and FIR shapes move the predic
 - The published TDECQ vs. overshoot is nearly flat; Lightstone's is steep (the authors re-optimized the driver at each point, so it is not a clean comparison).
 - ER (3.1 dB) is estimated from the screenshot's scale; chart values were read from the PDF's vector graphics by us.
 
-Change a value on the left: the TDECQ nodes update live. Details, all nine calibrations and the tests: [validation V21]({DOC}).
+Change a value on the left: the TDECQ nodes update live. Details, all nine calibrations and the tests: [validation V21]({DOC}). For comparison, the Broadcom example (Menu → Validation) is a consistency check only.
 """
     cfg = g.config
     pos = {"src": [0, 40], "drv": [290, 40], "vcsel": [580, 40], "F1": [940, 0], "F2": [940, 160], "F3": [940, 320], "F4": [940, 480]}
@@ -211,7 +212,7 @@ Change a value on the left: the TDECQ nodes update live. Details, all nine calib
                          "0.1-0.5 dB pessimistic against the published values.",
         },
     }
-    path = Path(__file__).resolve().parents[1] / "examples/graphs/v21-marvell.json"
+    path = Path(__file__).resolve().parents[1] / "examples/graphs/validation/v21-marvell.json"
     path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
     print(f"{path.name}: " + ", ".join(f"{k} {v:.2f} dB" for k, v in t.items()))
 

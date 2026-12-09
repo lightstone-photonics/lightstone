@@ -197,7 +197,7 @@
         "y": 500,
         "w": 880,
         "h": 230,
-        "text": "## What this does not show\n\n- One transmitter from one deck; it is a prediction from three calibrated numbers, not a validation of every model.\n- The published TDECQ vs. overshoot is nearly flat; Lightstone's is steep (the authors re-optimized the driver at each point, so it is not a clean comparison).\n- ER (3.1 dB) is estimated from the screenshot's scale; chart values were read from the PDF's vector graphics by us.\n\nChange a value on the left: the TDECQ nodes update live. Details, all nine calibrations and the tests: [validation V21](https://github.com/lightstone-photonics/lightstone/blob/main/docs/validation.md#5-v21-calibration-and-prediction-against-a-published-measurement-marvell-8023db).\n"
+        "text": "## What this does not show\n\n- One transmitter from one deck; it is a prediction from three calibrated numbers, not a validation of every model.\n- The published TDECQ vs. overshoot is nearly flat; Lightstone's is steep (the authors re-optimized the driver at each point, so it is not a clean comparison).\n- ER (3.1 dB) is estimated from the screenshot's scale; chart values were read from the PDF's vector graphics by us.\n\nChange a value on the left: the TDECQ nodes update live. Details, all nine calibrations and the tests: [validation V21](https://github.com/lightstone-photonics/lightstone/blob/main/docs/validation.md#5-v21-calibration-and-prediction-against-a-published-measurement-marvell-8023db). For comparison, the Broadcom example (Menu → Validation) is a consistency check only.\n"
       }
     ],
     "example": {

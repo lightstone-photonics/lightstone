@@ -1,6 +1,6 @@
 {
   "settings": {
-    "baud": 53125000000,
+    "baud": 25781250000.0,
     "sps": 8,
     "pattern_periods": 1,
     "pattern_length": 8191,
@@ -14,7 +14,7 @@
       "id": "src",
       "kind": "prbs13q",
       "params": {
-        "levels": 4,
+        "levels": 2,
         "seed": 2731
       }
     },
@@ -22,35 +22,35 @@
       "id": "drv",
       "kind": "driver",
       "params": {
-        "cdr_corner": 4000000,
-        "dcd": 0,
-        "rj_rms": 0,
+        "cdr_corner": 4000000.0,
+        "dcd": 0.0,
+        "rj_rms": 0.0,
         "seed": "5355905856850362371",
-        "sj_amplitude": 0,
-        "sj_frequency": 100000000
+        "sj_amplitude": 0.0,
+        "sj_frequency": 100000000.0
       }
     },
     {
       "id": "vcsel",
       "kind": "vcsel",
       "params": {
-        "beam_radius": 0.000004,
-        "er_db": 4,
-        "p_avg_dbm": 0,
+        "beam_radius": 4e-06,
+        "er_db": 4.0,
+        "p_avg_dbm": 0.0,
         "rin_enabled": true,
         "seed": "8383450706350178305",
         "stokes": [
-          1,
-          0,
-          0,
-          0
+          1.0,
+          0.0,
+          0.0,
+          0.0
         ],
         "vcsel": {
           "damping": 0.7,
-          "resonance_freq": 28000000000,
-          "rin_db_hz": -140,
+          "resonance_freq": 28000000000.0,
+          "rin_db_hz": -140.0,
           "spectral_width_rms": 4e-10,
-          "wavelength": 8.5e-7
+          "wavelength": 8.5e-07
         },
         "vcsel_mode_groups": 4
       }
@@ -59,9 +59,9 @@
       "id": "el0",
       "kind": "connector",
       "params": {
-        "loss_db": 0,
-        "offset": 0,
-        "tilt": 0
+        "loss_db": 0.0,
+        "offset": 0.0,
+        "tilt": 0.0
       }
     },
     {
@@ -69,8 +69,8 @@
       "kind": "mmf",
       "params": {
         "attenuation_db_per_km": 3.5,
-        "extra_loss_db": 0,
-        "length": 100,
+        "extra_loss_db": 0.0,
+        "length": 100.0,
         "type": "om4"
       }
     },
@@ -91,7 +91,7 @@
         "noise_density": 1.5e-11,
         "noise_seed": "5933492509060628482",
         "thermal_noise": true,
-        "transimpedance": 1000
+        "transimpedance": 1000.0
       }
     },
     {
@@ -99,14 +99,7 @@
       "kind": "bessel_thomson",
       "params": {
         "enabled": true,
-        "f3db_rel": 0.5
-      }
-    },
-    {
-      "id": "ffe",
-      "kind": "ffe",
-      "params": {
-        "n_taps": 5
+        "f3db_rel": 0.75
       }
     },
     {
@@ -125,13 +118,6 @@
       "params": {
         "width": 300,
         "height": 200
-      }
-    },
-    {
-      "id": "tq",
-      "kind": "tdecq",
-      "params": {
-        "ffe_taps": 9
       }
     }
   ],
@@ -166,18 +152,10 @@
     },
     {
       "from": "rxf.out",
-      "to": "ffe.in"
-    },
-    {
-      "from": "src.out",
-      "to": "ffe.ref"
-    },
-    {
-      "from": "ffe.out",
       "to": "rx.in"
     },
     {
-      "from": "ffe.out",
+      "from": "rxf.out",
       "to": "ana.in"
     },
     {
@@ -185,47 +163,22 @@
       "to": "ana.ref"
     },
     {
-      "from": "ffe.out",
+      "from": "rxf.out",
       "to": "eye.in"
     },
     {
       "from": "src.out",
       "to": "eye.ref"
-    },
-    {
-      "from": "el1.out",
-      "to": "tq.in"
-    },
-    {
-      "from": "src.out",
-      "to": "tq.ref"
     }
   ],
   "layout": {
-    "example": {
-      "label": "100G SR lane (802.3db)",
-      "note": "53.125 GBd PAM-4, 100 m OM4, 5-tap FFE; TDECQ with the 9-tap 802.3db reference equalizer",
-      "describes": "One lane of 100GBASE-SR, 200GBASE-SR2 or 400GBASE-SR4 (IEEE 802.3db, Clause 167): 100 Gb/s per lane, 53.125 GBd PAM-4, 850 nm VCSEL, 100 m OM4.",
-      "from_standard": [
-        "symbol rate 53.125 GBd PAM-4",
-        "reach 100 m OM4",
-        "TDECQ reference receiver: 4th-order Bessel-Thomson at 26.5625 GHz (0.5 x baud)",
-        "TDECQ reference equalizer: 9 taps"
-      ],
-      "lightstone_defaults": [
-        "VCSEL (28 GHz resonance, 0 dBm, ER 4 dB, RIN -140 dB/Hz)",
-        "receiver noise and 5-tap link FFE",
-        "OM4 preset (minimum EMB 4700 MHz km at 850 nm)"
-      ],
-      "validated": "Yes: V14b compares TDECQ at 53.125 GBd over worst-case OM4 with the 802.3db fiber emulation (within 0.15 dB with matched dispersion), V19 the TDECQ method. docs/validation.md."
-    },
     "positions": {
       "src": [
-        23,
-        1
+        10,
+        2
       ],
       "drv": [
-        279,
+        283,
         1
       ],
       "vcsel": [
@@ -241,36 +194,28 @@
         0
       ],
       "pin": [
-        -2,
-        181
+        0,
+        180
       ],
       "tia": [
-        278,
-        181
+        280,
+        180
       ],
       "rxf": [
-        558,
-        181
-      ],
-      "ffe": [
-        838,
-        181
+        560,
+        180
       ],
       "rx": [
-        1118,
-        181
+        840,
+        180
       ],
       "ana": [
-        1442,
-        273
+        840,
+        320
       ],
       "eye": [
-        1446,
-        461
-      ],
-      "tq": [
-        1444,
-        8
+        840,
+        480
       ],
       "frame:frame1": [
         -12,
@@ -285,12 +230,12 @@
         150
       ],
       "frame:frame4": [
-        829,
-        151
+        828,
+        150
       ],
       "frame:frame5": [
-        1408,
-        -30
+        827,
+        291
       ]
     },
     "frames": [
@@ -321,33 +266,58 @@
       {
         "id": "frame4",
         "label": "Data recovery",
-        "x": 829,
-        "y": 151,
-        "w": 551,
-        "h": 106
+        "x": 828,
+        "y": 150,
+        "w": 272,
+        "h": 121
       },
       {
         "id": "frame5",
-        "label": "Anaylzer",
-        "x": 1408,
-        "y": -30,
-        "w": 386,
-        "h": 791
+        "label": "Analyzer",
+        "x": 827,
+        "y": 291,
+        "w": 282,
+        "h": 413
       }
     ],
     "sizes": {
       "ana": [
-        298,
-        170
-      ],
-      "eye": [
-        304,
-        257
-      ],
-      "tq": [
-        194,
-        158
+        252,
+        142
       ]
-    }
+    },
+    "example": {
+      "label": "25GBASE-SR (802.3by), NRZ",
+      "note": "25.78125 GBd NRZ, 100 m OM4, no equalizer; validated method, not validated at 25G",
+      "describes": "25GBASE-SR (IEEE 802.3by, Clause 112): 25.78125 GBd NRZ, 850 nm VCSEL, 100 m OM4 (70 m OM3).",
+      "from_standard": [
+        "line rate 25.78125 GBd NRZ",
+        "reach 100 m OM4",
+        "receive filter: 4th-order Bessel-Thomson at 0.75 x baud (as used for NRZ transmitter tests)"
+      ],
+      "lightstone_defaults": [
+        "VCSEL, receiver noise and OM4 preset as in the reference link",
+        "no FFE"
+      ],
+      "validated": "Partly: the NRZ path is validated against the IEEE 802.3ae 10G link model at 10.3125 GBd (V14a, V14c, V16b), not at 25.78 GBd. 25GBASE-SR uses RS(528,514) FEC; no FEC margin is shown for NRZ."
+    },
+    "notes": [
+      {
+        "id": "note1",
+        "x": -12,
+        "y": -270,
+        "w": 1394,
+        "h": 210,
+        "text": "# 25GBASE-SR (IEEE 802.3by), NRZ\n\nThe previous generation: **25.78125 GBd NRZ** (one bit per symbol) over **100 m OM4**, no equalizer. The receive filter is a 4th-order Bessel–Thomson at 0.75 × the symbol rate.\n\nAt this rate the 100 m channel costs little: the eye is wide open and the SER is **below the analysis floor**, far below what FEC needs. Compare with the 100G lane, which needs an equalizer at twice the rate per lane."
+      },
+      {
+        "id": "note2",
+        "x": -12,
+        "y": 290,
+        "w": 820,
+        "h": 110,
+        "text": "### Note on validation\n\nThe NRZ path is validated against the IEEE 802.3ae 10G link model at 10.3125 GBd (V14a, V14c, V16b), **not at 25.78 GBd**."
+      }
+    ]
   }
 }

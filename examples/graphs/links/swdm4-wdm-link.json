@@ -26,7 +26,7 @@
       "kind": "vcsel",
       "params": {
         "vcsel": {
-          "wavelength": 8.5e-7
+          "wavelength": 8.5e-07
         }
       }
     },
@@ -47,7 +47,7 @@
       "kind": "vcsel",
       "params": {
         "vcsel": {
-          "wavelength": 8.8e-7
+          "wavelength": 8.8e-07
         }
       }
     },
@@ -68,7 +68,7 @@
       "kind": "vcsel",
       "params": {
         "vcsel": {
-          "wavelength": 9.1e-7
+          "wavelength": 9.1e-07
         }
       }
     },
@@ -89,7 +89,7 @@
       "kind": "vcsel",
       "params": {
         "vcsel": {
-          "wavelength": 9.4e-7
+          "wavelength": 9.4e-07
         }
       }
     },
@@ -115,7 +115,7 @@
       "id": "demux",
       "kind": "wdm_demux",
       "params": {
-        "width": 4e-9,
+        "width": 4e-09,
         "order": 1
       }
     },
@@ -244,8 +244,8 @@
       "params": {
         "points": 751,
         "rbw": 1e-10,
-        "start": 8.2e-7,
-        "stop": 9.7e-7
+        "start": 8.2e-07,
+        "stop": 9.7e-07
       }
     }
   ],
@@ -665,6 +665,16 @@
         257,
         190
       ]
-    }
+    },
+    "notes": [
+      {
+        "id": "note1",
+        "x": -24,
+        "y": -330,
+        "w": 1800,
+        "h": 260,
+        "text": "# SWDM4: four wavelengths in one fiber\n\nFour VCSELs at **850, 880, 910 and 940 nm** each carry their own data. A WDM multiplexer combines them into **100 m of OM5**, a demultiplexer separates them again, and each channel has its own receiver, equalizer and analyzer.\n\nOM5 is specified for 850–953 nm, but multimode bandwidth still falls away from 850 nm, so the channels differ: SER per channel 3.5e-5, 4.3e-7, 2.6e-7, 2.3e-7 (worst: channel 0, 850 nm). The optical spectrum analyzer shows the four lines after the mux.\n\nTry it: change the fiber type to OM4 (bandwidth specified at 850 nm only) and compare the channels."
+      }
+    ]
   }
 }

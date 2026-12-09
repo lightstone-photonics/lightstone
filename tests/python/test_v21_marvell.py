@@ -116,9 +116,9 @@ def test_v21_overshoot_trend_known_gap():
 
 
 def test_v21_example_graph_is_this_calibration(nine_taps):
-    """examples/graphs/v21-marvell.json (the editor example, `scripts/v21_marvell.py example`)
+    """examples/graphs/validation/v21-marvell.json (the editor example, `scripts/v21_marvell.py example`)
     is this calibrated transmitter, and the numbers in its result note are its TDECQs."""
-    ex = json.loads((Path(__file__).resolve().parents[2] / "examples/graphs/v21-marvell.json").read_text())
+    ex = json.loads((Path(__file__).resolve().parents[2] / "examples/graphs/validation/v21-marvell.json").read_text())
     g = ls.Graph(ex).run()
     note = next(n["text"] for n in ex["layout"]["notes"] if n["text"].startswith("## Result"))
     for k in FA:

@@ -3,7 +3,7 @@
   import { renderNote } from '../markdown.js';
 
   /**
-   * A note on the canvas: Markdown with math (layout.notes, ignored by the engine).
+   * A text box on the canvas ("+ Text"; stored as a note): Markdown with math (layout.notes, ignored by the engine).
    * data: { text, onresize(id, {x, y, width, height}), onedit(id, text) }.
    * Double-click to edit in place; click outside or Ctrl+Enter to finish, Escape to cancel.
    */
@@ -38,15 +38,15 @@
       bind:this={area}
       bind:value={draft}
       class="nodrag nowheel"
-      aria-label="Note text (Markdown)"
+      aria-label="Text (Markdown)"
       spellcheck="true"
       onblur={() => finish(true)}
       onkeydown={key}
     ></textarea>
   {:else if data.text?.trim()}
-    <div class="md nowheel" aria-label="Note">{@html html}</div>
+    <div class="md nowheel" aria-label="Text box">{@html html}</div>
   {:else}
-    <p class="empty">Empty note. Double-click to write (Markdown, $math$).</p>
+    <p class="empty">Empty text box. Double-click to write (Markdown, $math$).</p>
   {/if}
 </div>
 

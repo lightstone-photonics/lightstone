@@ -1,6 +1,6 @@
 {
   "settings": {
-    "baud": 25781250000,
+    "baud": 106250000000.0,
     "sps": 8,
     "pattern_periods": 1,
     "pattern_length": 8191,
@@ -14,7 +14,7 @@
       "id": "src",
       "kind": "prbs13q",
       "params": {
-        "levels": 2,
+        "levels": 4,
         "seed": 2731
       }
     },
@@ -22,35 +22,35 @@
       "id": "drv",
       "kind": "driver",
       "params": {
-        "cdr_corner": 4000000,
-        "dcd": 0,
-        "rj_rms": 0,
+        "cdr_corner": 4000000.0,
+        "dcd": 0.0,
+        "rj_rms": 0.0,
         "seed": "5355905856850362371",
-        "sj_amplitude": 0,
-        "sj_frequency": 100000000
+        "sj_amplitude": 0.0,
+        "sj_frequency": 100000000.0
       }
     },
     {
       "id": "vcsel",
       "kind": "vcsel",
       "params": {
-        "beam_radius": 0.000004,
-        "er_db": 4,
-        "p_avg_dbm": 0,
+        "beam_radius": 4e-06,
+        "er_db": 4.0,
+        "p_avg_dbm": 0.0,
         "rin_enabled": true,
         "seed": "8383450706350178305",
         "stokes": [
-          1,
-          0,
-          0,
-          0
+          1.0,
+          0.0,
+          0.0,
+          0.0
         ],
         "vcsel": {
+          "resonance_freq": 50000000000.0,
           "damping": 0.7,
-          "resonance_freq": 28000000000,
-          "rin_db_hz": -140,
+          "rin_db_hz": -145.0,
           "spectral_width_rms": 4e-10,
-          "wavelength": 8.5e-7
+          "wavelength": 8.5e-07
         },
         "vcsel_mode_groups": 4
       }
@@ -59,9 +59,9 @@
       "id": "el0",
       "kind": "connector",
       "params": {
-        "loss_db": 0,
-        "offset": 0,
-        "tilt": 0
+        "loss_db": 0.0,
+        "offset": 0.0,
+        "tilt": 0.0
       }
     },
     {
@@ -69,8 +69,8 @@
       "kind": "mmf",
       "params": {
         "attenuation_db_per_km": 3.5,
-        "extra_loss_db": 0,
-        "length": 100,
+        "extra_loss_db": 0.0,
+        "length": 50.0,
         "type": "om4"
       }
     },
@@ -91,7 +91,7 @@
         "noise_density": 1.5e-11,
         "noise_seed": "5933492509060628482",
         "thermal_noise": true,
-        "transimpedance": 1000
+        "transimpedance": 1000.0
       }
     },
     {
@@ -99,7 +99,14 @@
       "kind": "bessel_thomson",
       "params": {
         "enabled": true,
-        "f3db_rel": 0.75
+        "f3db_rel": 0.5
+      }
+    },
+    {
+      "id": "ffe",
+      "kind": "ffe",
+      "params": {
+        "n_taps": 9
       }
     },
     {
@@ -118,6 +125,13 @@
       "params": {
         "width": 300,
         "height": 200
+      }
+    },
+    {
+      "id": "tq",
+      "kind": "tdecq",
+      "params": {
+        "ffe_taps": 9
       }
     }
   ],
@@ -152,10 +166,18 @@
     },
     {
       "from": "rxf.out",
+      "to": "ffe.in"
+    },
+    {
+      "from": "src.out",
+      "to": "ffe.ref"
+    },
+    {
+      "from": "ffe.out",
       "to": "rx.in"
     },
     {
-      "from": "rxf.out",
+      "from": "ffe.out",
       "to": "ana.in"
     },
     {
@@ -163,38 +185,31 @@
       "to": "ana.ref"
     },
     {
-      "from": "rxf.out",
+      "from": "ffe.out",
       "to": "eye.in"
     },
     {
       "from": "src.out",
       "to": "eye.ref"
+    },
+    {
+      "from": "el1.out",
+      "to": "tq.in"
+    },
+    {
+      "from": "src.out",
+      "to": "tq.ref"
     }
   ],
   "layout": {
-    "example": {
-      "label": "25GBASE-SR (802.3by), NRZ",
-      "note": "25.78125 GBd NRZ, 100 m OM4, no equalizer; validated method, not validated at 25G",
-      "describes": "25GBASE-SR (IEEE 802.3by, Clause 112): 25.78125 GBd NRZ, 850 nm VCSEL, 100 m OM4 (70 m OM3).",
-      "from_standard": [
-        "line rate 25.78125 GBd NRZ",
-        "reach 100 m OM4",
-        "receive filter: 4th-order Bessel-Thomson at 0.75 x baud (as used for NRZ transmitter tests)"
-      ],
-      "lightstone_defaults": [
-        "VCSEL, receiver noise and OM4 preset as in the reference link",
-        "no FFE"
-      ],
-      "validated": "Partly: the NRZ path is validated against the IEEE 802.3ae 10G link model at 10.3125 GBd (V14a, V14c, V16b), not at 25.78 GBd. 25GBASE-SR uses RS(528,514) FEC; no FEC margin is shown for NRZ."
-    },
     "positions": {
       "src": [
         10,
-        2
+        -1
       ],
       "drv": [
-        283,
-        1
+        280,
+        -1
       ],
       "vcsel": [
         560,
@@ -220,17 +235,25 @@
         560,
         180
       ],
-      "rx": [
-        840,
+      "ffe": [
+        866,
         180
       ],
+      "rx": [
+        1139,
+        183
+      ],
       "ana": [
-        840,
-        320
+        1431,
+        226
       ],
       "eye": [
-        840,
-        480
+        1432,
+        414
+      ],
+      "tq": [
+        1428,
+        -23
       ],
       "frame:frame1": [
         -12,
@@ -245,12 +268,12 @@
         150
       ],
       "frame:frame4": [
-        828,
+        835,
         150
       ],
       "frame:frame5": [
-        827,
-        291
+        1406,
+        -54
       ]
     },
     "frames": [
@@ -281,25 +304,61 @@
       {
         "id": "frame4",
         "label": "Data recovery",
-        "x": 828,
+        "x": 835,
         "y": 150,
-        "w": 272,
-        "h": 121
+        "w": 522,
+        "h": 104
       },
       {
         "id": "frame5",
         "label": "Analyzer",
-        "x": 827,
-        "y": 291,
-        "w": 282,
-        "h": 413
+        "x": 1406,
+        "y": -54,
+        "w": 312,
+        "h": 697
       }
     ],
     "sizes": {
       "ana": [
-        252,
-        142
+        259,
+        166
+      ],
+      "tq": [
+        249,
+        141
       ]
-    }
+    },
+    "example": {
+      "label": "200G per lane, 106 GBd (preview, not validated)",
+      "note": "106.25 GBd PAM-4, 50 m OM4, 50 GHz VCSEL, 9-tap FFE; not validated",
+      "describes": "A 200 Gb/s-per-lane multimode lane: 106.25 GBd PAM-4, 850 nm VCSEL, 50 m OM4. No IEEE multimode PMD at this rate is referenced here; the symbol rate is that of 200 Gb/s-per-lane Ethernet (802.3dj, single-mode and electrical), the other values are assumptions.",
+      "from_standard": [
+        "symbol rate 106.25 GBd PAM-4 (as in 802.3dj)"
+      ],
+      "lightstone_defaults": [
+        "assumed: VCSEL resonance 50 GHz, RIN -145 dB/Hz",
+        "assumed: 50 m OM4, 9-tap link FFE, TDECQ with 9 taps",
+        "receiver noise as in the reference link"
+      ],
+      "validated": "No. Nothing at 106 GBd has been compared with a standard or a measurement. Use it to explore, not to predict."
+    },
+    "notes": [
+      {
+        "id": "note1",
+        "x": -12,
+        "y": -300,
+        "w": 1730,
+        "h": 240,
+        "text": "# 200G per lane: a preview (not validated)\n\n**106.25 GBd PAM-4** (212.5 Gb/s) over **50 m OM4**, the symbol rate of 200 Gb/s-per-lane Ethernet (802.3dj). No IEEE multimode standard exists at this rate yet. The **50 GHz VCSEL** and its RIN are assumptions, chosen so that the link closes: SER **2.7e-8**, TDECQ **3.26 dB** with a 9-tap equalizer.\n\nReal 100 GBd multimode links are harder than this graph suggests. Use it to explore trade-offs, not to predict."
+      },
+      {
+        "id": "note2",
+        "x": -12,
+        "y": 290,
+        "w": 834,
+        "h": 190,
+        "text": "### Try this\n\n- Set the VCSEL resonance to **35 GHz** (published 200G VCSELs, e.g. OFC 2024): how much does TDECQ grow?\n- Lengthen the fiber from 50 m to 100 m.\n- Change the FFE from 9 to 15 taps."
+      }
+    ]
   }
 }

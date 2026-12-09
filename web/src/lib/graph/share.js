@@ -1,5 +1,5 @@
 // Links that open a graph in the editor (docs/architecture.md, Section 7.9):
-//   ?example=<id>   a bundled example graph (examples/graphs/<id>.json), short and stable
+//   ?example=<id>   a bundled example graph (examples/graphs/{links,validation}/<id>.json)
 //   #g=<data>       any graph: its JSON, deflate-compressed (raw) and base64url-encoded. The
 //                   fragment is not sent to the server, so the graph stays in the link.
 

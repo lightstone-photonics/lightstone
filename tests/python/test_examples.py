@@ -1,5 +1,6 @@
-"""Example graphs in examples/graphs/: they run, and the start-page example stays the reference
-link (the engine's lane preset, as the browser builds it) plus its analysis nodes."""
+"""Example graphs in examples/graphs/ (links/ and validation/): they run, and the start-page example
+(links/100g-sr-lane.json) stays the reference link (the engine's lane preset, as the browser builds
+it) plus its analysis nodes."""
 
 import json
 from pathlib import Path
@@ -16,21 +17,35 @@ def load(name):
 
 
 def test_start_page_example_is_reference_link_plus_analysis():
-    """pam4-100m-om4.json = Graph.reference() at 8 samples/UI (the browser preset) + `ana` and
-    `eye` after the FFE. Fails when a default of the reference link changes: re-export it then."""
-    ex = load("pam4-100m-om4.json")
+    """links/100g-sr-lane.json = Graph.reference() at 8 samples/UI (the browser preset) + `ana` and
+    `eye` after the FFE and `tq` at the fiber output. Fails when a default of the reference link
+    changes: run scripts/make_examples.py then."""
+    ex = load("links/100g-sr-lane.json")
     ref = lightstone.Graph.reference(lane_config={"tx": {"sps": 8}}).config
-    extra = {"ana", "eye"}
+    extra = {"ana", "eye", "tq"}
     assert ex["settings"] == ref["settings"]
     assert [n for n in ex["nodes"] if n["id"] not in extra] == ref["nodes"]
     wires = lambda g: sorted((w["from"], w["to"]) for w in g["wires"])  # noqa: E731
     assert [w for w in wires(ex) if w[1].split(".")[0] not in extra] == wires(ref)
-    assert {n["id"]: n["kind"] for n in ex["nodes"] if n["id"] in extra} == {"ana": "pam4_analyzer", "eye": "eye_diagram"}
+    assert {n["id"]: n["kind"] for n in ex["nodes"] if n["id"] in extra} == {"ana": "pam4_analyzer", "eye": "eye_diagram", "tq": "tdecq"}
     assert sorted(w for w in wires(ex) if w[1].split(".")[0] in extra) == sorted(
-        [("ffe.out", "ana.in"), ("src.out", "ana.ref"), ("ffe.out", "eye.in"), ("src.out", "eye.ref")])
+        [("ffe.out", "ana.in"), ("src.out", "ana.ref"), ("ffe.out", "eye.in"), ("src.out", "eye.ref"),
+         ("el1.out", "tq.in"), ("src.out", "tq.ref")])
 
 
-@pytest.mark.parametrize("name", sorted(p.name for p in EXAMPLES.glob("*.json")))
+def test_examples_have_notes_with_their_numbers():
+    """Every example has text notes; the generated numbers in them are the graph's own results."""
+    for p in sorted(EXAMPLES.rglob("*.json")):
+        assert json.loads(p.read_text())["layout"].get("notes"), p.name
+    ex = load("links/100g-sr-lane.json")
+    g = lightstone.Graph(ex).run()
+    text = ex["layout"]["notes"][0]["text"]
+    assert f"TDECQ {g.report('tq')['tdecq_db']:.2f} dB" in text
+    m, e = f"{g.report('ana')['ser']:.1e}".split("e")
+    assert f"{m}e{int(e)}" in text
+
+
+@pytest.mark.parametrize("name", sorted(str(p.relative_to(EXAMPLES)) for p in EXAMPLES.rglob("*.json")))
 def test_example_runs_and_channels_meet_kp4(name):
     g = lightstone.Graph.from_json((EXAMPLES / name).read_text()).run()
     kinds = {n["id"]: n["kind"] for n in g.config["nodes"]}
@@ -67,7 +82,8 @@ def test_large_seeds_survive_javascript():
     assert not (a == c).all()
 
 
-@pytest.mark.parametrize("name", ["100g-sr-lane.json", "25g-sr-nrz.json", "200g-lane-preview.json"])
+@pytest.mark.parametrize("name", ["links/100g-sr-lane.json", "links/25g-sr-nrz.json", "links/200g-lane-preview.json",
+                                  "validation/v20-broadcom.json", "validation/v21-marvell.json"])
 def test_link_type_examples_document_source_and_validation(name):
     ex = load(name)["layout"]["example"]
     for k in ("label", "note", "describes", "from_standard", "lightstone_defaults", "validated"):

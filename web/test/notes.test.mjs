@@ -39,8 +39,8 @@ test('safe links: external in a new tab, in-app links in place', () => {
   assert.equal(safeUrl('javascript:x'), null);
   const ext = renderNote('[doc](https://example.com/a)');
   assert.match(ext, /<a href="https:\/\/example.com\/a" target="_blank" rel="noopener noreferrer">doc<\/a>/);
-  const app = renderNote('[ex](?example=pam4-100m-om4)');
-  assert.match(app, /<a href="\?example=pam4-100m-om4">ex<\/a>/);
+  const app = renderNote('[ex](?example=100g-sr-lane)');
+  assert.match(app, /<a href="\?example=100g-sr-lane">ex<\/a>/);
 });
 
 test('notes model: add, remove, membership in a frame', () => {
@@ -55,7 +55,7 @@ test('notes model: add, remove, membership in a frame', () => {
 });
 
 test('share links: a graph round-trips through #g=, examples through ?example=', async () => {
-  const g = JSON.parse(readFileSync(new URL('../../examples/graphs/v21-marvell.json', import.meta.url), 'utf8'));
+  const g = JSON.parse(readFileSync(new URL('../../examples/graphs/validation/v21-marvell.json', import.meta.url), 'utf8'));
   const data = await encodeGraph(g);
   assert.match(data, /^[A-Za-z0-9_-]+$/);
   assert.ok(data.length < 0.75 * JSON.stringify(g).length, `compressed ${data.length} chars`);

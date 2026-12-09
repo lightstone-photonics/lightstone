@@ -1,9 +1,11 @@
-"""Generate the link-type example graphs in examples/graphs/ (run after changing defaults).
+"""Generate the link-type example graphs in examples/graphs/links/ (run after changing defaults).
 
 Each graph starts from the engine's reference link (lightstone.Graph.reference), changes only
 the values listed in its `layout.example` block, and adds analysis nodes. The block records the
 source of each value and what is validated; the browser shows it in the examples menu and
-docs/examples.md lists it. Run:  python scripts/make_examples.py
+docs/examples.md lists it. The text notes on the canvas (`layout.notes`) are written here too,
+with the numbers of the run filled in. Validation graphs (examples/graphs/validation/) are made
+by scripts/v20_broadcom.py and scripts/v21_marvell.py. Run:  python scripts/make_examples.py
 """
 
 import json
@@ -11,7 +13,8 @@ from pathlib import Path
 
 import lightstone
 
-OUT = Path(__file__).resolve().parents[1] / "examples" / "graphs"
+OUT = Path(__file__).resolve().parents[1] / "examples" / "graphs" / "links"
+DOCS = "https://github.com/lightstone-photonics/lightstone/blob/main/docs"
 
 
 def base(sps=8, baud=None, levels=4, ffe_taps=5):
@@ -21,7 +24,7 @@ def base(sps=8, baud=None, levels=4, ffe_taps=5):
     return lightstone.Graph.reference(lane_config=lane)
 
 
-def finish(g, name, example, tdecq_taps=None):
+def finish(g, name, example, tdecq_taps=None, notes=None):
     after = "ffe" if "ffe" in g.nodes() else "rxf"
     g.add("ana", "pam4_analyzer").wire(after, "ana").wire("src", "ana.ref")
     g.add("eye", "eye_diagram", width=300, height=200).wire(after, "eye").wire("src", "eye.ref")
@@ -31,12 +34,86 @@ def finish(g, name, example, tdecq_taps=None):
     # Keep node positions and sizes arranged in the editor; only the example block is regenerated.
     path = OUT / f"{name}.json"
     old = json.loads(path.read_text()).get("layout", {}) if path.exists() else {}
-    cfg["layout"] = {**{k: v for k, v in old.items() if k != "example"}, "example": example}
+    cfg["layout"] = {**{k: v for k, v in old.items() if k not in ("example", "notes")}, "example": example}
     g = lightstone.Graph(cfg).run()
     a = g.report("ana")
     t = g.report("tq")["tdecq_db"] if tdecq_taps else None
-    (OUT / f"{name}.json").write_text(json.dumps(cfg, indent=2) + "\n")
+    if notes:
+        cfg["layout"]["notes"] = notes(a, t)
+    (OUT / f"{name}.json").write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
     print(f"{name}: SER {a['ser']:.2e}, BER {a['ber']:.2e}" + (f", TDECQ {t:.2f} dB" if t is not None else ""))
+
+
+def note(nid, x, y, w, h, text):
+    return {"id": nid, "x": x, "y": y, "w": w, "h": h, "text": text}
+
+
+def sci(x):
+    """SER as text, e.g. 1.9e-7."""
+    if x <= 0:
+        return "below the analysis floor"
+    m, e = f"{x:.1e}".split("e")
+    return f"{m}e{int(e)}"
+
+
+def notes_100g(a, t):
+    return [
+        note("note1", -12, -230, 1806, 180, f"""# 100G SR lane (IEEE 802.3db)
+
+One lane of 100GBASE-SR / 400GBASE-SR4: an 850 nm VCSEL sends **53.125 GBd PAM-4** (2 bits per symbol, 106.25 Gb/s) over **100 m of OM4**. The receiver detects, filters and equalizes it (5-tap FFE); the analyzer counts symbol errors.
+
+**Read it left to right:** Transmitter → Channel → Receiver front end → Data recovery. The node displays show the result of the last run: here SER **{sci(a['ser'])}** (the KP4 FEC needs BER below 2.4e-4) and **TDECQ {t:.2f} dB** at the transmitter's fiber output (limit 4.3 dB for SR in 802.3db).
+
+Click a node to edit it; the model document with its equations is in the inspector. [What is validated]({DOCS}/examples.md)"""),
+        note("note2", -12, 290, 834, 150, """### Try this
+
+- **Fiber length:** click the fiber, drag *length* to 150 m: the eye closes and SER rises.
+- **VCSEL bandwidth:** lower the VCSEL's resonance to 20 GHz and watch TDECQ.
+- **Equalizer:** set the FFE to 1 tap (no equalizer), then 9 taps.
+- **Compare:** press ▶ Run after each change; the runs are listed and can be compared and exported."""),
+    ]
+
+
+def notes_25g(a, t):
+    return [
+        note("note1", -12, -270, 1394, 210, f"""# 25GBASE-SR (IEEE 802.3by), NRZ
+
+The previous generation: **25.78125 GBd NRZ** (one bit per symbol) over **100 m OM4**, no equalizer. The receive filter is a 4th-order Bessel–Thomson at 0.75 × the symbol rate.
+
+At this rate the 100 m channel costs little: the eye is wide open and the SER is **{sci(a['ser'])}**, far below what FEC needs. Compare with the 100G lane, which needs an equalizer at twice the rate per lane."""),
+        note("note2", -12, 290, 820, 110, """### Note on validation
+
+The NRZ path is validated against the IEEE 802.3ae 10G link model at 10.3125 GBd (V14a, V14c, V16b), **not at 25.78 GBd**."""),
+    ]
+
+
+def notes_200g(a, t):
+    return [
+        note("note1", -12, -300, 1730, 240, f"""# 200G per lane: a preview (not validated)
+
+**106.25 GBd PAM-4** (212.5 Gb/s) over **50 m OM4**, the symbol rate of 200 Gb/s-per-lane Ethernet (802.3dj). No IEEE multimode standard exists at this rate yet. The **50 GHz VCSEL** and its RIN are assumptions, chosen so that the link closes: SER **{sci(a['ser'])}**, TDECQ **{t:.2f} dB** with a 9-tap equalizer.
+
+Real 100 GBd multimode links are harder than this graph suggests. Use it to explore trade-offs, not to predict."""),
+        note("note2", -12, 290, 834, 190, """### Try this
+
+- Set the VCSEL resonance to **35 GHz** (published 200G VCSELs, e.g. OFC 2024): how much does TDECQ grow?
+- Lengthen the fiber from 50 m to 100 m.
+- Change the FFE from 9 to 15 taps."""),
+    ]
+
+
+def notes_swdm4(g):
+    sers = [g.report(f"ana{i}")["ser"] for i in range(4)]
+    worst = max(range(4), key=lambda i: sers[i])
+    return [
+        note("note1", -24, -330, 1800, 260, f"""# SWDM4: four wavelengths in one fiber
+
+Four VCSELs at **850, 880, 910 and 940 nm** each carry their own data. A WDM multiplexer combines them into **100 m of OM5**, a demultiplexer separates them again, and each channel has its own receiver, equalizer and analyzer.
+
+OM5 is specified for 850–953 nm, but multimode bandwidth still falls away from 850 nm, so the channels differ: SER per channel {", ".join(sci(x) for x in sers)} (worst: channel {worst}, {[850, 880, 910, 940][worst]} nm). The optical spectrum analyzer shows the four lines after the mux.
+
+Try it: change the fiber type to OM4 (bandwidth specified at 850 nm only) and compare the channels."""),
+    ]
 
 
 # 100 Gb/s per lane over multimode fiber: 100GBASE-SR / 200GBASE-SR2 / 400GBASE-SR4 (802.3db).
@@ -52,7 +129,7 @@ finish(g, "100g-sr-lane", {
                             "OM4 preset (minimum EMB 4700 MHz km at 850 nm)"],
     "validated": "Yes: V14b compares TDECQ at 53.125 GBd over worst-case OM4 with the 802.3db fiber emulation "
                  "(within 0.15 dB with matched dispersion), V19 the TDECQ method. docs/validation.md.",
-}, tdecq_taps=9)
+}, tdecq_taps=9, notes=notes_100g)
 
 # 25GBASE-SR (802.3by): 25.78125 GBd NRZ, 100 m OM4.
 g = base(baud=25.78125e9, levels=2, ffe_taps=0)
@@ -66,7 +143,7 @@ finish(g, "25g-sr-nrz", {
     "lightstone_defaults": ["VCSEL, receiver noise and OM4 preset as in the reference link", "no FFE"],
     "validated": "Partly: the NRZ path is validated against the IEEE 802.3ae 10G link model at 10.3125 GBd "
                  "(V14a, V14c, V16b), not at 25.78 GBd. 25GBASE-SR uses RS(528,514) FEC; no FEC margin is shown for NRZ.",
-})
+}, notes=notes_25g)
 
 # 200 Gb/s per lane preview: 106.25 GBd PAM-4, 50 m OM4.
 g = base(baud=106.25e9, ffe_taps=9)
@@ -83,4 +160,12 @@ finish(g, "200g-lane-preview", {
                             "TDECQ with 9 taps", "receiver noise as in the reference link"],
     "validated": "No. Nothing at 106 GBd has been compared with a standard or a measurement. Use it to explore, "
                  "not to predict.",
-}, tdecq_taps=9)
+}, tdecq_taps=9, notes=notes_200g)
+
+
+# SWDM4 (hand-made layout, examples/graphs/links/swdm4-wdm-link.json): only its notes are generated.
+path = OUT / "swdm4-wdm-link.json"
+cfg = json.loads(path.read_text())
+cfg["layout"]["notes"] = notes_swdm4(lightstone.Graph(cfg).run())
+path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
+print("swdm4-wdm-link: notes")

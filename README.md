@@ -77,7 +77,7 @@ def rc(f, ctx):                                   # describe H(f); the engine ap
 g.insert("ffe", "rc", "rc_filter", fc=25e9).run()
 ```
 
-All values are SI units unless a key says otherwise (`*_dbm`, `*_db`, `*_db_per_km`, `*_db_hz`). Example graphs are in [`examples/graphs/`](examples/graphs/) (also in the editor's menu; `pam4-100m-om4.json` is the start page; overview in [`docs/examples.md`](docs/examples.md)); notebooks in [`notebooks/`](notebooks/) (signal tutorial, custom component, sweeps, validation report).
+All values are SI units unless a key says otherwise (`*_dbm`, `*_db`, `*_db_per_km`, `*_db_hz`). Example graphs are in [`examples/graphs/`](examples/graphs/) (`links/` and `validation/`, also in the editor's menu; `links/100g-sr-lane.json` is the start page; overview in [`docs/examples.md`](docs/examples.md)); notebooks in [`notebooks/`](notebooks/) (signal tutorial, custom component, sweeps, validation report).
 
 ## Documentation
 

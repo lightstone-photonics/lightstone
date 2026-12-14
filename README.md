@@ -118,6 +118,8 @@ npm test && npm run build && DIST=dist npm run e2e                   # web tests
 
 The web build is fully static and can be hosted on any static file host. It has no backend and no accounts.
 
+Contributions are welcome, above all measured data; see [`CONTRIBUTING.md`](CONTRIBUTING.md). To cite Lightstone, use [`CITATION.cff`](CITATION.cff) (GitHub shows it as *Cite this repository*).
+
 ## License
 
 Licensed under either of

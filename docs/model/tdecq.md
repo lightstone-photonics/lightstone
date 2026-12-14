@@ -43,7 +43,7 @@ Here $\mathrm{OMA_{outer}}$ is the outer optical modulation amplitude in W, $Q(x
 
 An ideal, ISI-free transmitter gives 0 dB.
 
-Graph node: `tdecq` with inputs `in` (optical, monitor) and `ref` (the transmitted symbols from the pattern source, `prbs-pattern.md`; PRBS13Q or SSPRQ). Options `ffe_taps` (default 5), `precursors`, `threshold_adjust` and `fiber_emulation`. A measured scope waveform can be analyzed with the same function from Python (`measured-data.md`).
+Graph node: `tdecq` with inputs `in` (optical, monitor) and `ref` (the transmitted symbols from the pattern source, `prbs-pattern.md`; PRBS13Q, PRBS15Q or SSPRQ). Options `ffe_taps` (default 5), `precursors`, `threshold_adjust` and `fiber_emulation`. The reference receiver, fiber emulation and equalizer are part of the measurement, as on a scope; they are not the link's own filter or FFE (an `ffe` node in front would equalize twice). The node reports the reference receiver's −3 dB frequency (`ref_rx_f3db`), the editor shows the chain on the node, and the node warns when `fiber_emulation` is on although its input has passed a real fiber (≥ about 2 m), which counts the channel twice. A measured scope waveform can be analyzed with the same function from Python (`measured-data.md`).
 
 ![Optical eye after the reference receiver and the 5-tap reference equalizer, with the two TDECQ time slices and the three fixed thresholds.](img/tdecq-eye.svg)
 

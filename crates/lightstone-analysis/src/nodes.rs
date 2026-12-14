@@ -260,6 +260,9 @@ impl Component for EyeNode {
 // TDECQ
 // ---------------------------------------------------------------------------------------------
 
+/// Group delay of the fibers passed (τ_ref·L) above which fiber emulation warns: ≈ 2 m.
+const FIBER_EMULATION_WARN_DELAY: f64 = 1e-8;
+
 /// TDECQ of an optical signal: detected power (all light collected, incl. RIN, no receiver
 /// noise) through the reference receiver (4th-order Bessel–Thomson at `ref_f3db_rel`·baud).
 struct TdecqNode(TdecqOptions);
@@ -349,6 +352,23 @@ impl Component for TdecqNode {
             sigma: &sigma,
         };
         let r = tdecq_with_stats(&w, sym, grid.sps, grid.baud, &self.0, Some(st));
-        Ok(data_report("tdecq", json(&r)))
+        let mut v = json(&r);
+        // The reference receiver is part of the measurement: report its −3 dB frequency.
+        v["ref_rx_f3db"] = serde_json::json!(self.0.ref_f3db_rel * grid.baud);
+        let mut out = data_report("tdecq", v);
+        // Fiber emulation stands for the worst-case fiber; after a real fiber it counts the
+        // channel twice (docs/model/tdecq.md).
+        let fiber = s.contributions.iter().any(|c| {
+            matches!(c.prop, lightstone_core::signal::Propagation::Guided { reference_delay, .. } if reference_delay > FIBER_EMULATION_WARN_DELAY)
+        });
+        if let (Some(fa), true) = (self.0.fiber_emulation, fiber) {
+            out.warnings.push(format!(
+                "Fiber emulation ({:.1} GHz) is on, but the input has already passed a fiber: the \
+                 channel is counted twice. Fiber emulation is meant for a TDECQ node at the \
+                 transmitter output; after a real fiber, switch it off.",
+                fa / 1e9
+            ));
+        }
+        Ok(out)
     }
 }

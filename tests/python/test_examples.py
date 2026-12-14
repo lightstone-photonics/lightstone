@@ -90,3 +90,14 @@ def test_link_type_examples_document_source_and_validation(name):
         assert ex.get(k), (name, k)
     if "preview" in name:
         assert "not validated" in ex["label"] and ex["validated"].startswith("No")
+
+
+def test_tdecq_fiber_emulation_after_a_fiber_warns():
+    """Fiber emulation stands for the fiber: on a TDECQ node after a real fiber it counts the
+    channel twice, and the node says so; at the transmitter output it does not."""
+    g = lightstone.Graph(load("links/100g-sr-lane.json"))
+    g.set("tq", fiber_emulation=18e9).run()
+    assert any(n == "tq" and "counted twice" in m for n, m in g.warnings())
+    assert g.report("tq")["ref_rx_f3db"] == pytest.approx(26.5625e9)
+    v = lightstone.Graph(load("validation/v21-marvell.json")).run()
+    assert not [w for w in v.warnings() if w[0].startswith("F")]

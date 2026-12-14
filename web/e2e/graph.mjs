@@ -672,6 +672,10 @@ check(/^TDECQ \d/.test(await readout('tq')) && (await page.textContent('.inspect
   const rows = await lcdRows('tq');
   check(t1 > t0 && t2 <= t1 + 1e-9 && /%$/.test(rows['Overshoot'] ?? ''),
     `TDECQ ${t0} dB → with 18 GHz fiber emulation ${t1} dB → 3 precursors, ±2 % thresholds ${t2} dB; overshoot ${rows['Overshoot']}`);
+  check(rows['Ref Rx'] === 'BT4 26.6 GHz' && rows['Fiber em.'] === '18.0 GHz' && rows['EQ'] === '9 taps · 3 pre · ±2 %',
+    `the node shows its measurement chain: ${rows['Ref Rx']} → ${rows['Fiber em.']} → ${rows['EQ']}`);
+  check((await nodeEl('tq').locator('.node.warning').count()) === 1 && /counted twice/.test(await page.textContent('.inspector, .problems, body')),
+    'fiber emulation after the 100 m fiber is flagged: the channel is counted twice');
   await page.keyboard.press('Control+z'); await page.keyboard.press('Control+z'); await page.keyboard.press('Control+z');
 }
 

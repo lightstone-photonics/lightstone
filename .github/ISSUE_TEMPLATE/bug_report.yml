@@ -1,0 +1,26 @@
+name: Bug report
+description: Something is broken, or a result looks wrong
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what you got. For a result that looks physically wrong, say which value and why you expect a different one (a reference helps).
+    validations:
+      required: true
+  - type: textarea
+    id: graph
+    attributes:
+      label: Graph or code
+      description: "The graph (☰ Menu → Copy link to this graph, or the saved JSON) or the Python code that shows it."
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "Browser editor (About), or `python -c \"import lightstone; print(lightstone.__version__)\"`"
+  - type: input
+    id: env
+    attributes:
+      label: Browser / OS / Python

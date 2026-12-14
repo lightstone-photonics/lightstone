@@ -25,6 +25,8 @@ The version covers the Rust crates, the Python package [`lightstone`](https://py
 - **Example graphs reorganized:** `examples/graphs/links/` and `examples/graphs/validation/`, two groups in the menu, and text boxes that explain each example. New: `v20-broadcom` (validation V20 as a graph). The 100G SR lane is the start page; the former start page `pam4-100m-om4` (the same link without TDECQ) is removed, and links to it open the 100G SR lane.
 - **TDECQ overshoot/undershoot and R_LM from the noise statistics:** in a graph the TDECQ node computes them from the noiseless reference-receiver waveform and the exact Gaussian σ(t) (`amplitude_method` "gaussian"), so they no longer scatter with the noise seed (before: R_LM 0.89–0.94, overshoot 21.5–24.7 % on the V21 transmitter). `lightstone.tdecq` on a given waveform still counts. V21 recalibrated (predictions moved by −0.02 … +0.06 dB).
 - TDECQ faster on long patterns (Toeplitz equalizer fit, no per-sample modulo in the inner loops), same results.
+- **TDECQ node shows its measurement chain** (reference receiver, fiber emulation, equalizer taps/precursors/threshold window) and warns when fiber emulation is on after a real fiber (the channel would be counted twice). The report includes `ref_rx_f3db`.
+- `CONTRIBUTING.md`, `CITATION.cff` and issue templates (bug, feature, measured data).
 - Eye report: level means, thresholds, eye heights and widths, SER, outer amplitude, R_LM and overshoot/undershoot. Rust: `eye_window` (time/voltage window and symbol range) and `eye_amplitude`.
 
 ## [0.2.0] – 2026-12-03

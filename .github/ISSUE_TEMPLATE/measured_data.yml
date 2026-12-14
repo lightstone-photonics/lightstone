@@ -1,0 +1,27 @@
+name: Measured data
+description: Share measured or published eye diagrams, SER or TDECQ of a multimode link for validation
+labels: [validation]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Measurements are the most useful contribution: Lightstone is compared with them in docs/validation.md. Only share data you may share; published numbers with their source are welcome too.
+  - type: textarea
+    id: result
+    attributes:
+      label: Measured result
+      description: TDECQ, SER/BER, eye height/width, overshoot, R_LM … and how it was measured (scope, reference receiver bandwidth, equalizer taps, threshold adjustment, fiber emulation).
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Setup
+      description: Symbol rate, pattern, wavelength and spectral width, VCSEL (bandwidth or S21, RIN, ER), Tx FIR, fiber type and length (EMB if known), receiver.
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: Files or source
+      description: Scope captures (CSV/.npy, see docs/measured-data.md), plots, or the publication.

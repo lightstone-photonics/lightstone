@@ -1,0 +1,16 @@
+name: Feature request
+description: A component, analysis or editor feature you need
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What you want to do
+      description: The link or question you want to simulate, and what is missing for it.
+    validations:
+      required: true
+  - type: textarea
+    id: refs
+    attributes:
+      label: References
+      description: Standards, papers or measurements that define the model or the expected results.

@@ -350,9 +350,12 @@ export function display(kind, params, r) {
     case 'tdecq':
       return {
         main: { label: 'TDECQ', value: r.tdecq_db === null ? 'CLOSED' : fmt(r.tdecq_db), unit: r.tdecq_db === null ? '' : 'dB' },
+        // The measurement chain inside the node: reference receiver → fiber emulation → equalizer.
         rows: [
+          ['Ref Rx', r.ref_rx_f3db ? `BT4 ${fmt(r.ref_rx_f3db / 1e9, 1)} GHz` : 'BT4'],
+          ['Fiber em.', params.fiber_emulation ? `${fmt(params.fiber_emulation / 1e9, 1)} GHz` : 'off'],
+          ['EQ', r.taps.length === 1 ? 'none' : `${r.taps.length} taps · ${params.precursors ?? (r.taps.length - 1) / 2} pre${params.threshold_adjust > 0 ? ` · ±${fmt(100 * params.threshold_adjust, 0)} %` : ''}`],
           ['C_eq', `${fmt(r.ceq_db)} dB`],
-          ['Taps', `${r.taps.length}${r.taps.length === 1 ? ' (no EQ)' : ''}`],
           ['OMA', r.oma_outer > 0 ? `${(10 * Math.log10(r.oma_outer / 1e-3)).toFixed(2)} dBm` : '—'],
           ...(r.amplitude?.overshoot ? [['Overshoot', `${(100 * r.amplitude.overshoot[1]).toFixed(1)} %`]] : []),
         ],

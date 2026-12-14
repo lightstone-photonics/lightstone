@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use Lightstone in your work, please cite it as below."
+title: "Lightstone: an open-source optical link simulator for multimode VCSEL links"
+type: software
+authors:
+  - family-names: Akhtari
+    given-names: Simon
+version: 0.2.0
+date-released: 2026-12-03
+license: "MIT OR Apache-2.0"
+repository-code: "https://github.com/lightstone-photonics/lightstone"
+url: "https://lightstone-photonics.github.io/lightstone/"
+keywords:
+  - optical communication
+  - multimode fiber
+  - VCSEL
+  - PAM-4
+  - TDECQ
+  - link simulation

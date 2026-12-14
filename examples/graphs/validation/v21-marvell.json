@@ -22,11 +22,11 @@
       "id": "drv",
       "kind": "driver",
       "params": {
-        "rlm": 0.94215,
+        "rlm": 0.941937,
         "tx_fir": [
-          -0.0855322,
+          -0.081744,
           1.0,
-          -0.1710644
+          -0.163488
         ]
       }
     },
@@ -39,7 +39,7 @@
         "vcsel": {
           "resonance_freq": 28000000000.0,
           "damping": 0.7,
-          "rin_db_hz": -136.354
+          "rin_db_hz": -136.501
         }
       }
     },
@@ -181,7 +181,7 @@
         "y": -360,
         "w": 1240,
         "h": 310,
-        "text": "# Predicting a published 100G VCSEL measurement\n\nMarvell measured a 53 GBd PAM-4 VCSEL transmitter on a Keysight sampling scope and reported TDECQ through the IEEE 802.3db **fiber emulation filters** ([Ghiasi, Nachum, Bemra, 802.3db, Sept 2021](https://www.ieee802.org/3/db/public/September-09-September-29-2021/ghiasi_802.3db_01_092321.pdf)).\n\n**1. Calibrate on back-to-back only.** The unpublished transmitter values are set so that three back-to-back numbers of the measurement are reproduced:\n- Tx FIR strength → overshoot at 3e-3 = 21.85 % (here 21.8 %)\n- driver level mismatch → R_LM = 0.938\n- VCSEL RIN → TDECQ back-to-back (**F1**) = 2.12 dB (RIN -136.4 dB/Hz)\n\n**2. Predict.** TDECQ through the 33.6, 20.7 and 18 GHz filters (**F2–F4**) is computed with nothing else adjusted. Scope settings as in the measurement: SSPRQ, 9-tap MMSE equalizer with 3 precursors, 2 % threshold adjustment.\n\n*The first run takes about 20 s in the browser (65 535-symbol SSPRQ, four TDECQ analyses); a change recomputes only the nodes after it.*\n"
+        "text": "# Predicting a published 100G VCSEL measurement\n\nMarvell measured a 53 GBd PAM-4 VCSEL transmitter on a Keysight sampling scope and reported TDECQ through the IEEE 802.3db **fiber emulation filters** ([Ghiasi, Nachum, Bemra, 802.3db, Sept 2021](https://www.ieee802.org/3/db/public/September-09-September-29-2021/ghiasi_802.3db_01_092321.pdf)).\n\n**1. Calibrate on back-to-back only.** The unpublished transmitter values are set so that three back-to-back numbers of the measurement are reproduced:\n- Tx FIR strength → overshoot at 3e-3 = 21.85 % (here 21.8 %)\n- driver level mismatch → R_LM = 0.938\n- VCSEL RIN → TDECQ back-to-back (**F1**) = 2.12 dB (RIN -136.5 dB/Hz)\n\n**2. Predict.** TDECQ through the 33.6, 20.7 and 18 GHz filters (**F2–F4**) is computed with nothing else adjusted. Scope settings as in the measurement: SSPRQ, 9-tap MMSE equalizer with 3 precursors, 2 % threshold adjustment.\n\n*The first run takes about 20 s in the browser (65 535-symbol SSPRQ, four TDECQ analyses); a change recomputes only the nodes after it.*\n"
       },
       {
         "id": "note2",
@@ -189,7 +189,7 @@
         "y": 150,
         "w": 880,
         "h": 330,
-        "text": "## Result\n\n| TDECQ [dB] | Lightstone | Published (table / slide 9 / slide 10) | Δ to mean |\n|---|---|---|---|\n| F1 back-to-back | **2.12** | 2.12 / 2.07 | +0.03 |\n| F2 33.6 GHz · 50 m | **2.45** | 2.56 / 2.46 / 2.47 | -0.05 |\n| F3 20.7 GHz · VR | **3.37** | 3.41 / 3.10 / 3.23 | +0.12 |\n| F4 18 GHz · 100 m | **3.95** | 3.77 / 3.47 / 3.57 | +0.35 |\n\nThe three published values at the same setting differ by up to 0.3 dB: that is how well the measurement repeats.\n\n- **50 m (33.6 GHz): predicted within 0.1 dB.**\n- 20.7 and 18 GHz: Lightstone is 0.1–0.5 dB **pessimistic**, more for narrower filters.\n\nNine calibrations with different VCSEL bandwidths and FIR shapes move the predictions by only ±0.12 dB.\n"
+        "text": "## Result\n\n| TDECQ [dB] | Lightstone | Published (table / slide 9 / slide 10) | Δ to mean |\n|---|---|---|---|\n| F1 back-to-back | **2.12** | 2.12 / 2.07 | +0.03 |\n| F2 33.6 GHz · 50 m | **2.47** | 2.56 / 2.46 / 2.47 | -0.03 |\n| F3 20.7 GHz · VR | **3.39** | 3.41 / 3.10 / 3.23 | +0.14 |\n| F4 18 GHz · 100 m | **3.95** | 3.77 / 3.47 / 3.57 | +0.35 |\n\nThe three published values at the same setting differ by up to 0.3 dB: that is how well the measurement repeats.\n\n- **50 m (33.6 GHz): predicted within 0.1 dB.**\n- 20.7 and 18 GHz: Lightstone is 0.1–0.5 dB **pessimistic**, more for narrower filters.\n\nNine calibrations with different VCSEL bandwidths and FIR shapes move the predictions by only ±0.12 dB.\n"
       },
       {
         "id": "note3",

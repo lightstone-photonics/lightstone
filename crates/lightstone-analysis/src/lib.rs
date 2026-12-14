@@ -18,8 +18,11 @@ pub mod stats;
 pub mod tdecq;
 
 pub use align::{align, Sampler};
-pub use eye::{eye_amplitude, eye_density, eye_window, EyeAmplitude, EyeDiagram, EyeWindow};
+pub use eye::{
+    eye_amplitude, eye_amplitude_gaussian, eye_density, eye_window, EyeAmplitude, EyeDiagram,
+    EyeWindow,
+};
 pub use pam4::{
     analyze, analyze_levels, ber_from_ser, infer_levels, AnalysisOptions, Pam4Analysis,
 };
-pub use tdecq::{tdecq, TdecqOptions, TdecqResult};
+pub use tdecq::{tdecq, tdecq_with_stats, TdecqOptions, TdecqResult, WaveformStats};

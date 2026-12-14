@@ -27,7 +27,7 @@
 //!   (reference/lightstone_ref, V19); not against a commercial scope.
 
 use crate::align::{align, Sampler};
-use crate::eye::{eye_amplitude, EyeAmplitude};
+use crate::eye::{eye_amplitude, eye_amplitude_gaussian, EyeAmplitude};
 use crate::stats::{q_func, q_inv};
 use lightstone_core::dsp::BesselThomson4;
 use lightstone_core::ffe::{measure_oma, plateau_center, solve_dense};
@@ -139,6 +139,16 @@ pub struct TdecqResult {
     /// Overshoot/undershoot of the reference-receiver waveform (before the fiber emulation
     /// and the equalizer) at [`TDECQ_HIT_RATIOS`], relative to OMA_outer; also its R_LM.
     pub amplitude: EyeAmplitude,
+    /// `"gaussian"`: amplitude from the noiseless waveform and σ(t) (graph node, exact
+    /// expectation); `"counted"`: from the waveform's own samples (measured data).
+    pub amplitude_method: String,
+}
+
+/// Noise statistics of the reference-receiver waveform, when known (graph node): the
+/// noiseless waveform and the per-sample Gaussian σ(t). Used for R_LM and overshoot.
+pub struct WaveformStats<'a> {
+    pub noiseless: &'a [f64],
+    pub sigma: &'a [f64],
 }
 
 /// Q_t such that 1.5·Q(Q_t) = SER_TARGET (≈ 3.414).
@@ -150,21 +160,20 @@ pub fn q_t() -> f64 {
 /// Σ(Σⱼ cⱼ y_{n+m−j} − tₙ)² subject to Σcⱼ = 1. Returns (taps, mean squared error).
 fn design_ffe(y: &[f64], t: &[f64], l: usize, main: usize) -> (Vec<f64>, f64) {
     let n = y.len();
-    let m = main as i64;
-    let at = |i: i64| y[i.rem_euclid(n as i64) as usize];
+    // The regressors are circular shifts of y, so R is Toeplitz: R[i][j] = a(|i − j|) with the
+    // circular autocorrelation a(d) = Σₖ y[k]·y[k + d]; p[i] = Σₖ y[k + m − i]·t[k].
+    let ext = wrap_pad(y, l);
+    let a: Vec<f64> = (0..l)
+        .map(|d| (0..n).map(|k| y[k] * ext[l + k + d]).sum())
+        .collect();
     let mut r = vec![vec![0.0; l + 1]; l + 1];
     let mut p = vec![0.0; l + 1];
-    let mut v = vec![0.0; l];
-    for k in 0..n as i64 {
-        for (j, x) in v.iter_mut().enumerate() {
-            *x = at(k + m - j as i64);
+    for i in 0..l {
+        for j in 0..l {
+            r[i][j] = a[i.abs_diff(j)];
         }
-        for i in 0..l {
-            for j in 0..l {
-                r[i][j] += v[i] * v[j];
-            }
-            p[i] += v[i] * t[k as usize];
-        }
+        let off = l + main - i; // ext index of y[k + m − i] is off + k
+        p[i] = (0..n).map(|k| ext[off + k] * t[k]).sum();
     }
     for i in 0..l {
         r[i][l] = 1.0;
@@ -172,12 +181,33 @@ fn design_ffe(y: &[f64], t: &[f64], l: usize, main: usize) -> (Vec<f64>, f64) {
     }
     p[l] = 1.0;
     let c: Vec<f64> = solve_dense(r, p)[..l].to_vec();
-    let mut mse = 0.0;
-    for k in 0..n as i64 {
-        let e: f64 = (0..l).map(|j| c[j] * at(k + m - j as i64)).sum::<f64>() - t[k as usize];
-        mse += e * e;
-    }
+    let mut e = vec![0.0; n];
+    equalize_padded(&ext, l, &c, main, &mut e);
+    let mse = e.iter().zip(t).map(|(e, t)| (e - t) * (e - t)).sum::<f64>();
     (c, mse / n as f64)
+}
+
+/// `y` with `pad` samples of circular wrap on both sides: ext\[pad + i\] = y\[i mod n\].
+fn wrap_pad(y: &[f64], pad: usize) -> Vec<f64> {
+    let n = y.len();
+    let mut ext = Vec::with_capacity(n + 2 * pad);
+    ext.extend((0..pad).map(|i| y[(n - (pad - i) % n) % n]));
+    ext.extend_from_slice(y);
+    ext.extend((0..pad).map(|i| y[i % n]));
+    ext
+}
+
+/// T-spaced equalizer on symbol-rate samples: out\[k\] = Σⱼ cⱼ·y\[(k + main − j) mod n\],
+/// with `ext` = [`wrap_pad`]`(y, pad)`, pad ≥ number of taps.
+fn equalize_padded(ext: &[f64], pad: usize, c: &[f64], main: usize, out: &mut [f64]) {
+    out.fill(0.0);
+    let n = out.len();
+    for (j, &cj) in c.iter().enumerate() {
+        let off = pad + main - j;
+        for (o, x) in out.iter_mut().zip(&ext[off..off + n]) {
+            *o += cj * x;
+        }
+    }
 }
 
 /// Noise enhancement of the FFE for noise shaped by the reference receiver.
@@ -316,6 +346,21 @@ pub fn tdecq(
     baud: f64,
     opts: &TdecqOptions,
 ) -> TdecqResult {
+    tdecq_with_stats(waveform, symbols, sps, baud, opts, None)
+}
+
+/// [`tdecq`] with the noise statistics of the waveform: TDECQ itself is computed from the
+/// waveform as before; R_LM and overshoot/undershoot come from `stats` (levels from the
+/// noiseless waveform, overshoot from [`eye_amplitude_gaussian`]), so they carry no random
+/// error of one noise realization.
+pub fn tdecq_with_stats(
+    waveform: &[f64],
+    symbols: &[u8],
+    sps: usize,
+    baud: f64,
+    opts: &TdecqOptions,
+    stats: Option<WaveformStats>,
+) -> TdecqResult {
     if let Err(e) = opts.validate() {
         panic!("{e}");
     }
@@ -345,6 +390,8 @@ pub fn tdecq(
     // outer levels.
     let amplitude = {
         let d0 = opts.delay.unwrap_or_else(|| align(reference, symbols, sps));
+        // Levels from the noiseless waveform when it is known (their exact expectation).
+        let reference = stats.as_ref().map_or(reference, |st| st.noiseless);
         let ave = reference.iter().sum::<f64>() / reference.len() as f64;
         let (p0, p3) = outer_levels_121(reference, symbols, sps, d0).unwrap_or_else(|| {
             let o = measure_oma(&Sampler::new(reference, sps, d0), symbols, 4);
@@ -380,8 +427,17 @@ pub fn tdecq(
         let mut lv: Vec<f64> = (0..4).map(|k| means[k] / cnt[k].max(1) as f64).collect();
         lv[0] = p0;
         lv[3] = p3;
-        eye_amplitude(reference, &lv, &TDECQ_HIT_RATIOS)
+        match &stats {
+            Some(st) => eye_amplitude_gaussian(st.noiseless, st.sigma, &lv, &TDECQ_HIT_RATIOS),
+            None => eye_amplitude(reference, &lv, &TDECQ_HIT_RATIOS),
+        }
     };
+    let amplitude_method = if stats.is_some() {
+        "gaussian"
+    } else {
+        "counted"
+    }
+    .to_string();
     let thresholds = [p_ave - oma / 3.0, p_ave, p_ave + oma / 3.0];
     let target: Vec<f64> = symbols
         .iter()
@@ -430,17 +486,22 @@ pub fn tdecq(
         let c = per_phase[idx].clone();
         let ceq = noise_enhancement(&c, baud, opts.ref_f3db_rel);
         let mut hists = Vec::with_capacity(2);
+        let mut e = vec![0.0; n];
+        let mut y = vec![0.0; n + 2 * l];
         for side in [-slice_off, slice_off] {
             let mut vals = Vec::with_capacity(n * window.len());
+            let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
             for w in &window {
-                let y = s.at_phase(ph + side + w);
-                for k in 0..n {
-                    let e: f64 = (0..l).map(|j| c[j] * y[(k + n + main - j) % n]).sum();
-                    vals.push((symbols[k], e));
+                // Symbol-rate samples at this phase, wrap-padded by l (as wrap_pad), equalized.
+                let p = ph + side + w;
+                s.at_phase_into_shifted(p, l, &mut y);
+                equalize_padded(&y, l, &c, main, &mut e);
+                for (&k, &v) in symbols.iter().zip(&e) {
+                    lo = lo.min(v);
+                    hi = hi.max(v);
+                    vals.push((k, v));
                 }
             }
-            let lo = vals.iter().map(|v| v.1).fold(f64::INFINITY, f64::min);
-            let hi = vals.iter().map(|v| v.1).fold(f64::NEG_INFINITY, f64::max);
             let pad = 1e-9 * (hi - lo).abs().max(oma.abs()).max(1e-300);
             hists.push(SliceHist::new(
                 &vals,
@@ -461,6 +522,7 @@ pub fn tdecq(
             phase: ph,
             delay,
             amplitude: amplitude.clone(),
+            amplitude_method: amplitude_method.clone(),
         };
         evaluated.push((res, hists, ceq));
     }

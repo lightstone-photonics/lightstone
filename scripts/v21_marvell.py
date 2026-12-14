@@ -14,8 +14,10 @@ calibrated from the gridlines and tick labels of the same page. `extract` prints
 they are stored by hand in tests/python/data/marvell_ghiasi_tdecq.json together with the
 values typed from the slide-6 results table.
 
-Calibration (back-to-back only): Tx FIR strength [−r·c, 1, −c] → overshoot at 3e-3 (noisy eye);
-driver R_LM → R_LM of the noise-free waveform; RIN → F1. Two rounds of coordinate iteration.
+Calibration (back-to-back only): Tx FIR strength [−r·c, 1, −c] → overshoot at 3e-3; driver R_LM →
+R_LM; RIN → F1. Overshoot and R_LM are the expected values for the waveform's Gaussian noise
+(TDECQ node, `amplitude_method` "gaussian"), so they do not depend on the noise seed. Two rounds
+of coordinate iteration.
 """
 
 import json
@@ -110,17 +112,19 @@ def calibrate(fr, z, ratio, er=3.1):
         rin = solve(lambda x: (run(fr, z, ratio * post, post, x, rlm, er, b2b)["F1"]["tdecq_db"] or 99.0) - m["F1"],
                     -150.0, -128.0, 0.1)
     r = run(fr, z, ratio * post, post, rin, rlm, er)
-    print(json.dumps(dict(fr=fr, z=z, er=er, pre=ratio * post, post=post, rlm=rlm, rin=rin)))
+    a = r["F1"]["amplitude"]
+    print(json.dumps(dict(fr=fr, z=z, er=er, pre=ratio * post, post=post, rlm=rlm, rin=rin,
+                          **{k: r[k]["tdecq_db"] for k in FA}, os2=a["overshoot"][0], os3=a["overshoot"][1],
+                          taps={k: r[k]["taps"] for k in FA})))
     for k in FA:
         print(f"  {k}: TDECQ {r[k]['tdecq_db']:.3f} dB, taps {np.round(r[k]['taps'], 3).tolist()}")
-    a = r["F1"]["amplitude"]
     print(f"  overshoot 1e-2 / 3e-3: {a['overshoot'][0]:.3f} / {a['overshoot'][1]:.3f}")
 
 
 # --- example graph for the editor -------------------------------------------------------------
 
 # Central calibration (f_r 28 GHz, ζ 0.7, C₋₁ = C₁/2), as in tests/python/test_v21_marvell.py.
-CAL = dict(fr=28e9, z=0.7, pre=0.0855322, post=0.1710644, rlm=0.94215, rin=-136.354, er=3.1)
+CAL = dict(fr=28e9, z=0.7, pre=0.0817440, post=0.1634880, rlm=0.941937, rin=-136.501, er=3.1)
 DOC = ("https://github.com/lightstone-photonics/lightstone/blob/main/docs/validation.md"
        "#5-v21-calibration-and-prediction-against-a-published-measurement-marvell-8023db")
 

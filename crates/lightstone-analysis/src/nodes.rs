@@ -15,12 +15,15 @@
 //! [`register`]; [`registry`] returns the core built-ins plus these nodes.
 
 use crate::pam4::{analyze_levels, ber_from_ser, AnalysisOptions};
-use crate::tdecq::{tdecq, TdecqOptions};
+use crate::tdecq::{tdecq_with_stats, TdecqOptions, WaveformStats};
 use crate::{eye_amplitude, eye_density};
 use lightstone_core::component::*;
 use lightstone_core::dsp::BesselThomson4;
 pub use lightstone_core::ffe::{design_ffe, FfeDesign, FfeParams};
 use lightstone_core::graph::Registry;
+use lightstone_core::signal::{
+    ElectricalSignal, NoiseKind, NoiseTerm, Quantity, Realization, Strength,
+};
 use num_complex::Complex64;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -284,19 +287,68 @@ impl Component for TdecqNode {
         let grid = ctx.grid;
         let (n, fs) = (grid.n(), grid.fs());
         let bt = BesselThomson4::new(self.0.ref_f3db_rel * grid.baud);
+        let btr: Vec<Complex64> = (0..n)
+            .map(|k| bt.response(lightstone_core::dsp::freq(k, n, fs)))
+            .collect();
         let mut spec = vec![Complex64::new(0.0, 0.0); n];
+        let mut clean = vec![Complex64::new(0.0, 0.0); n];
+        // Noise terms of the detected power through the reference receiver (signal-spec 5),
+        // for σ(t): RIN and the drive noise of every source.
+        let mut noise = Vec::new();
         for c in &s.contributions {
             let h = c.transfer(None, &grid);
             let e = c.source.emitted_spec();
             for k in 0..n {
                 spec[k] += e[k] * h[k];
+                clean[k] += c.source.power_spec[k] * h[k];
+            }
+            let hb: Vec<Complex64> = h.iter().zip(&btr).map(|(a, b)| a * b).collect();
+            for sn in &c.source.tx_noise {
+                noise.push(NoiseTerm {
+                    kind: sn.kind,
+                    strength: sn.strength.clone(),
+                    filter: Some(Arc::new(
+                        sn.filter.iter().zip(&hb).map(|(a, b)| a * b).collect(),
+                    )),
+                    gain: sn.gain,
+                    realization: Realization::Given(sn.realization.clone()),
+                });
+            }
+            if c.source.rin_lin > 0.0 {
+                let rl = c.source.rin_lin;
+                noise.push(NoiseTerm {
+                    kind: NoiseKind::Rin,
+                    strength: Strength::Varying {
+                        spectrum: Arc::new(c.source.power_sq_spec.iter().map(|x| x * rl).collect()),
+                        waveform: None,
+                    },
+                    filter: Some(Arc::new(hb)),
+                    gain: 1.0,
+                    realization: Realization::Given(c.source.rin_spec.clone()),
+                });
             }
         }
-        for (k, x) in spec.iter_mut().enumerate() {
-            *x *= bt.response(lightstone_core::dsp::freq(k, n, fs));
+        for ((x, y), b) in spec.iter_mut().zip(clean.iter_mut()).zip(&btr) {
+            *x *= b;
+            *y *= b;
         }
         let w = ctx.spectral.inverse_real(spec);
-        let r = tdecq(&w, sym, grid.sps, grid.baud, &self.0);
+        let mu = ctx.spectral.inverse_real(clean);
+        let sigma = ElectricalSignal {
+            quantity: Quantity::Dimensionless,
+            base: Arc::new(vec![]),
+            filter: None,
+            gain: 1.0,
+            noise,
+            gaussian_exact: true,
+            symbol_levels: None,
+        }
+        .noise_sigma(&ctx.spectral, fs);
+        let st = WaveformStats {
+            noiseless: &mu,
+            sigma: &sigma,
+        };
+        let r = tdecq_with_stats(&w, sym, grid.sps, grid.baud, &self.0, Some(st));
         Ok(data_report("tdecq", json(&r)))
     }
 }

@@ -192,14 +192,7 @@ pub fn eye_amplitude(samples: &[f64], level_mean: &[f64], hit_ratios: &[f64]) ->
     let lo = level_mean[0];
     let hi = level_mean[level_mean.len() - 1];
     let oma = hi - lo;
-    let rlm = (level_mean.len() == 4).then(|| {
-        let mid = 0.5 * (lo + hi);
-        let es1 = (level_mean[1] - mid) / (lo - mid);
-        let es2 = (level_mean[2] - mid) / (hi - mid);
-        [3.0 * es1, 3.0 * es2, 2.0 - 3.0 * es1, 2.0 - 3.0 * es2]
-            .into_iter()
-            .fold(f64::INFINITY, f64::min)
-    });
+    let rlm = rlm_of(level_mean);
     let mut sorted = samples.to_vec();
     sorted.sort_by(f64::total_cmp);
     let n = sorted.len();
@@ -216,9 +209,174 @@ pub fn eye_amplitude(samples: &[f64], level_mean: &[f64], hit_ratios: &[f64]) ->
     }
 }
 
+/// Level separation mismatch ratio R_LM (IEEE 802.3 Clause 94) from four ascending level means.
+fn rlm_of(level_mean: &[f64]) -> Option<f64> {
+    (level_mean.len() == 4).then(|| {
+        let (lo, hi) = (level_mean[0], level_mean[3]);
+        let mid = 0.5 * (lo + hi);
+        let es1 = (level_mean[1] - mid) / (lo - mid);
+        let es2 = (level_mean[2] - mid) / (hi - mid);
+        [3.0 * es1, 3.0 * es2, 2.0 - 3.0 * es1, 2.0 - 3.0 * es2]
+            .into_iter()
+            .fold(f64::INFINITY, f64::min)
+    })
+}
+
+/// As [`eye_amplitude`], for a waveform with known Gaussian noise: sample i is
+/// N(`noiseless[i]`, `sigma[i]`²). The level exceeded by a fraction h of all samples is the
+/// X with (1/N)·Σᵢ Q((X − μᵢ)/σᵢ) = h (`eq:eye-overshoot-gaussian`), the expected value of what
+/// [`eye_amplitude`] measures on realizations, without its random error. `level_mean` are
+/// the (noise-free) level means.
+pub fn eye_amplitude_gaussian(
+    noiseless: &[f64],
+    sigma: &[f64],
+    level_mean: &[f64],
+    hit_ratios: &[f64],
+) -> EyeAmplitude {
+    assert!(level_mean.len() >= 2 && !noiseless.is_empty() && sigma.len() == noiseless.len());
+    let lo = level_mean[0];
+    let hi = level_mean[level_mean.len() - 1];
+    let oma = hi - lo;
+    let n = noiseless.len() as f64;
+    let smax = sigma.iter().fold(0.0f64, |a, &b| a.max(b));
+    // Samples (sign·μ, σ) that can reach beyond sign·x0 − 9σ_max; the others contribute
+    // < 1e-19 each at the levels searched (beyond the outer level mean).
+    let tail = |sign: f64, x0: f64| -> Vec<(f64, f64)> {
+        noiseless
+            .iter()
+            .zip(sigma)
+            .filter(|(&m, _)| sign * (m - x0) > -9.0 * smax)
+            .map(|(&m, &s)| (sign * m, s))
+            .collect()
+    };
+    // F(y) = fraction of all samples above y, and dF/dy.
+    let frac = |pts: &[(f64, f64)], y: f64| -> (f64, f64) {
+        let (mut f, mut d) = (0.0, 0.0);
+        for &(m, s) in pts {
+            if s > 0.0 {
+                let z = (y - m) / s;
+                f += crate::stats::q_func(z);
+                d -= (-0.5 * z * z).exp() / (s * (2.0 * std::f64::consts::PI).sqrt());
+            } else if m > y {
+                f += 1.0;
+            }
+        }
+        (f / n, d / n)
+    };
+    // Level y (in sign·x) with F(y) = h: safeguarded Newton, to 1e-6 of the amplitude.
+    let level = |sign: f64, x0: f64, h: f64| -> f64 {
+        let pts = tail(sign, x0);
+        if pts.is_empty() {
+            return x0;
+        }
+        // Without noise: the quantile of the noiseless samples, as eye_amplitude counts it.
+        if smax == 0.0 {
+            let mut v: Vec<f64> = pts.iter().map(|p| p.0).collect();
+            v.sort_by(|a, b| b.total_cmp(a));
+            let k = ((h * n).round() as usize)
+                .clamp(1, noiseless.len())
+                .min(v.len());
+            return sign * v[k - 1];
+        }
+        let mut a = pts.iter().map(|p| p.0).fold(f64::INFINITY, f64::min) - 9.0 * smax;
+        let mut b = pts.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max) + 9.0 * smax;
+        let tol = 1e-6 * oma.abs().max(1e-300);
+        // Start at the quantile of the noiseless samples.
+        let mut v: Vec<f64> = pts.iter().map(|p| p.0).collect();
+        v.sort_by(|a, b| b.total_cmp(a));
+        let k = ((h * n).round() as usize).clamp(1, v.len());
+        let mut y = v[k - 1].clamp(a, b);
+        for _ in 0..100 {
+            let (f, d) = frac(&pts, y);
+            if f > h {
+                a = y;
+            } else {
+                b = y;
+            }
+            if b - a < tol {
+                break;
+            }
+            let step = if d < 0.0 { y - (f - h) / d } else { f64::NAN };
+            let prev = y;
+            y = if step > a && step < b {
+                step
+            } else {
+                0.5 * (a + b)
+            };
+            if (y - prev).abs() < 0.1 * tol {
+                break;
+            }
+        }
+        sign * y
+    };
+    EyeAmplitude {
+        outer_amplitude: oma,
+        rlm: rlm_of(level_mean),
+        hit_ratios: hit_ratios.to_vec(),
+        overshoot: hit_ratios
+            .iter()
+            .map(|&h| (level(1.0, hi, h) - hi) / oma)
+            .collect(),
+        undershoot: hit_ratios
+            .iter()
+            .map(|&h| (lo - level(-1.0, lo, h)) / oma)
+            .collect(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gaussian_amplitude_matches_counting() {
+        // Four levels with ringing-free settled values plus Gaussian noise growing with the
+        // level: the analytic overshoot equals the counted one on a long realization.
+        let mut rng = 12345u64;
+        let mut normal = || {
+            // Box–Muller from a small LCG (test only).
+            let mut u = || {
+                rng = rng
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                ((rng >> 11) as f64 + 0.5) / (1u64 << 53) as f64
+            };
+            let (a, b) = (u(), u());
+            (-2.0 * a.ln()).sqrt() * (2.0 * std::f64::consts::PI * b).cos()
+        };
+        let m = 400_000;
+        let mu: Vec<f64> = (0..m)
+            .map(|i| [0.0, 1.0, 2.0, 3.0][i % 4] + 0.3 * ((i % 7) as f64 / 6.0 - 0.5))
+            .collect();
+        let sg: Vec<f64> = mu.iter().map(|v| 0.05 + 0.03 * v).collect();
+        let x: Vec<f64> = mu.iter().zip(&sg).map(|(a, s)| a + s * normal()).collect();
+        let lv = [0.0, 1.0, 2.0, 3.0];
+        let g = eye_amplitude_gaussian(&mu, &sg, &lv, &[1e-2, 3e-3]);
+        let c = eye_amplitude(&x, &lv, &[1e-2, 3e-3]);
+        for k in 0..2 {
+            assert!(
+                (g.overshoot[k] - c.overshoot[k]).abs() < 2e-3,
+                "{:?} {:?}",
+                g,
+                c
+            );
+            assert!(
+                (g.undershoot[k] - c.undershoot[k]).abs() < 2e-3,
+                "{:?} {:?}",
+                g,
+                c
+            );
+        }
+        assert_eq!(g.rlm, Some(1.0));
+        // Without noise it is the quantile of the noiseless samples.
+        let z = vec![0.0; m];
+        let g0 = eye_amplitude_gaussian(&mu, &z, &lv, &[1e-2]);
+        let c0 = eye_amplitude(&mu, &lv, &[1e-2]);
+        assert!(
+            (g0.overshoot[0] - c0.overshoot[0]).abs() < 1e-6,
+            "{g0:?} {c0:?}"
+        );
+    }
 
     #[test]
     fn constant_signal_single_row() {

@@ -844,7 +844,7 @@ const t3 = Date.now();
 await p3.goto('http://localhost:4175/?example=v21-marvell');
 await p3.waitForFunction(() => /Computed 7 of 7/.test(document.querySelector('.canvas .status')?.textContent ?? ''), null, { timeout: 120000 });
 const tq = async (id) => (await p3.locator(`.svelte-flow__node[data-id="${id}"] .lcd .value`).first().textContent()).trim();
-check((await p3.locator('.svelte-flow__node-note').count()) === 3 && (await tq('F2')) === '2.45' && (await tq('F4')) === '3.95',
+check((await p3.locator('.svelte-flow__node-note').count()) === 3 && (await tq('F2')) === '2.47' && (await tq('F4')) === '3.95',
   `?example=v21-marvell (new visitor): 3 notes, TDECQ F2 ${await tq('F2')}, F4 ${await tq('F4')} dB as in Python (${Date.now() - t3} ms)`);
 check(!(await p3.textContent('.message')).includes('Undo') && p3.url() === 'http://localhost:4175/', 'no previous graph to undo to; the address is cleaned');
 await p3.screenshot({ path: `${process.env.SCREENSHOT ?? 'graph'}-v21-example.png` });

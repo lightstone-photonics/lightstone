@@ -8,8 +8,8 @@ F4 = 18.0 GHz (100 m SR). Extracted values: `data/marvell_ghiasi_tdecq.json`.
 
 Method (prediction, not a fit of the compared numbers):
 1. Calibration uses only back-to-back quantities of one acquisition (slide 6): overshoot at
-   3e-3 (22 %) → Tx FIR strength; R_LM 0.938 → driver level mismatch (from the noise-free
-   waveform, as a pattern-averaged scope measures it); F1 = 2.12 dB → RIN. ER 3.1 dB is
+   3e-3 (22 %) → Tx FIR strength; R_LM 0.938 → driver level mismatch (both the expected values
+   for the waveform's Gaussian noise, so independent of the noise seed); F1 = 2.12 dB → RIN. ER 3.1 dB is
    estimated from the screenshot's scale. Nine calibrations (VCSEL f_r 22/28/34 GHz,
    ζ 0.5/0.7/0.9, C₋₁/C₁ = 0, 0.5, 1) span the unknowns; this test runs the central one
    (f_r 28 GHz, ζ 0.7, C₋₁/C₁ = 0.5). The parameters below are its result
@@ -18,8 +18,8 @@ Method (prediction, not a fit of the compared numbers):
 3. The three published values at the same setting (slide-6 table, slide 9 and slide 10 at
    22 %, 9 taps) differ by up to 0.31 dB: that is the measurement's own repeatability.
 
-Result (all nine calibrations, against the mean of the published values): F2 −0.07…+0.05 dB;
-F3 +0.07…+0.28 dB and F4 +0.28…+0.52 dB high (too pessimistic for the narrow filters). Not reproduced: the flat TDECQ vs overshoot of slide 10 (the authors
+Result (all nine calibrations, against the mean of the published values): F2 −0.04…+0.02 dB;
+F3 +0.13…+0.29 dB and F4 +0.33…+0.53 dB high (too pessimistic for the narrow filters). Not reproduced: the flat TDECQ vs overshoot of slide 10 (the authors
 re-optimized the driver per point; Lightstone with one fixed VCSEL is much steeper).
 `pytest -s tests/python/test_v21_marvell.py` prints the tables.
 """
@@ -35,7 +35,7 @@ import lightstone as ls
 D = json.loads((Path(__file__).parent / "data" / "marvell_ghiasi_tdecq.json").read_text())
 FA = {"F1": None, "F2": 33.6e9, "F3": 20.7e9, "F4": 18.0e9}
 # Central calibration (fr 28 GHz, ζ 0.7, C₋₁ = C₁/2) to os3, R_LM and F1 of the slide-6 table.
-CAL = dict(fr=28e9, z=0.7, pre=0.0855322, post=0.1710644, rlm=0.94215, rin=-136.354, er=3.1)
+CAL = dict(fr=28e9, z=0.7, pre=0.0817440, post=0.1634880, rlm=0.941937, rin=-136.501, er=3.1)
 
 
 def graph(pre=CAL["pre"], post=CAL["post"], rin=CAL["rin"], taps=9, fas=FA, th=0.02):
@@ -70,13 +70,34 @@ def measured(k):
 
 
 def test_v21_calibration(nine_taps):
+    """The calibrated back-to-back numbers; overshoot and R_LM are the expected values for the
+    Gaussian noise (`amplitude_method` "gaussian"), the same for every noise seed."""
     a = nine_taps["F1"]
-    clean = graph(rin=None, fas={"F1": None}, th=0.0)["F1"]["amplitude"]
-    print(f"\nV21 calibration: F1 {a['tdecq_db']:.3f} dB (2.12), overshoot 3e-3 {a['amplitude']['overshoot'][1]:.3f} (0.2185), "
-          f"R_LM noise-free {clean['rlm']:.3f} (0.938)")
+    print(f"\nV21 calibration: F1 {a['tdecq_db']:.3f} dB (2.12), overshoot 3e-3 {a['amplitude']['overshoot'][1]:.4f} (0.2185), "
+          f"R_LM {a['amplitude']['rlm']:.4f} (0.938)")
+    assert a["amplitude_method"] == "gaussian"
     assert a["tdecq_db"] == pytest.approx(D["screenshot"]["F1"], abs=0.05)
-    assert a["amplitude"]["overshoot"][1] == pytest.approx(D["screenshot"]["overshoot_3e-3"], abs=0.005)
-    assert clean["rlm"] == pytest.approx(D["screenshot"]["rlm"], abs=0.005)
+    assert a["amplitude"]["overshoot"][1] == pytest.approx(D["screenshot"]["overshoot_3e-3"], abs=0.003)
+    assert a["amplitude"]["rlm"] == pytest.approx(D["screenshot"]["rlm"], abs=0.003)
+
+
+def test_v21_amplitude_does_not_depend_on_the_noise_seed():
+    """R_LM and overshoot from the noise statistics are identical for any RIN seed; TDECQ
+    itself (from the noisy waveform, as on a scope) scatters by about ±0.07 dB."""
+    rows = []
+    for seed in ("1", "2", "3"):
+        g = ls.Graph(json.loads((Path(__file__).resolve().parents[2] / "examples/graphs/validation/v21-marvell.json").read_text()))
+        for k in ("F2", "F3", "F4"):
+            g.remove(k)
+        g.set("vcsel", seed=seed)
+        g.run()
+        r = g.report("F1")
+        rows.append((r["amplitude"]["rlm"], *r["amplitude"]["overshoot"], r["tdecq_db"]))
+    print("\nV21 seeds: R_LM, overshoot 1e-2 / 3e-3, TDECQ:", [tuple(round(x, 4) for x in r) for r in rows])
+    for r in rows[1:]:
+        assert r[:3] == pytest.approx(rows[0][:3], abs=1e-9)
+    t = [r[3] for r in rows]
+    assert max(t) - min(t) < 0.3
 
 
 def test_v21_predicted_fiber_emulation(nine_taps):

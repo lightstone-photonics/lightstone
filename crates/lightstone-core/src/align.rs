@@ -136,7 +136,52 @@ impl Sampler {
 
     /// All symbols at one phase.
     pub fn at_phase(&self, ph: f64) -> Vec<f64> {
-        (0..self.n_symbols()).map(|k| self.symbol(k, ph)).collect()
+        let mut out = vec![0.0; self.n_symbols()];
+        self.at_phase_into(ph, &mut out);
+        out
+    }
+
+    /// Symbols `(k − shift) mod N_sym` at phase `ph` into `out[k]` (`out` may be longer than
+    /// the pattern, e.g. for wrap padding). Same values as [`Sampler::symbol`], without the
+    /// per-sample modulo: the interpolation offset is the same for every symbol.
+    pub fn at_phase_into_shifted(&self, ph: f64, shift: usize, out: &mut [f64]) {
+        debug_assert!(ph >= -(PAD_UI as f64) && ph <= 1.0 + PAD_UI as f64);
+        let ns = self.n_symbols();
+        let off = ph * self.sps as f64;
+        let fl = off.floor();
+        let u = off - fl;
+        let u2 = u * u;
+        let u3 = u2 * u;
+        let rel = self.pad as i64 + fl as i64;
+        let mut k0 = (ns - shift % ns) % ns;
+        let mut base = (k0 * self.sps + self.delay) % self.n;
+        for o in out.iter_mut() {
+            let i = (rel + base as i64) as usize;
+            let (p0, p1, p2, p3) = (
+                self.ext[i - 1],
+                self.ext[i],
+                self.ext[i + 1],
+                self.ext[i + 2],
+            );
+            *o = 0.5
+                * (2.0 * p1
+                    + (-p0 + p2) * u
+                    + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * u2
+                    + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * u3);
+            k0 += 1;
+            base += self.sps;
+            if k0 == ns {
+                k0 = 0;
+                base = self.delay;
+            } else if base >= self.n {
+                base -= self.n;
+            }
+        }
+    }
+
+    /// All symbols at one phase into `out` (length N_sym).
+    pub fn at_phase_into(&self, ph: f64, out: &mut [f64]) {
+        self.at_phase_into_shifted(ph, 0, out);
     }
 }
 
@@ -160,6 +205,23 @@ pub fn apply_ffe(samples: &[f64], sps: usize, taps: &[f64; 5]) -> Vec<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn at_phase_into_matches_symbol() {
+        let x: Vec<f64> = (0..40 * 8).map(|i| ((i * 37 % 101) as f64).sin()).collect();
+        let s = Sampler::new(&x, 8, 13);
+        for ph in [-2.7, -0.03, 0.0, 0.41, 0.999, 1.6, 3.9] {
+            let mut out = vec![0.0; 40 + 2 * 7];
+            s.at_phase_into_shifted(ph, 7, &mut out);
+            for (i, v) in out.iter().enumerate() {
+                assert_eq!(*v, s.symbol((i + 40 - 7) % 40, ph), "ph {ph} i {i}");
+            }
+            assert_eq!(
+                s.at_phase(ph),
+                (0..40).map(|k| s.symbol(k, ph)).collect::<Vec<_>>()
+            );
+        }
+    }
 
     #[test]
     fn recovers_delay() {

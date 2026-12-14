@@ -157,8 +157,17 @@ Findings:
 - **The 33.6 GHz case is predicted within 0.1 dB, the 20.7 and 18 GHz cases are 0.13–0.53 dB pessimistic**, growing as the filter narrows. Within 0.5 dB of the published mean for the central calibration, but systematically high, so TDECQ through narrow filters is not validated to the measurement's 0.3 dB.
 - **Equalizer taps.** The published 9-tap equalizers have a stronger first post-cursor and second precursor (F4: c₋₂ = 18 %, c₁ = −25 %, main 1.40) than Lightstone's (6–13 %, −10 … −23 %, main 1.23–1.36). The real transmitter has ISI that a 2nd-order VCSEL with a 3-tap FIR does not have. Back-to-back, the published TDECQ improves by 0.25 dB from 5 to 9 taps, Lightstone's by < 0.05 dB.
 - **Overshoot sweep: not reproduced.** Slide 10 is nearly flat (F4: 3.81 dB at 13 %, 3.46 dB at 26 %). Lightstone, with the calibrated transmitter and only the FIR strength changed, gives 6.47 → 3.19 dB. The deck says the FIR *and the VCSEL driver* were re-optimized for each overshoot, so the measured points are not one transmitter; the comparison is not clean, and the test pins the difference instead of a pass.
-- **Noise type matters.** Calibrating F1 with random jitter instead of RIN (1.47 ps RMS) closes the eye for all three filters, so the measurement is not jitter-limited. RIN in Lightstone is white; a real VCSEL's RIN peaks near f_r, where the narrow filters remove more of it. That is one plausible cause of the pessimistic F3/F4; it is not tested.
-- **Threshold adjustment matters far more here than in the measurement.** The deck reports that the 2 % threshold window lowers TDECQ by about 0.05 dB for this transmitter. In Lightstone, with the calibrated transmitter, it lowers F1 by about 0.7 dB and F4 by about 0.5 dB. Not yet explained. Candidates: the noise in Lightstone grows with the power level (σ ∝ P for RIN), so moving the thresholds towards the noisier upper levels pays off more than for the real transmitter; or the threshold search differs from FlexDCA's. Because the calibration uses 2 %, the fitted RIN absorbs part of this, but the predicted F2–F4 depend on it. To be investigated together with the noise model.
+- **Noise type matters.** Calibrating F1 with random jitter instead of RIN (1.47 ps RMS) closes the eye for all three filters, so the measurement is not jitter-limited. A RIN spectrum with the relaxation-oscillation peak was tested and makes F3/F4 worse, not better (below).
+- **Threshold adjustment and the noise model** (`scripts/v21_noise_models.py`). The deck reports that the 2 % threshold window lowers TDECQ by about 0.05 dB for this transmitter; in Lightstone it lowers F1 by 0.66 dB. The study takes the noiseless reference-receiver waveform of the calibrated transmitter, adds noise of a chosen model, recalibrates its level on F1 = 2.12 dB and predicts F2–F4 (Δ to the published mean; one noise seed, ±0.07 dB):
+
+  | Noise model | F2 | F3 | F4 | Threshold window benefit at F1 |
+  |---|---|---|---|---|
+  | white, σ ∝ P(t) (Lightstone's RIN) | −0.07 | +0.06 | +0.24 | 0.63 dB |
+  | white, constant σ | −0.01 | +0.17 | +0.37 | 0.08 dB |
+  | relaxation-oscillation peak (\|H_VCSEL\|), σ ∝ P / constant | +0.22 / +0.25 | +0.55 / +0.63 | +0.82 / +0.92 | 0.57 / 0.08 dB |
+  | low-frequency (10 GHz pole), σ ∝ P / constant | +0.22 / +0.25 | +0.56 / +0.62 | +0.83 / +0.89 | 0.53 / 0.05 dB |
+
+  Findings: the large threshold benefit comes from noise that grows with the power level (σ ∝ P, as RIN); with level-independent noise it is 0.05–0.08 dB, as measured. So the measured transmitter's noise is dominated by a level-independent part (for example the scope's optical-to-electrical converter, which the deck's FlexDCA setup does not back out, or a different RIN behaviour). **The noise model does not explain the pessimistic F3/F4**: level-independent noise makes them slightly worse, and noise concentrated at the relaxation oscillation or at low frequencies much worse (+0.5 … +0.9 dB); white noise fits best. The remaining gap is on the signal side: the published 9-tap equalizers show ISI that the 2nd-order VCSEL with a 3-tap FIR does not have (above). Fitting the VCSEL response to F2–F4 would close it, but would then no longer be a prediction.
 - **Found and fixed during V21:** R_LM and overshoot of the TDECQ result were measured on one noisy realization and scattered with the noise seed (above). The TDECQ node now computes them from the noiseless waveform and σ(t).
 
 ---
@@ -195,7 +204,7 @@ Findings:
 - Fiber presets are single fibers with ideal power-law profiles, calibrated at 850 nm. Away from 850 nm they are optimistic against the TIA worst-case bandwidth (V18: OM4 +24 % at 918 nm), so WDM results at 880–940 nm over OM3/OM4 are optimistic. Import of measured DMD data is planned.
 - Chromatic dispersion of the launched modes is about 6 % below the IEEE 802.3 MMF value (V14b), which makes the 100 m TDECQ 0.1–0.3 dB optimistic.
 - Two comparisons with published measurements: V20 (RIN and ER unknown and fitted) and V21 (calibrated back-to-back, predicted with fiber emulation: up to 0.5 dB pessimistic for the 18 GHz filter). No comparison with measured waveforms.
-- RIN is white (no relaxation-oscillation peak); V21 suggests this may make TDECQ through narrow fiber-emulation filters pessimistic.
+- RIN is white (no relaxation-oscillation peak) and grows with the power level. V21 suggests the measured transmitter's noise is mostly level-independent (threshold adjustment); the noise model does not explain V21's pessimistic narrow-filter TDECQ, the transmitter's ISI is the likelier cause (`scripts/v21_noise_models.py`).
 - If you have measured eye diagrams, SER or TDECQ of a multimode link, please open an issue.
 
 ---

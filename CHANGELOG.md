@@ -27,6 +27,7 @@ The version covers the Rust crates, the Python package [`lightstone`](https://py
 - TDECQ faster on long patterns (Toeplitz equalizer fit, no per-sample modulo in the inner loops), same results.
 - **TDECQ node shows its measurement chain** (reference receiver, fiber emulation, equalizer taps/precursors/threshold window) and warns when fiber emulation is on after a real fiber (the channel would be counted twice). The report includes `ref_rx_f3db`.
 - `CONTRIBUTING.md`, `CITATION.cff` and issue templates (bug, feature, measured data).
+- V21 noise-model study (`scripts/v21_noise_models.py`): the large benefit of threshold adjustment comes from Lightstone's level-dependent RIN (measured transmitter: mostly level-independent noise); no noise model explains the pessimistic 20.7/18 GHz predictions.
 - Eye report: level means, thresholds, eye heights and widths, SER, outer amplitude, R_LM and overshoot/undershoot. Rust: `eye_window` (time/voltage window and symbol range) and `eye_amplitude`.
 
 ## [0.2.0] – 2026-12-03

@@ -30,6 +30,9 @@ pub struct ChannelTerm {
     pub delay: f64,
     /// RMS chromatic broadening \[s\].
     pub sigma: f64,
+    /// Accumulated chromatic dispersion D·L of the term \[s/m\] (signed; for the
+    /// chirp–dispersion transfer of narrow-linewidth sources, `eq:smf-chirp-dispersion`).
+    pub dl: f64,
 }
 
 /// Linear power-domain channel of a fiber link.
@@ -114,6 +117,7 @@ pub fn channel(inp: &ChannelInputs) -> FiberChannel {
             weight: *w,
             delay: (m.group_delay - mean_tau) * l,
             sigma: m.chromatic_slope.abs() * l * inp.spectral_width_rms,
+            dl: m.chromatic_slope * l,
         })
         .collect();
     FiberChannel {
@@ -174,6 +178,7 @@ mod tests {
                     weight: 0.5,
                     delay: -dt / 2.0,
                     sigma: 0.0,
+                    dl: 0.0,
                 },
                 ChannelTerm {
                     l: 1,
@@ -181,6 +186,7 @@ mod tests {
                     weight: 0.5,
                     delay: dt / 2.0,
                     sigma: 0.0,
+                    dl: 0.0,
                 },
             ],
             mean_delay: 0.0,

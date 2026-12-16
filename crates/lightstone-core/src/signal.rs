@@ -629,6 +629,11 @@ pub struct SourceInfo {
     pub stokes: [f64; 4],
     /// Noise of the drive (e.g. transmitter jitter) as optical power noise at the source.
     pub tx_noise: Vec<SourceNoise>,
+    /// Transient chirp factor α of a narrow-linewidth source (EML): chromatic dispersion then
+    /// acts on the field and the detected power sees cos θ − α sin θ
+    /// (`eq:smf-chirp-dispersion`). `None` for broad incoherent sources (VCSEL), where
+    /// dispersion broadens with the source spectrum (`eq:fiber-power-propagation`).
+    pub chirp: Option<f64>,
 }
 
 /// A drive noise term converted to optical power at the source: the PIN emits it like RIN,
@@ -813,6 +818,7 @@ impl Contribution {
                     weight: *factor,
                     delay: 0.0,
                     sigma: 0.0,
+                    dl: 0.0,
                 }],
                 mean_delay: 0.0,
                 rms_delay_spread: 0.0,
@@ -865,6 +871,7 @@ impl Contribution {
                         weight: w,
                         delay: b.delay - mean,
                         sigma: b.slope.abs() * sw,
+                        dl: b.slope,
                     })
                     .collect();
                 FiberChannel {
@@ -879,15 +886,44 @@ impl Contribution {
 
     /// Channel transfer function on the grid (including `h_extra`).
     pub fn transfer(&self, rd: Option<f64>, grid: &TimeGrid) -> Vec<Complex64> {
-        let h = channel_spectrum(&self.channel(rd), grid.n(), grid.fs());
+        let h = self.channel_transfer(&self.channel(rd), grid);
         match &self.h_extra {
             Some(x) => mul(&h, x),
             None => h,
         }
     }
 
+    /// Transfer of `ch` (a channel of this contribution) on the grid, without `h_extra`. For a
+    /// chirped narrow-linewidth source every term is multiplied by the small-signal
+    /// chirp–dispersion response cos θ − α sin θ, θ = π λ² f² (D·L) / c
+    /// (`eq:smf-chirp-dispersion`).
+    pub fn channel_transfer(&self, ch: &FiberChannel, grid: &TimeGrid) -> Vec<Complex64> {
+        let (n, fs) = (grid.n(), grid.fs());
+        let Some(alpha) = self.source.chirp else {
+            return channel_spectrum(ch, n, fs);
+        };
+        if ch.terms.iter().all(|t| t.dl == 0.0) {
+            return channel_spectrum(ch, n, fs);
+        }
+        let lam = self.source.wavelength;
+        (0..n)
+            .map(|k| {
+                let f = crate::dsp::freq(k, n, fs);
+                ch.terms
+                    .iter()
+                    .map(|t| {
+                        let th = PI * lam * lam * f * f * t.dl / C0;
+                        let g = (-2.0 * PI * PI * f * f * t.sigma * t.sigma).exp();
+                        Complex64::from_polar(t.weight * g, -2.0 * PI * f * t.delay)
+                            * (th.cos() - alpha * th.sin())
+                    })
+                    .sum()
+            })
+            .collect()
+    }
+
     /// Explicit power waveform of every mode bin (all light collected).
-    pub fn materialize(&self, grid: &TimeGrid, sp: &Spectral) -> MaterializedOptical {
+    pub fn materialize(&self, grid: &TimeGrid, sp: &Spectral, level: Level) -> MaterializedOptical {
         let ch = self.channel(None);
         let mode_bins = ch
             .terms
@@ -897,14 +933,69 @@ impl Contribution {
                     terms: vec![t.clone()],
                     ..ch.clone()
                 };
-                let mut h = channel_spectrum(&one, grid.n(), grid.fs());
+                let mut spec = self.detected_spectrum(&one, grid, sp, level);
                 if let Some(x) = &self.h_extra {
-                    h = mul(&h, x);
+                    spec = mul(&spec, x);
                 }
-                sp.inverse_real(mul(&self.source.power_spec, &h))
+                sp.inverse_real(spec)
             })
             .collect();
         MaterializedOptical { mode_bins }
+    }
+
+    /// True if the noiseless detected power of this contribution is computed from the field
+    /// (`eq:smf-field`): `Field` level, a chirped narrow-linewidth source, and dispersion.
+    pub fn field_detection(&self, ch: &FiberChannel, level: Level) -> bool {
+        level == Level::Field && self.source.chirp.is_some() && ch.terms.iter().any(|t| t.dl != 0.0)
+    }
+
+    /// Spectrum of the noiseless detected power through channel `ch` (without `h_extra`).
+    /// At the `Field` level a chirped narrow-linewidth source is propagated as a complex
+    /// envelope, E(t) = √P(t)·exp(j α/2 · ln P(t)), Ẽ_out(f) = Ẽ(f)·exp(jθ(f)) per term, and
+    /// detected as |E_out|² (`eq:smf-field`, exact for transient chirp). Otherwise the
+    /// power-level transfer (`eq:fiber-power-propagation`, `eq:smf-chirp-dispersion`).
+    pub fn detected_spectrum(
+        &self,
+        ch: &FiberChannel,
+        grid: &TimeGrid,
+        sp: &Spectral,
+        level: Level,
+    ) -> Vec<Complex64> {
+        if !self.field_detection(ch, level) {
+            return mul(&self.source.power_spec, &self.channel_transfer(ch, grid));
+        }
+        let (n, fs) = (grid.n(), grid.fs());
+        let alpha = self.source.chirp.unwrap_or(0.0);
+        let lam = self.source.wavelength;
+        let p = &self.source.tx.power;
+        // Phase of the envelope: (α/2)·ln P; P is floored at 10⁻⁹ of its maximum (the field
+        // is ~0 there, so the phase does not matter).
+        let floor = 1e-9 * p.iter().fold(0.0f64, |a, &b| a.max(b)).max(1e-300);
+        let mut e0: Vec<Complex64> = p
+            .iter()
+            .map(|&x| Complex64::from_polar(x.max(0.0).sqrt(), 0.5 * alpha * x.max(floor).ln()))
+            .collect();
+        sp.forward_complex(&mut e0);
+        let mut out = vec![Complex64::new(0.0, 0.0); n];
+        for t in &ch.terms {
+            let mut e: Vec<Complex64> = e0
+                .iter()
+                .enumerate()
+                .map(|(k, x)| {
+                    let f = crate::dsp::freq(k, n, fs);
+                    x * Complex64::from_polar(1.0, PI * lam * lam * f * f * t.dl / C0)
+                })
+                .collect();
+            sp.inverse_complex(&mut e);
+            let pw: Vec<f64> = e.iter().map(|x| x.norm_sqr()).collect();
+            let spec = sp.forward(&pw);
+            for (k, (o, s)) in out.iter_mut().zip(&spec).enumerate() {
+                let f = crate::dsp::freq(k, n, fs);
+                let g = (-2.0 * PI * PI * f * f * t.sigma * t.sigma).exp();
+                *o += s * Complex64::from_polar(t.weight * g, -2.0 * PI * f * t.delay);
+            }
+        }
+        out
     }
 }
 
@@ -1011,6 +1102,7 @@ mod tests {
             beam_radius: 4e-6,
             vcsel_mode_groups: 4,
             stokes: [1.0, 0.0, 0.0, 0.0],
+            chirp: None,
             tx_noise: vec![],
         };
         // Tutorial values: γ(1 ps) ≈ 0.58, γ(4 ps) ≈ 2e-4, τ_c ≈ 1.36 ps.

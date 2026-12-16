@@ -20,9 +20,15 @@
     <rect x="3" y="3" width="26" height="22" rx="2" class="b" />
     <path d="M9,9 h14 l-7,10 z M9,19 h14" class="l" />
     <path d="M28,10 l10,-6 M28,16 l10,-6" class="o" /><path d="M36,3 l3,0.5 l-1.5,2.5 M36,9 l3,0.5 l-1.5,2.5" class="o" />
+  {:else if kind === 'eml'}
+    <rect x="3" y="3" width="13" height="22" rx="2" class="b" /><rect x="17" y="3" width="13" height="22" rx="2" class="b" />
+    <path d="M6,14 h7 M9.5,10 v8" class="l thin" /><path d="M20,19 l3,-10 l3,10" class="l thin" />
+    <path d="M30,14 h12" class="o" /><path d="M38,11 l4,3 l-4,3" class="o" />
   {:else if kind === 'connector'}
     <line x1="1" y1="14" x2="12" y2="14" class="o" /><line x1="32" y1="14" x2="43" y2="14" class="o" />
     <rect x="12" y="7" width="9" height="14" class="b" /><rect x="23" y="7" width="9" height="14" class="b" />
+  {:else if kind === 'smf'}
+    {#each [8, 15, 22, 29, 36] as x}<ellipse cx={x} cy="14" rx="5" ry="10" class="coil" style="stroke: #f2d24b" />{/each}
   {:else if kind === 'mmf' || kind === 'custom_fiber'}
     {#each [8, 15, 22, 29, 36] as x}<ellipse cx={x} cy="14" rx="5" ry="10" class="coil" style={coil ? `stroke: ${coil}` : ''} />{/each}
   {:else if kind === 'attenuator'}

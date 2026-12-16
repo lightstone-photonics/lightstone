@@ -301,9 +301,26 @@ impl Component for TdecqNode {
         for c in &s.contributions {
             let h = c.transfer(None, &grid);
             let e = c.source.emitted_spec();
+            // Noiseless part: field model at the `Field` level (`eq:smf-field`); the noise
+            // (emitted − noiseless) through the linear transfer h.
+            let ch = c.channel(None);
+            let det: Vec<Complex64> = if c.field_detection(&ch, s.level) {
+                let d = c.detected_spectrum(&ch, &grid, &ctx.spectral, s.level);
+                match &c.h_extra {
+                    Some(x) => d.iter().zip(x.iter()).map(|(a, b)| a * b).collect(),
+                    None => d,
+                }
+            } else {
+                c.source
+                    .power_spec
+                    .iter()
+                    .zip(&h)
+                    .map(|(p, hh)| p * hh)
+                    .collect()
+            };
             for k in 0..n {
-                spec[k] += e[k] * h[k];
-                clean[k] += c.source.power_spec[k] * h[k];
+                spec[k] += (e[k] - c.source.power_spec[k]) * h[k] + det[k];
+                clean[k] += det[k];
             }
             let hb: Vec<Complex64> = h.iter().zip(&btr).map(|(a, b)| a * b).collect();
             for sn in &c.source.tx_noise {

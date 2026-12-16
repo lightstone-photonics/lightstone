@@ -23,8 +23,8 @@
 
 use crate::component::*;
 use crate::config::{
-    FiberConfig, JitterConfig, LaunchConfig, MmfType, TxConfig, VcselConfig,
-    MMF_MAX_ATTENUATION_DB_PER_KM,
+    DispersionSpec, EmlConfig, FiberConfig, JitterConfig, LaunchConfig, MmfType, SmfType, TxConfig,
+    VcselConfig, MMF_MAX_ATTENUATION_DB_PER_KM, SMF_MAX_ATTENUATION_DB_PER_KM,
 };
 use crate::dsp::{freq, BesselThomson4};
 use crate::graph::{NodeInfo, Registry};
@@ -92,10 +92,12 @@ pub fn default_params(kind: &str) -> Option<serde_json::Value> {
         "power_meter" | "receiver_output" => serde_json::json!({}),
         "driver" => v(serde_json::to_value(DriverParams::default())),
         "vcsel" => v(serde_json::to_value(VcselParams::default())),
+        "eml" => v(serde_json::to_value(EmlParams::default())),
         "connector" => v(serde_json::to_value(ConnectorConfig::default())),
         "attenuator" => v(serde_json::to_value(AttenuatorConfig::default())),
         "custom_fiber" => v(serde_json::to_value(FiberConfig::default())),
         "mmf" => v(serde_json::to_value(MmfParams::default())),
+        "smf" => v(serde_json::to_value(SmfParams::default())),
         "splitter" => v(serde_json::to_value(SplitterParams::default())),
         "combiner" => v(serde_json::to_value(CombinerParams::default())),
         "probe" => v(serde_json::to_value(ProbeParams::default())),
@@ -117,6 +119,7 @@ pub fn default_params(kind: &str) -> Option<serde_json::Value> {
 pub fn fiber_config(kind: &str, params: &serde_json::Value) -> Option<FiberConfig> {
     match crate::graph::canonical_kind(kind) {
         "mmf" => MmfParams::fiber(params).ok(),
+        "smf" => SmfParams::fiber(params).ok(),
         "custom_fiber" => serde_json::from_value(params.clone()).ok(),
         _ => None,
     }
@@ -127,10 +130,12 @@ pub fn register_builtins(r: &mut Registry) {
     r.register_builtin("prbs13q", |p, i| Ok(Box::new(Prbs::new(p, i)?)));
     r.register_builtin("driver", |p, i| Ok(Box::new(Driver::new(p, i)?)));
     r.register_builtin("vcsel", |p, i| Ok(Box::new(Vcsel::new(p, i)?)));
+    r.register_builtin("eml", |p, i| Ok(Box::new(Eml::new(p, i)?)));
     r.register_builtin("connector", |p, _| Ok(Box::new(Connector(parse(p)?))));
     r.register_builtin("attenuator", |p, _| Ok(Box::new(Attenuator(parse(p)?))));
     r.register_builtin("custom_fiber", |p, _| Ok(Box::new(Fiber(parse(p)?))));
     r.register_builtin("mmf", |p, _| Ok(Box::new(Fiber(MmfParams::fiber(p)?))));
+    r.register_builtin("smf", |p, _| Ok(Box::new(Fiber(SmfParams::fiber(p)?))));
     r.register_builtin("splitter", |p, _| Ok(Box::new(Splitter::new(p)?)));
     r.register_builtin("combiner", |p, _| Ok(Box::new(Combiner::new(p)?)));
     r.register_builtin("probe", |p, _| Ok(Box::new(Probe(parse(p)?))));
@@ -631,117 +636,248 @@ impl Component for Vcsel {
         Linearity::Nonlinear
     }
     fn process(&self, ctx: &mut ProcessCtx, inputs: &[Signal]) -> Result<Output, String> {
-        let drive = inputs[0].as_electrical()?;
-        let (n, fs) = (ctx.grid.n(), ctx.grid.fs());
-        let sp = &ctx.spectral;
-        // M levels with the same outer levels for NRZ and PAM-4; M only affects the report.
-        let levels = tx::power_levels_m(
-            dbm_to_w(self.p.p_avg_dbm),
-            db_to_lin(self.p.er_db),
-            drive.symbol_levels.unwrap_or(4),
-        );
-        let (p_lo, p_hi) = (levels[0], levels[levels.len() - 1]);
-        // P(t) = P₀ + (P_{M−1} − P₀)·d(t), then the VCSEL response (eq:tx-levels,
-        // eq:vcsel-response).
-        let span = (p_hi - p_lo) * drive.gain;
-        let mut spec: Vec<Complex64> = drive.spectrum_unscaled().iter().map(|c| c * span).collect();
-        spec[0] += p_lo * n as f64;
-        let resp = VcselResponse::from_config(&self.p.vcsel);
-        let h_v: Vec<Complex64> = (0..n).map(|k| resp.response(freq(k, n, fs))).collect();
-        for (c, h) in spec.iter_mut().zip(&h_v) {
-            *c *= h;
-        }
-        let mut power = sp.inverse_real(spec);
-        for p in power.iter_mut() {
-            *p = p.max(0.0);
-        }
-        let rin_lin = if self.p.rin_enabled {
-            db_to_lin(self.p.vcsel.rin_db_hz)
-        } else {
-            0.0
-        };
-        let rin: Vec<f64> = if self.p.rin_enabled {
-            let mut rng = Rng::new(self.seed);
-            let half = 0.5 * fs;
-            power
-                .iter()
-                .map(|&p| (rin_lin * half).sqrt() * p * rng.normal())
-                .collect()
-        } else {
-            vec![0.0; n]
-        };
-        let (power_spec, rin_spec) = sp.forward_pair(&power, &rin);
-        let sq: Vec<f64> = power.iter().map(|p| p * p).collect();
-        let power_sq_spec = sp.forward(&sq);
-        let tx = Arc::new(TxOutput {
-            symbols: vec![],
-            levels,
-            sample_rate: fs,
-            power,
-            rin,
-            vcsel_bandwidth: resp.bandwidth_3db(),
-        });
-        let s0 = self.p.stokes[0];
-        // Drive noise (transmitter jitter) becomes optical power noise: × span × H_vcsel.
-        let mut tx_noise = Vec::new();
-        let mut warnings = Vec::new();
-        for t in &drive.noise {
-            match &t.realization {
-                Realization::Given(r) => {
-                    let filter: Vec<Complex64> = match &t.filter {
-                        Some(f) => f.iter().zip(&h_v).map(|(a, b)| a * b).collect(),
-                        None => h_v.clone(),
-                    };
-                    tx_noise.push(SourceNoise {
-                        kind: t.kind,
-                        strength: t.strength.clone(),
-                        filter: Arc::new(filter),
-                        gain: t.gain * (p_hi - p_lo),
-                        realization: r.clone(),
-                    });
-                }
-                Realization::Generate { .. } => warnings.push(
-                    "Drive noise generated before the VCSEL is not modeled and was ignored."
-                        .to_string(),
-                ),
+        let p = &self.p;
+        emit(
+            ctx,
+            inputs[0].as_electrical()?,
+            &Emitter {
+                p_avg_dbm: p.p_avg_dbm,
+                er_db: p.er_db,
+                response: VcselResponse::from_config(&p.vcsel),
+                rin_db_hz: p.rin_enabled.then_some(p.vcsel.rin_db_hz),
+                seed: self.seed,
+                wavelength: p.vcsel.wavelength,
+                spectral_width_rms: p.vcsel.spectral_width_rms,
+                beam_radius: p.beam_radius,
+                mode_groups: p.vcsel_mode_groups,
+                stokes: p.stokes,
+                chirp: None,
+                name: "VCSEL",
+            },
+        )
+    }
+}
+
+/// What a laser source emits (shared by `vcsel` and `eml`).
+struct Emitter {
+    p_avg_dbm: f64,
+    er_db: f64,
+    response: VcselResponse,
+    /// RIN \[dB/Hz\]; `None` = off.
+    rin_db_hz: Option<f64>,
+    seed: u64,
+    wavelength: f64,
+    spectral_width_rms: f64,
+    beam_radius: f64,
+    mode_groups: u32,
+    stokes: [f64; 4],
+    chirp: Option<f64>,
+    name: &'static str,
+}
+
+/// Drive → optical power with M levels (`eq:tx-levels`), the source's intensity response,
+/// RIN and drive noise; one free-space contribution.
+fn emit(ctx: &mut ProcessCtx, drive: &ElectricalSignal, e: &Emitter) -> Result<Output, String> {
+    let (n, fs) = (ctx.grid.n(), ctx.grid.fs());
+    let sp = &ctx.spectral;
+    let levels = tx::power_levels_m(
+        dbm_to_w(e.p_avg_dbm),
+        db_to_lin(e.er_db),
+        drive.symbol_levels.unwrap_or(4),
+    );
+    let (p_lo, p_hi) = (levels[0], levels[levels.len() - 1]);
+    let span = (p_hi - p_lo) * drive.gain;
+    let mut spec: Vec<Complex64> = drive.spectrum_unscaled().iter().map(|c| c * span).collect();
+    spec[0] += p_lo * n as f64;
+    let resp = e.response;
+    let h_v: Vec<Complex64> = (0..n).map(|k| resp.response(freq(k, n, fs))).collect();
+    for (c, h) in spec.iter_mut().zip(&h_v) {
+        *c *= h;
+    }
+    let mut power = sp.inverse_real(spec);
+    for p in power.iter_mut() {
+        *p = p.max(0.0);
+    }
+    let rin_lin = e.rin_db_hz.map_or(0.0, db_to_lin);
+    let rin: Vec<f64> = if e.rin_db_hz.is_some() {
+        let mut rng = Rng::new(e.seed);
+        let half = 0.5 * fs;
+        power
+            .iter()
+            .map(|&p| (rin_lin * half).sqrt() * p * rng.normal())
+            .collect()
+    } else {
+        vec![0.0; n]
+    };
+    let (power_spec, rin_spec) = sp.forward_pair(&power, &rin);
+    let sq: Vec<f64> = power.iter().map(|p| p * p).collect();
+    let power_sq_spec = sp.forward(&sq);
+    let tx = Arc::new(TxOutput {
+        symbols: vec![],
+        levels,
+        sample_rate: fs,
+        power,
+        rin,
+        vcsel_bandwidth: resp.bandwidth_3db(),
+    });
+    let s0 = e.stokes[0];
+    // Drive noise (transmitter jitter) becomes optical power noise: × span × H_source.
+    let mut tx_noise = Vec::new();
+    let mut warnings = Vec::new();
+    for t in &drive.noise {
+        match &t.realization {
+            Realization::Given(r) => {
+                let filter: Vec<Complex64> = match &t.filter {
+                    Some(f) => f.iter().zip(&h_v).map(|(a, b)| a * b).collect(),
+                    None => h_v.clone(),
+                };
+                tx_noise.push(SourceNoise {
+                    kind: t.kind,
+                    strength: t.strength.clone(),
+                    filter: Arc::new(filter),
+                    gain: t.gain * (p_hi - p_lo),
+                    realization: r.clone(),
+                });
             }
+            Realization::Generate { .. } => warnings.push(format!(
+                "Drive noise generated before the {} is not modeled and was ignored.",
+                e.name
+            )),
         }
-        let source = Arc::new(SourceInfo {
-            node: ctx.node.to_string(),
-            tx: tx.clone(),
-            power_spec: Arc::new(power_spec),
-            rin_spec: Arc::new(rin_spec),
-            power_sq_spec: Arc::new(power_sq_spec),
-            rin_lin,
-            wavelength: self.p.vcsel.wavelength,
-            spectral_width_rms: self.p.vcsel.spectral_width_rms,
-            spectrum_shape: SpectrumShape::Gaussian,
-            beam_radius: self.p.beam_radius,
-            vcsel_mode_groups: self.p.vcsel_mode_groups,
-            stokes: [
-                1.0,
-                self.p.stokes[1] / s0,
-                self.p.stokes[2] / s0,
-                self.p.stokes[3] / s0,
-            ],
-            tx_noise,
-        });
-        let mut out = one_optical(OpticalSignal {
-            level: ctx.settings.level,
-            resolution: ctx.settings.resolution,
-            contributions: vec![Contribution {
-                source,
-                prop: Propagation::FreeSpace {
-                    offset: 0.0,
-                    tilt: 0.0,
-                    factor: 1.0,
+    }
+    let source = Arc::new(SourceInfo {
+        node: ctx.node.to_string(),
+        tx: tx.clone(),
+        power_spec: Arc::new(power_spec),
+        rin_spec: Arc::new(rin_spec),
+        power_sq_spec: Arc::new(power_sq_spec),
+        rin_lin,
+        wavelength: e.wavelength,
+        spectral_width_rms: e.spectral_width_rms,
+        spectrum_shape: SpectrumShape::Gaussian,
+        beam_radius: e.beam_radius,
+        vcsel_mode_groups: e.mode_groups,
+        stokes: [1.0, e.stokes[1] / s0, e.stokes[2] / s0, e.stokes[3] / s0],
+        tx_noise,
+        chirp: e.chirp,
+    });
+    let mut out = one_optical(OpticalSignal {
+        level: ctx.settings.level,
+        resolution: ctx.settings.resolution,
+        contributions: vec![Contribution {
+            source,
+            prop: Propagation::FreeSpace {
+                offset: 0.0,
+                tilt: 0.0,
+                factor: 1.0,
+            },
+            h_extra: None,
+        }],
+    });
+    out.report = Some(Report::Transmitter { tx });
+    out.warnings = warnings;
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------------------------
+// EML
+// ---------------------------------------------------------------------------------------------
+
+/// EML parameters (node kind `eml`, docs/model/eml.md).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EmlParams {
+    pub p_avg_dbm: f64,
+    pub er_db: f64,
+    pub eml: EmlConfig,
+    /// Gaussian beam waist at the fiber facet \[m\] (≈ the SMF mode field radius).
+    pub beam_radius: f64,
+    pub rin_enabled: bool,
+    #[serde(with = "crate::seed::opt")]
+    pub seed: Option<u64>,
+    /// Emitted normalized Stokes vector; default linearly polarized (a laser).
+    pub stokes: [f64; 4],
+}
+
+impl Default for EmlParams {
+    fn default() -> Self {
+        Self {
+            p_avg_dbm: 1.0,
+            er_db: 5.0,
+            eml: EmlConfig::default(),
+            beam_radius: 4.6e-6,
+            rin_enabled: true,
+            seed: None,
+            stokes: [1.0, 1.0, 0.0, 0.0],
+        }
+    }
+}
+
+/// Electro-absorption modulated laser: a narrow-linewidth source whose intensity follows the
+/// drive through a 2nd-order Butterworth modulator response, with transient chirp α.
+struct Eml {
+    p: EmlParams,
+    seed: u64,
+}
+
+impl Eml {
+    fn new(p: &serde_json::Value, info: &NodeInfo) -> Result<Self, String> {
+        let p: EmlParams = parse(p)?;
+        if p.stokes[0].is_nan() || p.stokes[0] <= 0.0 {
+            return Err("stokes[0] must be positive (normalized Stokes vector)".into());
+        }
+        if p.eml.bandwidth.is_nan() || p.eml.bandwidth <= 0.0 {
+            return Err("eml.bandwidth must be positive (Hz)".into());
+        }
+        if p.eml.linewidth.is_nan() || p.eml.linewidth < 0.0 || !p.eml.chirp_alpha.is_finite() {
+            return Err("eml.linewidth must be ≥ 0 and eml.chirp_alpha finite".into());
+        }
+        let seed = p.seed.unwrap_or_else(|| default_seed(info, TX_SEED_XOR));
+        Ok(Self { p, seed })
+    }
+}
+
+impl Component for Eml {
+    fn inputs(&self) -> Vec<PortSpec> {
+        vec![PortSpec::new(
+            "in",
+            PortType::Electrical(Some(Quantity::Dimensionless)),
+        )]
+    }
+    fn outputs(&self) -> Vec<PortSpec> {
+        vec![PortSpec::new("out", optical())]
+    }
+    fn linearity(&self) -> Linearity {
+        Linearity::Nonlinear
+    }
+    fn process(&self, ctx: &mut ProcessCtx, inputs: &[Signal]) -> Result<Output, String> {
+        let p = &self.p;
+        let lam = p.eml.wavelength;
+        // RMS width of a Lorentzian line is undefined; the FWHM/2 as an RMS-equivalent width
+        // only feeds the optical spectrum and the coherence descriptor (`eq:eml-linewidth`).
+        let width = lam * lam / crate::units::C0 * p.eml.linewidth / 2.0;
+        emit(
+            ctx,
+            inputs[0].as_electrical()?,
+            &Emitter {
+                p_avg_dbm: p.p_avg_dbm,
+                er_db: p.er_db,
+                // 2nd-order Butterworth: f_r = f_3dB, ζ = 1/√2 (`eq:eml-response`).
+                response: VcselResponse {
+                    resonance_freq: p.eml.bandwidth,
+                    damping: std::f64::consts::FRAC_1_SQRT_2,
                 },
-                h_extra: None,
-            }],
-        });
-        out.report = Some(Report::Transmitter { tx });
-        out.warnings = warnings;
-        Ok(out)
+                rin_db_hz: p.rin_enabled.then_some(p.eml.rin_db_hz),
+                seed: self.seed,
+                wavelength: lam,
+                spectral_width_rms: width,
+                beam_radius: p.beam_radius,
+                mode_groups: 1,
+                stokes: p.stokes,
+                chirp: Some(p.eml.chirp_alpha),
+                name: "EML",
+            },
+        )
     }
 }
 
@@ -903,6 +1039,8 @@ fn propagate_span(
         .map(|(k, m)| ((m.l, m.m), k))
         .collect();
     let tref = set.modes[0].group_delay;
+    // D·L per unit mode fraction: from the 802.3 formula if given, else from the mode solver.
+    let formula = f.dispersion.map(|d| d.at(wavelength) * f.length);
     let t = attenuation_transmission(f.attenuation_at(wavelength), f.length)
         * db_to_lin(-f.extra_loss_db);
     for b in mode_bins.iter_mut() {
@@ -912,7 +1050,7 @@ fn propagate_span(
                 Some(&j) => {
                     let md = &set.modes[j];
                     d += mm.frac * ((md.group_delay - tref) * f.length);
-                    s += mm.frac * (md.chromatic_slope * f.length);
+                    s += mm.frac * formula.unwrap_or(md.chromatic_slope * f.length);
                 }
                 // Not guided in this span: the member's power is lost.
                 None => lost += mm.frac,
@@ -984,7 +1122,72 @@ impl MmfParams {
     }
 }
 
-/// Fiber span: `custom_fiber` (all parameters) and `mmf` (preset).
+/// Standard single-mode fiber (node kind `smf`): a preset type plus length, losses and the
+/// dispersion model. Without `dispersion` the chromatic dispersion is the mode solver's for the
+/// preset's step-index core; with it, the IEEE 802.3 formula D(λ) = S₀/4·(λ − λ₀⁴/λ³).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SmfParams {
+    #[serde(rename = "type")]
+    pub fiber_type: SmfType,
+    pub length: f64,
+    pub attenuation_db_per_km: f64,
+    pub extra_loss_db: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dispersion: Option<DispersionSpec>,
+}
+
+impl Default for SmfParams {
+    fn default() -> Self {
+        let c = SmfType::G652.config();
+        Self {
+            fiber_type: SmfType::G652,
+            length: c.length,
+            attenuation_db_per_km: c.attenuation_db_per_km,
+            extra_loss_db: c.extra_loss_db,
+            dispersion: None,
+        }
+    }
+}
+
+impl SmfParams {
+    /// The fiber configuration of an `smf` node's parameters.
+    pub fn fiber(p: &serde_json::Value) -> Result<FiberConfig, String> {
+        let m: SmfParams = serde_json::from_value(p.clone()).map_err(|e| {
+            format!(
+                "{e}. A single-mode fiber (smf) takes type, length, attenuation_db_per_km, \
+                 extra_loss_db and dispersion; use a custom_fiber to change its core"
+            )
+        })?;
+        if !(0.0..=SMF_MAX_ATTENUATION_DB_PER_KM).contains(&m.attenuation_db_per_km) {
+            return Err(format!(
+                "{} attenuation must be 0 … {SMF_MAX_ATTENUATION_DB_PER_KM} dB/km; put \
+                 connector or splice loss into extra_loss_db",
+                m.fiber_type.name()
+            ));
+        }
+        if let Some(d) = m.dispersion {
+            if !(d.zero_dispersion_wavelength > 1.0e-6 && d.zero_dispersion_wavelength < 1.7e-6)
+                || !(d.dispersion_slope > 0.0 && d.dispersion_slope < 1000.0)
+            {
+                return Err(
+                    "dispersion: zero_dispersion_wavelength must be 1000 … 1700 nm \
+                            and dispersion_slope 0 … 1 ps/(nm²·km) (in s/m³: 0 … 1000)"
+                        .into(),
+                );
+            }
+        }
+        Ok(FiberConfig {
+            length: m.length,
+            attenuation_db_per_km: m.attenuation_db_per_km,
+            extra_loss_db: m.extra_loss_db,
+            dispersion: m.dispersion,
+            ..m.fiber_type.config()
+        })
+    }
+}
+
+/// Fiber span: `custom_fiber` (all parameters), `mmf` and `smf` (presets).
 struct Fiber(FiberConfig);
 
 impl Component for Fiber {
@@ -1282,8 +1485,11 @@ impl Component for PowerMeter {
 #[derive(Deserialize, Serialize)]
 #[serde(default)]
 struct PinParams {
-    /// Responsivity at 850 nm \[A/W\].
+    /// Responsivity at `responsivity_wavelength` \[A/W\].
     responsivity: f64,
+    /// Wavelength at which `responsivity` is given \[m\]; default 850 nm.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    responsivity_wavelength: Option<f64>,
     /// Wavelength dependence of the responsivity.
     responsivity_spectrum: ResponsivitySpectrum,
     detector_radius: Option<f64>,
@@ -1296,6 +1502,7 @@ impl Default for PinParams {
     fn default() -> Self {
         Self {
             responsivity: 0.5,
+            responsivity_wavelength: None,
             responsivity_spectrum: ResponsivitySpectrum::ConstantQe,
             detector_radius: None,
             shot_noise: true,
@@ -1318,9 +1525,14 @@ pub enum ResponsivitySpectrum {
 impl ResponsivitySpectrum {
     /// R(λ)/R(850 nm); exactly 1 at 850 nm.
     pub fn relative(self, wavelength: f64) -> f64 {
+        self.relative_to(wavelength, crate::config::REFERENCE_WAVELENGTH)
+    }
+
+    /// R(λ)/R(λ_ref); exactly 1 at λ_ref.
+    pub fn relative_to(self, wavelength: f64, reference: f64) -> f64 {
         match self {
             Self::Flat => 1.0,
-            Self::ConstantQe => wavelength / crate::config::REFERENCE_WAVELENGTH,
+            Self::ConstantQe => wavelength / reference,
         }
     }
 }
@@ -1375,21 +1587,43 @@ impl Component for Pin {
         let mut warnings = Vec::new();
         for c in &s.contributions {
             let ch = c.channel(rd);
-            let mut h = crate::link::channel_spectrum(&ch, n, grid.fs());
+            let mut h = c.channel_transfer(&ch, &grid);
             if let Some(x) = &c.h_extra {
                 h = h.iter().zip(x.iter()).map(|(a, b)| a * b).collect();
             }
-            let rel = self.p.responsivity_spectrum.relative(c.source.wavelength);
+            let rel = self.p.responsivity_spectrum.relative_to(
+                c.source.wavelength,
+                self.p
+                    .responsivity_wavelength
+                    .unwrap_or(crate::config::REFERENCE_WAVELENGTH),
+            );
             if rel != 1.0 && power.is_none() {
                 power = Some(total.clone());
             }
+            // Noiseless detected power: field model at the `Field` level for chirped
+            // narrow-line sources (`eq:smf-field`), else the power transfer h. The noise terms
+            // below always use h (linearized around the signal).
+            let det: Vec<Complex64> = if c.field_detection(&ch, s.level) {
+                let d = c.detected_spectrum(&ch, &grid, sp, s.level);
+                match &c.h_extra {
+                    Some(x) => d.iter().zip(x.iter()).map(|(a, b)| a * b).collect(),
+                    None => d,
+                }
+            } else {
+                c.source
+                    .power_spec
+                    .iter()
+                    .zip(&h)
+                    .map(|(p, hh)| p * hh)
+                    .collect()
+            };
             if let Some(pw) = power.as_mut() {
-                for (t, (p, hh)) in pw.iter_mut().zip(c.source.power_spec.iter().zip(&h)) {
-                    *t += p * hh;
+                for (t, d) in pw.iter_mut().zip(&det) {
+                    *t += d;
                 }
             }
-            for (t, (p, hh)) in total.iter_mut().zip(c.source.power_spec.iter().zip(&h)) {
-                *t += if rel == 1.0 { p * hh } else { p * hh * rel };
+            for (t, d) in total.iter_mut().zip(&det) {
+                *t += if rel == 1.0 { *d } else { d * rel };
             }
             let rc = r * rel;
             for sn in &c.source.tx_noise {

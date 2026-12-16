@@ -33,6 +33,8 @@ The references are analytic results, an independent NumPy implementation (`refer
 | V19 | Analysis | TDECQ: ISI-free PAM-4 with Gaussian noise; reference link 0–150 m, jitter | Analytic TDECQ; independent implementation of the IEEE 802.3 method (`reference/lightstone_ref`) | Analytic < 0.02 dB; same mechanics < 0.02 dB; vs. full method −0.02 … +0.15 dB |
 | V20 | System | TDECQ after 75 m worst-case OM4, 53.125 GBd PRBS15Q, VCSEL S21 digitized from the deck | Published measurement: Broadcom, 3.7 dB (ingham_100GSR_01_0120) | Consistency check: ISI-only TDECQ below 3.7 dB; implied RIN reported (RIN, ER not published) |
 | V21 | Transmitter + TDECQ | Calibrate on back-to-back numbers (overshoot, R_LM, TDECQ), predict TDECQ through the 802.3db fiber emulation (33.6 / 20.7 / 18 GHz), vs. FFE taps, overshoot at 1e-2 | Published measurement: Marvell (ghiasi_802.3db_01_092321) | Prediction within 0.5 dB of the mean published value (their own repeatability: 0.3 dB) |
+| V22 | Single-mode IM/DD | (a) 802.3 SMF dispersion formula with the worst-case fibers; (b) small-signal chirp–dispersion transfer of EML → SMF; (c) TDECQ of the FR4 lane vs. chirp sign | (a) 802.3cu FR4 limits −11.7 / +6.6 ps/nm and the 10 km table of stassar_cu_adhoc_041719; (b) closed form cos θ − α sin θ; (c) expected physics (pulse compression) | (a) < 0.06 ps/nm; (b) < 10⁻¹²; (c) qualitative |
+| V23 | Single-mode, field level | Complex-envelope model of EML → SMF (`level` = `field`): independent NumPy implementation; small-signal limit; TDECQ error map of the small-signal model | NumPy reference; V22 model in the limit | < 10⁻⁹; error ∝ modulation depth; map documented |
 | V18 | Fiber | OM3/OM4 effective bandwidth 844–918 nm (presets, modes at each λ, same dispersion term) | IEEE 802.3cm table (TIA worst-case EMB + 10G-model dispersion) | 850 nm within 1 %; gap pinned: OM4 +20…28 %, OM3 +6…12 % at 918 nm (documented, not a pass criterion) |
 | S1/S2 | Analysis | Electrical / optical spectrum analyzer | Parseval (signal variance, mean σ²), Bessel–Thomson −3 dB point; OSA total power and line shape | 10⁻⁹ / 10⁻³ |
 | S3 | Analysis | Electrical analyzer transfer function CH2/CH1 across the receive filter (TIA output → Bessel–Thomson output) | Analytic 4th-order Bessel–Thomson H(f): gain, group delay, −3 dB frequency, delay | gain < 0.02 dB; group delay < 0.01 ps (≤ f_3dB), < 0.15 ps (≤ 1.2 baud); f_3dB < 0.5 % |
@@ -170,9 +172,47 @@ Findings:
   Findings: the large threshold benefit comes from noise that grows with the power level (σ ∝ P, as RIN); with level-independent noise it is 0.05–0.08 dB, as measured. So the measured transmitter's noise is dominated by a level-independent part (for example the scope's optical-to-electrical converter, which the deck's FlexDCA setup does not back out, or a different RIN behaviour). **The noise model does not explain the pessimistic F3/F4**: level-independent noise makes them slightly worse, and noise concentrated at the relaxation oscillation or at low frequencies much worse (+0.5 … +0.9 dB); white noise fits best. The remaining gap is on the signal side: the published 9-tap equalizers show ISI that the 2nd-order VCSEL with a 3-tap FIR does not have (above). Fitting the VCSEL response to F2–F4 would close it, but would then no longer be a prediction.
 - **Found and fixed during V21:** R_LM and overshoot of the TDECQ result were measured on one noisy realization and scattered with the noise seed (above). The TDECQ node now computes them from the noiseless waveform and σ(t).
 
+## 6. V22: single-mode IM/DD (EML, G.652), option A
+
+**Model.** Stage 2 starts with the small-signal model at the power level (`docs/model/eml.md`, `smf.md`): a narrow-linewidth EML with transient chirp α, G.652 fiber, and the detected power filtered by cos θ − α sin θ with θ = π λ² f² D L / c. The field-level model (option B) follows and will measure the small-signal error.
+
+**V22a, dispersion** (`graph_tests.rs`, `single_mode`). The formula D(λ) = S₀/4·(λ − λ₀⁴/λ³) with the 802.3 worst cases reproduces −11.7 / +6.6 ps/nm for 400GBASE-FR4 (2 km, 1264.5–1337.5 nm, S₀ = 0.092; 802.3cu D1.0 comments #1/#2) and the eight 10 km values of stassar_cu_adhoc_041719 (CWDM and 800 GHz grids, S₀ = 0.093) within 0.06 ps/nm. The G.652 preset's own LP01 dispersion from the mode solver lies between the two worst cases at all four CWDM4 wavelengths (−3.82, −1.99, −0.25, +1.42 ps/(nm·km)), with λ₀ inside 1300–1324 nm.
+
+**V22b, chirp–dispersion transfer.** EML → SMF → PIN: the detected power is exactly T·(cos θ − α sin θ) times the emitted power (α = 0, ±1, 2; both signs of D; < 10⁻¹²), and the first notch lies where the closed form puts it. Without dispersion the chirp has no effect.
+
+**V22c, TDECQ on the FR4 lane** (`tests/python/test_v22_single_mode.py`, example `links/400g-fr4-lane.json`; 53.125 GBd PAM-4, 40 GHz EML, 2 km):
+
+| Lane | D·L | α = −1 | α = 0 | α = +1 |
+|---|---|---|---|---|
+| 1271 nm, λ₀ = 1324 nm | −10.4 ps/nm | 1.16 dB | 0.78 dB | 0.48 dB |
+| 1331 nm, λ₀ = 1300 nm | +5.5 ps/nm | 0.58 dB | 0.76 dB | 0.97 dB |
+
+Back-to-back 0.75 dB. As expected, chirp of the right sign compresses pulses (lower TDECQ) and of the wrong sign broadens them; without chirp, 2 km of O-band dispersion costs < 0.1 dB at 53 GBd. **Not yet compared with measurements.** Candidate: the measured TDECQ − SECQ vs. dispersion of 100G-per-lane transmitters in anslow_3cu_02a_0519 (−70 … +40 ps/nm, several suppliers); it needs the chirp of the measured devices, which is not published, and large dispersions where the small-signal model is least accurate, so it is planned together with the field model.
+
+## 7. V23: single-mode at the field level (option B) and the small-signal error
+
+**Model.** At the graph setting `level` = `field`, a chirped EML is propagated as the complex envelope E = √P·exp(j α/2 · ln P) through the dispersion exp(jπλ²f²DL/c) and detected as |E|² (`docs/model/smf.md`, `eq:smf-field`). This is exact for transient chirp; the `power` level keeps the small-signal transfer of V22. Noise is linearized around the signal in both.
+
+**V23a** (`graph_tests.rs`, `single_mode`): the two models give the same mean power; their AC difference is below 5 % at ER 0.4 dB over 10 km at 1271 nm and shrinks to under a third of that at ER 0.1 dB (∝ modulation depth), for α = 0, ±1; without dispersion they are identical. **V23b** (`tests/python/test_v23_field.py`): the detected power equals an independent NumPy implementation of the field model to 1.8 × 10⁻¹³.
+
+**V23c, error of the small-signal model on TDECQ** (400GBASE-FR4 lane, 1271 nm, λ₀ = 1324 nm, 53.125 GBd PAM-4; small-signal / field):
+
+| Length | D·L | ER | α = −0.5 | α = 0 | α = +1 | α = +2 |
+|---|---|---|---|---|---|---|
+| 2 km | −10 ps/nm | 5 dB | 0.96 / 0.95 | 0.78 / 0.78 | 0.48 / 0.47 | 0.23 / 0.23 |
+| 10 km | −52 ps/nm | 5 dB | 3.01 / 2.88 | 1.48 / 1.46 | 0.11 / 0.17 | −0.63 / −0.01 |
+| 10 km | −52 ps/nm | 8 dB | 2.92 / 2.70 | 1.41 / 1.39 | 0.05 / 0.29 | −0.69 / 0.92 |
+| 20 km | −104 ps/nm | 5 dB | closed | closed | 0.86 / 1.50 | −0.26 / 3.54 |
+
+Findings:
+- **At the FR reach (2 km, O-band) the small-signal model is as good as the field model** (≤ 0.01 dB for every chirp), so V22 holds for FR.
+- **Without chirp it stays within 0.05 dB up to 10 km**, even at ER 8 dB.
+- **With chirp and long fiber it fails, always optimistically**: at 10 km and α = 2 it predicts better than back-to-back (negative TDECQ from pulse compression that the field model limits), and at 20 km it misses by 0.6–3.8 dB. LR (10 km) links with chirped EMLs need the field level.
+- Not yet compared with measurements (as for V22).
+
 ---
 
-## 6. Results by test
+## 8. Results by test
 
 | ID | Where | Result |
 |---|---|---|
@@ -191,11 +231,13 @@ Findings:
 | V14b | `tests/python/test_v14b_pam4_link_model.py` | Pass (v0.12). The 802.3db method reproduces Table 167-12 (18.0 / 33.6 GHz) and the baseline reference responses (15.0 / 21.0 GHz) within 1.7 %. Lightstone's mode-resolved fiber and a Gaussian of the same bandwidth give the same TDECQ within 0.08 dB. Worst case vs. Table 167-12: within 0.15 dB with the chromatic dispersion matched; 0.09–0.30 dB less TDECQ at 100 m with Lightstone's own dispersion (germania-doped core; pure silica: 0.4–0.6 dB) (Section 3) |
 | V20 | `tests/python/test_v20_broadcom.py` | Consistent. The digitized S21 is fitted within 0.17 dB rms (2nd order) and 0.065 dB (with parasitic pole); both fibers have EMB 4700 MHz·km at 853 nm. ISI-only TDECQ 2.2–2.5 dB, below the measured 3.7 dB; the measurement implies RIN ≈ −139 dB/Hz at ER 4 dB (Section 4). The test pins these values |
 | V21 | `tests/python/test_v21_marvell.py` | Partial. Calibrated on back-to-back overshoot, R_LM and TDECQ; predicted TDECQ through the 802.3db fiber emulation: 33.6 GHz within 0.05 dB, 20.7 GHz +0.13…+0.29 dB, 18 GHz +0.33…+0.53 dB against the published mean (repeatability 0.3 dB). TDECQ vs. overshoot not reproduced (driver re-optimized per point in the measurement) (Section 5) |
+| V22 | `graph_tests.rs` (`single_mode`), `tests/python/test_v22_single_mode.py` | Pass. 802.3 dispersion limits within 0.06 ps/nm; chirp–dispersion transfer exact (< 10⁻¹²); G.652 preset dispersion between the 802.3 worst cases; TDECQ vs. chirp sign as expected (Section 6). No measurement comparison yet |
+| V23 | `graph_tests.rs` (`single_mode`), `tests/python/test_v23_field.py` | Pass. Field model equals a NumPy implementation (< 10⁻¹²); small-signal limit reached; small-signal TDECQ error ≤ 0.01 dB at 2 km, up to 3.8 dB with strong chirp at 20 km (Section 7) |
 | V15 | `tests/python` | Pass, with the tolerances in Section 1. The original 10⁻⁹ target was not reachable: finite-difference derivatives of n_eff(λ) amplify the ~10⁻¹³ eigenvalue differences between the two solvers |
 
 ---
 
-## 7. Known limitations
+## 9. Known limitations
 
 - TDECQ uses MMSE taps and symbol-aware histograms; V19 sizes the deviations against an independent implementation of the IEEE method (0.02–0.09 dB conservative). Not compared with a commercial scope or measured TDECQ.
 - α is a calibrated parameter, not a measured profile. Profile dispersion is modeled since v0.12 (germania-doped core).
@@ -204,11 +246,12 @@ Findings:
 - Fiber presets are single fibers with ideal power-law profiles, calibrated at 850 nm. Away from 850 nm they are optimistic against the TIA worst-case bandwidth (V18: OM4 +24 % at 918 nm), so WDM results at 880–940 nm over OM3/OM4 are optimistic. Import of measured DMD data is planned.
 - Chromatic dispersion of the launched modes is about 6 % below the IEEE 802.3 MMF value (V14b), which makes the 100 m TDECQ 0.1–0.3 dB optimistic.
 - Two comparisons with published measurements: V20 (RIN and ER unknown and fitted) and V21 (calibrated back-to-back, predicted with fiber emulation: up to 0.5 dB pessimistic for the 18 GHz filter). No comparison with measured waveforms.
+- Single-mode links: the `power` level uses a small-signal chirp–dispersion model, accurate at FR reach but optimistic with chirp at 10 km and beyond (V23); the `field` level is exact for the signal, with the noise linearized. No adiabatic chirp (DML), no MPI. Not compared with single-mode measurements yet.
 - RIN is white (no relaxation-oscillation peak) and grows with the power level. V21 suggests the measured transmitter's noise is mostly level-independent (threshold adjustment); the noise model does not explain V21's pessimistic narrow-filter TDECQ, the transmitter's ISI is the likelier cause (`scripts/v21_noise_models.py`).
 - If you have measured eye diagrams, SER or TDECQ of a multimode link, please open an issue.
 
 ---
 
-## 8. Browser performance
+## 10. Browser performance
 
 Measured in headless Chromium in a development VM (software rendering), not on a laptop: a fiber-length change ≈ 95–100 ms engine time (≈ 125 ms until painted), a connector-offset change ≈ 150 ms (includes re-coupling); TDECQ runs only on slider release (≈ 70 ms).

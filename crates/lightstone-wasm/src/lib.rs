@@ -630,6 +630,7 @@ impl Graph {
                 .iter()
                 .map(|t| lightstone_core::fiber::ChannelTerm {
                     sigma: 0.0,
+                    dl: 0.0,
                     ..t.clone()
                 })
                 .collect(),

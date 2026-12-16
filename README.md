@@ -25,18 +25,18 @@
 
 ## What it does not do (yet)
 
-- Single-mode fiber, DFB/EML lasers, 1310/1550 nm, optical amplifiers, coherent links and fiber nonlinearity.
+- Directly modulated DFB lasers, 1550 nm amplified links, coherent links and fiber nonlinearity.
 - Measured fibers: the OM3/OM4/OM5 presets are minimum-spec fibers calibrated at 850 nm. Away from 850 nm they are optimistic (V18: OM4 bandwidth +24 % at 918 nm against the TIA worst case), so WDM results at 880–940 nm are too.
 - Comparison with measured waveforms; V20 uses a published TDECQ value with unknown RIN. **If you have measured eye diagrams, SER or TDECQ of a multimode link, please open an issue** – that is the most useful contribution right now.
 
-Lightstone is *compared with* IEEE 802.3 and TIA material; it is not certified or endorsed by them. Known limits are listed in [`docs/validation.md`](docs/validation.md), Section 7, and in each component's model document.
+Lightstone is *compared with* IEEE 802.3 and TIA material; it is not certified or endorsed by them. Known limits are listed in [`docs/validation.md`](docs/validation.md), Section 9, and in each component's model document.
 
 ## Roadmap
 
 Planned, in this order; the order may change with feedback, and there are no dates:
 
 1. **Measured fibers:** import of measured or worst-case DMD data, which closes the gap away from 850 nm.
-2. **Single-mode IM/DD:** single-mode fiber with chromatic dispersion, DFB and EML lasers with chirp, CWDM4 at 1310 nm.
+2. **Single-mode IM/DD:** started: EML with chirp and G.652 fiber with chromatic dispersion, small-signal and field-level models (400GBASE-FR4 lane example, V22, V23). Next: directly modulated DFB, CWDM4 with four lanes, comparison with measurements.
 3. **Optical amplifiers:** EDFA, ASE noise, OSNR.
 4. **Coherent links:** dual-polarization transmitters and receivers, including polarization multiplexing, with DSP.
 5. **Fiber nonlinearity:** Kerr effects with the split-step method.

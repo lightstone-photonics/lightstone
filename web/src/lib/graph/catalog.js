@@ -4,8 +4,8 @@ import { CH_COLORS } from '../colormap.js';
 
 export const GROUPS = [
   { name: 'Sources', kinds: ['prbs13q'] },
-  { name: 'Transmitter', kinds: ['driver', 'vcsel'] },
-  { name: 'Fiber', kinds: ['mmf', 'custom_fiber'] },
+  { name: 'Transmitter', kinds: ['driver', 'vcsel', 'eml'] },
+  { name: 'Fiber', kinds: ['mmf', 'smf', 'custom_fiber'] },
   { name: 'Optical', kinds: ['connector', 'attenuator', 'splitter', 'combiner', 'probe'] },
   { name: 'WDM', kinds: ['wdm_mux', 'wdm_demux', 'bandpass_filter'] },
   { name: 'Receiver', kinds: ['pin', 'tia', 'bessel_thomson', 'ffe', 'receiver_output'] },
@@ -17,8 +17,10 @@ export const LABEL = {
   prbs13q: 'PRBS pattern',
   driver: 'Driver',
   vcsel: 'VCSEL',
+  eml: 'EML (1310 nm laser)',
   connector: 'Connector',
   mmf: 'Multimode fiber',
+  smf: 'Single-mode fiber',
   custom_fiber: 'Custom fiber',
   attenuator: 'Attenuator',
   splitter: 'Splitter',
@@ -43,14 +45,14 @@ export const LABEL = {
 
 /** Shorter names in the palette, where the group heading already says what they are. */
 export const PALETTE_LABEL = {
-  mmf: 'Multimode', custom_fiber: 'Custom', wdm_mux: 'Multiplexer', wdm_demux: 'Demultiplexer', bandpass_filter: 'Bandpass filter',
+  mmf: 'Multimode', smf: 'Single-mode', custom_fiber: 'Custom', eml: 'EML', wdm_mux: 'Multiplexer', wdm_demux: 'Demultiplexer', bandpass_filter: 'Bandpass filter',
   optical_spectrum_analyzer: 'Optical spectrum', electrical_spectrum_analyzer: 'Electrical spectrum',
   rust_example: 'Rust example (gain & delay)',
 };
 
 /** Short id prefix for new nodes. */
 export const PREFIX = {
-  prbs13q: 'src', driver: 'drv', vcsel: 'vcsel', connector: 'con', mmf: 'fib', custom_fiber: 'fib', attenuator: 'att',
+  prbs13q: 'src', driver: 'drv', vcsel: 'vcsel', eml: 'eml', connector: 'con', mmf: 'fib', smf: 'fib', custom_fiber: 'fib', attenuator: 'att',
   splitter: 'spl', combiner: 'cmb', probe: 'prb', pin: 'pin', tia: 'tia', bessel_thomson: 'rxf',
   ffe: 'ffe', receiver_output: 'rx', pam4_analyzer: 'ana', eye_diagram: 'eye', tdecq: 'tq', power_meter: 'pm',
   bandpass_filter: 'bpf', wdm_mux: 'mux', wdm_demux: 'dmx', optical_spectrum_analyzer: 'osa', electrical_spectrum_analyzer: 'esa',
@@ -59,7 +61,7 @@ export const PREFIX = {
 
 /** Model document (docs/model/<id>.md) of each kind: one doc per component (docs/architecture.md, 5.1). */
 export const DOC = {
-  prbs13q: 'prbs-pattern', driver: 'driver', vcsel: 'vcsel', connector: 'connector', mmf: 'mmf', custom_fiber: 'custom-fiber',
+  prbs13q: 'prbs-pattern', driver: 'driver', vcsel: 'vcsel', eml: 'eml', connector: 'connector', mmf: 'mmf', smf: 'smf', custom_fiber: 'custom-fiber',
   attenuator: 'attenuator', splitter: 'splitter', combiner: 'combiner', probe: 'probe', power_meter: 'power-meter',
   pin: 'pin', tia: 'tia', bessel_thomson: 'bessel-thomson', ffe: 'ffe', receiver_output: 'receiver-output',
   pam4_analyzer: 'pam4-analysis', eye_diagram: 'eye-diagram', tdecq: 'tdecq',
@@ -111,6 +113,23 @@ export const SPECS = {
     s('vcsel.wavelength', 'Wavelength', 'nm', 840, 950, 1, 0, 1e-9),
     s('beam_radius', 'VCSEL mode waist w', 'µm', 2, 10, 0.1, 1, 1e-6),
   ],
+  eml: [
+    s('p_avg_dbm', 'Average power', 'dBm', -8, 6, 0.1, 1),
+    s('er_db', 'Extinction ratio', 'dB', 3, 10, 0.1, 1),
+    s('eml.bandwidth', 'Modulator bandwidth', 'GHz', 15, 80, 0.5, 1, 1e9),
+    s('eml.chirp_alpha', 'Chirp α', '', -2, 3, 0.05, 2),
+    s('eml.rin_db_hz', 'RIN', 'dB/Hz', -160, -130, 1, 0),
+    s('eml.wavelength', 'Wavelength', 'nm', 1260, 1360, 0.5, 1, 1e-9),
+    s('eml.linewidth', 'Linewidth', 'MHz', 0, 20, 0.1, 1, 1e6),
+    s('beam_radius', 'Beam waist w', 'µm', 2, 8, 0.1, 1, 1e-6),
+  ],
+  smf: [
+    s('length', 'Span length', 'km', 0, 40, 0.01, 2, 1e3),
+    s('attenuation_db_per_km', 'Attenuation', 'dB/km', 0, 1, 0.01, 2),
+    s('extra_loss_db', 'Extra loss', 'dB', 0, 10, 0.1, 1),
+    s('dispersion.zero_dispersion_wavelength', 'Zero-dispersion λ₀', 'nm', 1290, 1330, 0.5, 1, 1e-9),
+    s('dispersion.dispersion_slope', 'Dispersion slope S₀', 'ps/(nm²·km)', 0.07, 0.1, 0.001, 3, 1e3),
+  ],
   connector: [
     s('offset', 'Radial offset', 'µm', 0, 25, 0.25, 2, 1e-6),
     s('tilt', 'Tilt', 'mrad', 0, 150, 1, 0, 1e-3),
@@ -135,7 +154,10 @@ export const SPECS = {
     s('tap_ratio', 'Tap ratio (realistic)', '', 0, 0.5, 0.01, 2),
     s('insertion_loss_db', 'Insertion loss (realistic)', 'dB', 0, 2, 0.05, 2),
   ],
-  pin: [s('responsivity', 'Responsivity', 'A/W', 0.3, 0.65, 0.01, 2)],
+  pin: [
+    s('responsivity', 'Responsivity', 'A/W', 0.3, 1.0, 0.01, 2),
+    s('responsivity_wavelength', 'at wavelength', 'nm', 800, 1600, 1, 0, 1e-9, 850e-9),
+  ],
   tia: [
     s('transimpedance', 'Transimpedance Z', 'Ω', 200, 3000, 10, 0),
     s('noise_density', 'Noise density', 'pA/√Hz', 5, 200, 0.5, 1, 1e-12),
@@ -144,7 +166,7 @@ export const SPECS = {
   ffe: [s('n_taps', 'Taps', '', 1, 15, 1, 0)],
   eye_diagram: [],
   bandpass_filter: [
-    s('center', 'Centre wavelength', 'nm', 820, 980, 0.5, 1, 1e-9),
+    s('center', 'Centre wavelength', 'nm', 820, 1360, 0.5, 1, 1e-9),
     s('width', 'Width (−3 dB)', 'nm', 1, 60, 0.5, 1, 1e-9),
     s('order', 'Edge steepness (order)', '', 1, 8, 1, 0),
     s('insertion_loss_db', 'Insertion loss', 'dB', 0, 5, 0.05, 2),
@@ -157,8 +179,8 @@ export const SPECS = {
     s('isolation_db', 'Isolation (crosstalk floor)', 'dB', 5, 60, 0.5, 1),
   ],
   optical_spectrum_analyzer: [
-    s('start', 'Start', 'nm', 780, 1000, 1, 0, 1e-9),
-    s('stop', 'Stop', 'nm', 800, 1100, 1, 0, 1e-9),
+    s('start', 'Start', 'nm', 780, 1400, 1, 0, 1e-9),
+    s('stop', 'Stop', 'nm', 800, 1400, 1, 0, 1e-9),
     s('rbw', 'Resolution bandwidth', 'nm', 0.02, 2, 0.01, 2, 1e-9),
   ],
   electrical_spectrum_analyzer: [
@@ -186,6 +208,7 @@ export function isFiberPhysics(path, value) {
 /** Boolean switches per kind. */
 export const SWITCHES = {
   vcsel: [['rin_enabled', 'RIN noise']],
+  eml: [['rin_enabled', 'RIN noise']],
   probe: [['realistic', 'Realistic tap (ratio and insertion loss)']],
   pin: [['shot_noise', 'Shot noise']],
   tia: [['thermal_noise', 'Thermal noise']],
@@ -403,6 +426,15 @@ export function badge(kind, params, r) {
       return (params.levels ?? 4) === 2 ? 'NRZ (PRBS13)' : params.pattern === 'ssprq' ? 'PAM-4 (SSPRQ, unverified)' : params.pattern === 'prbs15q' ? 'PAM-4 (PRBS15Q)' : 'PAM-4 (PRBS13Q)';
     case 'mmf':
       return `${fmt(params.length ?? 100, 0)} m · ${(params.type ?? 'om4').toUpperCase()}${r?.emb_length ? ` · EMB ${mhzkm(r.emb_length)}` : ''}`;
+    case 'smf': {
+      const d = params.dispersion;
+      const disp = !d ? 'D from fiber' : `λ₀ ${fmt(d.zero_dispersion_wavelength * 1e9, 0)} nm`;
+      return `${fmt((params.length ?? 2000) / 1e3, 2)} km · G.652 · ${disp}`;
+    }
+    case 'eml':
+      return r
+        ? `${dbm(r.average_power)} · ${fmt(r.vcsel_bandwidth / 1e9, 0)} GHz · α ${fmt(params.eml?.chirp_alpha ?? 0, 2)}`
+        : `${fmt(params.p_avg_dbm ?? 1, 1)} dBm · ${nm(params.eml?.wavelength ?? 1310e-9, 0)}`;
     case 'custom_fiber':
       return `${fmt(params.length, 0)} m · custom${r?.emb_length ? ` · EMB ${mhzkm(r.emb_length)}` : ''}`;
     case 'connector':
@@ -472,13 +504,14 @@ export function liveValues(kind, r) {
       return [
         [`Levels P₀…P${'₀₁₂₃'[r.levels.length - 1] ?? r.levels.length - 1}`, r.levels.map((x) => (x * 1e3).toFixed(3)).join(', ') + ' mW'],
         ['Average power', dbm(r.average_power)],
-        ['VCSEL −3 dB bandwidth', `${fmt(r.vcsel_bandwidth / 1e9, 1)} GHz`],
+        ['Source −3 dB bandwidth', `${fmt(r.vcsel_bandwidth / 1e9, 1)} GHz`],
       ];
     case 'fiber_span':
       return [
         ['Guided LP modes', String(r.modes)],
         ['V-number', fmt(r.v_number, 2)],
-        ...(r.emb_length ? [['Modal bandwidth, this launch', mhzkm(r.emb_length)], ['OFL bandwidth', mhzkm(r.ofl_bandwidth_length)], ['Guided fraction', fmt(r.guided_fraction, 4)]] : []),
+        ...(r.emb_length ? [['Modal bandwidth, this launch', mhzkm(r.emb_length)], ['OFL bandwidth', mhzkm(r.ofl_bandwidth_length)], ['Guided fraction', fmt(r.guided_fraction, 4)]]
+          : r.guided_fraction != null ? [['Coupled into the fiber', `${fmt(100 * r.guided_fraction, 1)} %`]] : []),
       ];
     case 'detection':
       return [
@@ -543,8 +576,8 @@ export function liveValues(kind, r) {
 /** Zones of the system view, used to suggest frames: zone of each kind. */
 export const ZONES = ['Transmitter', 'Channel', 'Receiver front end', 'Data recovery'];
 export const ZONE_OF = {
-  prbs13q: 'Transmitter', driver: 'Transmitter', vcsel: 'Transmitter',
-  connector: 'Channel', mmf: 'Channel', custom_fiber: 'Channel', attenuator: 'Channel', splitter: 'Channel', combiner: 'Channel', probe: 'Channel', power_meter: 'Channel',
+  prbs13q: 'Transmitter', driver: 'Transmitter', vcsel: 'Transmitter', eml: 'Transmitter',
+  connector: 'Channel', mmf: 'Channel', smf: 'Channel', custom_fiber: 'Channel', attenuator: 'Channel', splitter: 'Channel', combiner: 'Channel', probe: 'Channel', power_meter: 'Channel',
   pin: 'Receiver front end', tia: 'Receiver front end', bessel_thomson: 'Receiver front end',
   ffe: 'Data recovery', receiver_output: 'Data recovery', pam4_analyzer: 'Data recovery', eye_diagram: 'Data recovery', tdecq: 'Data recovery',
   bandpass_filter: 'Channel', wdm_mux: 'Channel', wdm_demux: 'Channel', optical_spectrum_analyzer: 'Channel', electrical_spectrum_analyzer: 'Data recovery',

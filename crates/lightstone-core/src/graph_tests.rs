@@ -349,7 +349,7 @@ fn materialize_matches_lazy() {
     let Some(Signal::Optical(w)) = e.output("fib", "out") else {
         panic!()
     };
-    let m = w.forward.contributions[0].materialize(&grid, &sp);
+    let m = w.forward.contributions[0].materialize(&grid, &sp, w.forward.level);
     let mut sum = vec![0.0; grid.n()];
     for b in &m.mode_bins {
         sum.iter_mut().zip(b).for_each(|(s, x)| *s += x);
@@ -1445,5 +1445,235 @@ mod ssprq_source {
             "{err}"
         );
         assert!(lane_with("ssprq-typo", crate::signal::PATTERN_PERIOD).is_err());
+    }
+}
+
+// Single-mode IM/DD (docs/model/eml.md, smf.md; validation V22)
+mod single_mode {
+    use super::*;
+    use crate::config::DispersionSpec;
+    use crate::units::C0;
+    use num_complex::Complex64;
+    use std::f64::consts::PI;
+
+    /// EML → SMF → PIN → receiver output.
+    fn link(eml: serde_json::Value, smf: serde_json::Value) -> GraphEngine {
+        link_at(eml, smf, Level::Power)
+    }
+
+    fn link_at(eml: serde_json::Value, smf: serde_json::Value, level: Level) -> GraphEngine {
+        let mut g = GraphConfig::default();
+        g.settings.sps = 8;
+        g.settings.level = level;
+        g.node("src", "prbs13q", json!({}))
+            .node("drv", "driver", json!({}))
+            .node("eml", "eml", eml)
+            .node("fib", "smf", smf)
+            .node(
+                "pin",
+                "pin",
+                json!({ "responsivity": 0.8, "responsivity_wavelength": 1310e-9 }),
+            )
+            .node("rx", "receiver_output", json!({}))
+            .wire("src.out", "drv.in")
+            .wire("drv.out", "eml.in")
+            .wire("eml.out", "fib.in")
+            .wire("fib.out", "pin.in")
+            .wire("pin.out", "rx.in");
+        let mut e = GraphEngine::new(g);
+        e.run().expect("single-mode link runs");
+        e
+    }
+
+    /// V22a: the IEEE 802.3 dispersion formula with the worst-case fibers reproduces the
+    /// published limits: 400GBASE-FR4, 2 km, 1264.5 … 1337.5 nm: −11.7 / +6.6 ps/nm
+    /// (802.3cu, S₀ = 0.092); and the 10 km CWDM / 800 GHz table of stassar_cu_adhoc_041719
+    /// (S₀ = 0.093).
+    #[test]
+    fn v22a_ieee_dispersion_limits() {
+        let ps_nm = |d: DispersionSpec, lam: f64, km: f64| d.at(lam) * km * 1e3 * 1e3; // s/m² · m → ps/nm
+        let (lo, hi) = (DispersionSpec::IEEE_MIN, DispersionSpec::IEEE_MAX);
+        assert!((ps_nm(lo, 1264.5e-9, 2.0) - -11.7).abs() < 0.05);
+        assert!((ps_nm(hi, 1337.5e-9, 2.0) - 6.6).abs() < 0.05);
+        let s093 = |l0: f64| DispersionSpec {
+            zero_dispersion_wavelength: l0,
+            dispersion_slope: 93.0,
+        };
+        // Short wavelengths with the most negative fiber (λ₀ = 1324 nm), long ones with the most
+        // positive (λ₀ = 1300 nm), as in the table.
+        for (lam, l0, want) in [
+            (1264.5e-9, 1324e-9, -59.4),
+            (1277.5e-9, 1324e-9, -45.7),
+            (1324.5e-9, 1300e-9, 22.2),
+            (1337.5e-9, 1300e-9, 33.4),
+            (1294.53e-9, 1324e-9, -28.4),
+            (1296.59e-9, 1324e-9, -26.3),
+            (1308.09e-9, 1300e-9, 7.5),
+            (1310.19e-9, 1300e-9, 9.4),
+        ] {
+            let got = ps_nm(s093(l0), lam, 10.0);
+            assert!(
+                (got - want).abs() < 0.06,
+                "{lam:e} λ0 {l0:e}: {got:.2} vs {want}"
+            );
+        }
+    }
+
+    /// The preset's own (mode-solver) dispersion is that of a G.652 fiber: λ₀ in 1300 … 1324 nm
+    /// and S₀ below 0.092 ps/(nm²·km); single mode across the O-band.
+    #[test]
+    fn smf_preset_is_g652() {
+        let f = crate::config::SmfType::G652.config();
+        let d = |lam: f64| {
+            let set = crate::modes::solve(&crate::modes::SolverParams::from_fiber(&f, lam));
+            assert_eq!(
+                set.modes.iter().filter(|m| m.l == 0).count(),
+                1,
+                "one LP0m mode at {lam:e}"
+            );
+            set.modes[0].chromatic_slope
+        };
+        let (d1, d2) = (d(1300e-9), d(1324e-9));
+        // Zero crossing by linear interpolation; slope from the two points.
+        let l0 = 1300e-9 - d1 * (24e-9) / (d2 - d1);
+        let s0 = (d2 - d1) / 24e-9; // s/m³
+        assert!((1300e-9..=1324e-9).contains(&l0), "λ0 = {l0:e}");
+        assert!(s0 > 60.0 && s0 <= 92.0, "S0 = {s0} s/m³");
+    }
+
+    /// V22b: the detected power of EML → SMF is T·(cos θ − α sin θ)·G × the emitted power,
+    /// θ = π λ² f² D L / c, for α = 0, ±1, 2 and both signs of D (exact, up to rounding). G is
+    /// the laser-linewidth broadening exp(−2π²f²σ²), σ = |D L|·Δλ_rms (< 10⁻⁶ here).
+    #[test]
+    fn v22b_chirp_dispersion_transfer() {
+        for (alpha, disp) in [
+            (0.0, DispersionSpec::IEEE_MIN),
+            (1.0, DispersionSpec::IEEE_MIN),
+            (-1.0, DispersionSpec::IEEE_MAX),
+            (2.0, DispersionSpec::IEEE_MAX),
+        ] {
+            let lam = 1271e-9;
+            let len = 10e3;
+            let e = link(
+                json!({ "rin_enabled": false, "eml": { "wavelength": lam, "chirp_alpha": alpha } }),
+                json!({ "length": len, "dispersion": disp }),
+            );
+            let grid = e.grid();
+            let Some(Signal::Optical(w)) = e.output("fib", "out") else {
+                panic!()
+            };
+            let c = &w.forward.contributions[0];
+            let h = c.transfer(None, &grid);
+            let t = c.transmission();
+            let dl = disp.at(lam) * len;
+            let (n, fs) = (grid.n(), grid.fs());
+            let sigma = dl.abs() * c.source.spectral_width_rms;
+            let mut worst: f64 = 0.0;
+            for (k, hk) in h.iter().enumerate() {
+                let f = crate::dsp::freq(k, n, fs);
+                let th = PI * lam * lam * f * f * dl / C0;
+                let g = (-2.0 * PI * PI * f * f * sigma * sigma).exp();
+                assert!(1.0 - g < 1e-6);
+                let want = Complex64::new(t * g * (th.cos() - alpha * th.sin()), 0.0);
+                worst = worst.max((hk - want).norm() / t);
+            }
+            assert!(worst < 1e-12, "α {alpha}: {worst:e}");
+            // First notch in closed form: θ = π/2 − arctan α for D > 0, and
+            // |θ| = π/2 + arctan α for D < 0.
+            let th1 = if dl > 0.0 {
+                PI / 2.0 - alpha.atan()
+            } else {
+                PI / 2.0 + alpha.atan()
+            };
+            let f1 = (th1 * C0 / (PI * lam * lam * dl.abs())).sqrt();
+            let th = PI * lam * lam * f1 * f1 * dl / C0;
+            assert!((th.cos() - alpha * th.sin()).abs() < 1e-12);
+        }
+    }
+
+    /// Without fiber dispersion (D·L = 0) the EML link is the back-to-back link: the
+    /// transfer is the plain power transmission, and a VCSEL source is unaffected by the
+    /// chirp path.
+    #[test]
+    fn no_dispersion_no_chirp_effect() {
+        let zero = DispersionSpec {
+            zero_dispersion_wavelength: 1310e-9,
+            dispersion_slope: 92.0,
+        };
+        let e = link(
+            json!({ "rin_enabled": false, "eml": { "chirp_alpha": 3.0 } }),
+            json!({ "length": 2000.0, "dispersion": zero }),
+        );
+        let grid = e.grid();
+        let Some(Signal::Optical(w)) = e.output("fib", "out") else {
+            panic!()
+        };
+        let c = &w.forward.contributions[0];
+        let h = c.transfer(None, &grid);
+        let t = c.transmission();
+        assert!(h
+            .iter()
+            .all(|x| (x - Complex64::new(t, 0.0)).norm() < 1e-12 * t));
+        // 2 km at 0.4 dB/km, coupling of the 4.6 µm beam to LP01 ≈ 99 %.
+        assert!((t / (db_to_lin(-0.8)) - 1.0).abs() < 0.02, "T = {t}");
+        let Some(Report::Transmitter { tx }) = e.report("eml") else {
+            panic!()
+        };
+        assert!(
+            (tx.vcsel_bandwidth / 40e9 - 1.0).abs() < 1e-3,
+            "Butterworth −3 dB at 40 GHz"
+        );
+    }
+
+    /// Noiseless detected power spectrum at the PIN (A/W-weighted current / R).
+    fn detected(e: &GraphEngine) -> Vec<Complex64> {
+        let Some(Signal::Electrical(x)) = e.output("pin", "out") else {
+            panic!()
+        };
+        x.spectrum_unscaled().to_vec()
+    }
+
+    /// V23a: the field model (`Field` level) and the small-signal model (`Power`) agree in the
+    /// small-signal limit; their difference shrinks ∝ the modulation depth; the mean power is
+    /// the same (dispersion is lossless); without chirp and dispersion they are identical.
+    #[test]
+    fn v23a_field_matches_small_signal_limit() {
+        let lam = 1271e-9;
+        let disp = json!({ "length": 10e3, "dispersion": DispersionSpec::IEEE_MIN });
+        let err = |er: f64, alpha: f64| {
+            let eml = json!({ "rin_enabled": false, "er_db": er, "eml": { "wavelength": lam, "chirp_alpha": alpha } });
+            let a = detected(&link_at(eml.clone(), disp.clone(), Level::Power));
+            let b = detected(&link_at(eml, disp.clone(), Level::Field));
+            assert!(
+                (a[0].re / b[0].re - 1.0).abs() < 1e-9,
+                "mean power {} vs {}",
+                a[0].re,
+                b[0].re
+            );
+            // AC difference relative to the AC content.
+            let num: f64 = a
+                .iter()
+                .zip(&b)
+                .skip(1)
+                .map(|(x, y)| (x - y).norm_sqr())
+                .sum();
+            let den: f64 = a.iter().skip(1).map(|x| x.norm_sqr()).sum();
+            (num / den).sqrt()
+        };
+        for alpha in [0.0, 1.0, -1.0] {
+            let (e1, e2) = (err(0.4, alpha), err(0.1, alpha));
+            assert!(e1 < 0.05, "α {alpha}: {e1}");
+            // Modulation depth m ∝ ER − 1: 4× smaller ER (in dB) → ≈ 4× smaller error.
+            assert!(e2 < 0.35 * e1, "α {alpha}: {e1:e} → {e2:e}");
+        }
+        // No dispersion: both levels give the same detected power.
+        let zero = json!({ "length": 2000.0, "dispersion": { "zero_dispersion_wavelength": lam, "dispersion_slope": 92.0 } });
+        let eml = json!({ "rin_enabled": false, "eml": { "wavelength": lam, "chirp_alpha": 2.0 } });
+        let a = detected(&link_at(eml.clone(), zero.clone(), Level::Power));
+        let b = detected(&link_at(eml, zero, Level::Field));
+        assert!(a
+            .iter()
+            .zip(&b)
+            .all(|(x, y)| (x - y).norm() <= 1e-12 * a[0].norm()));
     }
 }

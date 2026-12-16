@@ -13,7 +13,7 @@
   url: https://standards.ieee.org/ieee/802.3/10422/
   access: free
   checked: 2026-11-11
-  used_by: [bessel-thomson, driver, eye-diagram, ffe, pam4-analysis, pin, prbs-pattern, tdecq, vcsel]
+  used_by: [bessel-thomson, driver, eml, eye-diagram, ffe, pam4-analysis, pin, prbs-pattern, smf, tdecq, vcsel]
   note: "IEEE 802.3-2022 catalog page. Available at no cost through the IEEE GET Program (registration)."
 
 - id: ieee-10g-link-model
@@ -258,3 +258,39 @@
   access: paywalled
   used_by: [custom-fiber, mmf]
   note: "Cabled attenuation limits used here: OM5 3.0 dB/km at 850 nm, 2.3 dB/km at 953 nm, 1.5 dB/km at 1300 nm (as quoted by Fluke Networks' fiber knowledge base)."
+
+- id: ieee-802.3cu-smf-dispersion
+  title: "P. Anslow, P. Stassar, 'TDECQ and dispersion penalty for 400GBASE-LR4', IEEE P802.3cu, May 2019 (with the 802.3 SMF dispersion table of stassar_cu_adhoc_041719); IEEE P802.3cu D1.0 comment responses #1, #2 (S0 0.092, FR4 dispersion −11.7 / +6.6 ps/nm)"
+  type: contribution
+  url: https://www.ieee802.org/3/cu/public/May19/anslow_3cu_02a_0519.pdf
+  access: free
+  checked: 2026-12-16
+  used_by: [eml, smf]
+  note: "Worst-case SMF dispersion values (λ0 1300–1324 nm) for CWDM and LAN-WDM grids, measured TDECQ and TDECQ − SECQ vs. dispersion; reference of validation V22a."
+
+- id: parsons-dispersion-2022
+  title: "E. Parsons, 'Statistical approach to chromatic dispersion', IEEE P802.3df, Nov. 2022"
+  type: contribution
+  url: https://www.ieee802.org/3/df/public/22_11/parsons_3df_01a_2211.pdf
+  access: free
+  checked: 2026-12-16
+  used_by: [smf]
+  note: "The 802.3 dispersion formula and the distribution of λ0 and S0 of 250 000 fibers (λ0 1313.4 ± 2.6 nm, S0 ≈ 0.086 ps/(nm²·km))."
+
+- id: devaux-chirp-1993
+  title: "F. Devaux, Y. Sorel, J. F. Kerdiles, 'Simple measurement of fiber dispersion and of chirp parameter of intensity modulated light emitter', J. Lightwave Technol. 11(12), 1993"
+  type: paper
+  url: null
+  access: paywalled
+  checked: 2026-12-16
+  used_by: [eml, smf]
+  note: "Small-signal fiber response of a chirped intensity-modulated source, |H| ∝ |cos(θ + arctan α)|."
+
+- id: wedding-transfer-1994
+  title: "B. Wedding, 'Analysis of fibre transfer function and determination of receiver frequency response for dispersion supported transmission', Electronics Letters 30(1), 1994"
+  type: paper
+  url: null
+  access: paywalled
+  checked: 2026-12-16
+  used_by: [eml, smf]
+  note: "Small-signal transfer function H(f) = cos θ − α sin θ of a dispersive fiber for a chirped transmitter."

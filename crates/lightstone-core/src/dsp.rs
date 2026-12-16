@@ -45,6 +45,20 @@ impl Spectral {
         buf
     }
 
+    /// FFT of a complex signal, in place.
+    pub fn forward_complex(&self, x: &mut [Complex64]) {
+        assert_eq!(x.len(), self.n);
+        self.fwd.process(x);
+    }
+
+    /// Inverse FFT of a complex spectrum, in place, normalized by 1/N.
+    pub fn inverse_complex(&self, x: &mut [Complex64]) {
+        assert_eq!(x.len(), self.n);
+        self.inv.process(x);
+        let s = 1.0 / self.n as f64;
+        x.iter_mut().for_each(|c| *c *= s);
+    }
+
     /// Inverse FFT, returning the real part (normalized by 1/N).
     pub fn inverse_real(&self, mut spec: Vec<Complex64>) -> Vec<f64> {
         assert_eq!(spec.len(), self.n);

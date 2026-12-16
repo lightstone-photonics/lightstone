@@ -198,6 +198,7 @@ mod tests {
                     weight: 0.6,
                     delay: -3.3e-12,
                     sigma: 2e-12,
+                    dl: 0.0,
                 },
                 ChannelTerm {
                     l: 1,
@@ -205,6 +206,7 @@ mod tests {
                     weight: 0.3,
                     delay: 7.1e-12,
                     sigma: 0.0,
+                    dl: 0.0,
                 },
             ],
             mean_delay: 0.0,
@@ -235,6 +237,7 @@ mod tests {
                     weight: 0.5,
                     delay: -0.5 * dt_per_m * l,
                     sigma: 0.0,
+                    dl: 0.0,
                 },
                 ChannelTerm {
                     l: 1,
@@ -242,6 +245,7 @@ mod tests {
                     weight: 0.5,
                     delay: 0.5 * dt_per_m * l,
                     sigma: 0.0,
+                    dl: 0.0,
                 },
             ],
             mean_delay: 0.0,

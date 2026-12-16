@@ -864,6 +864,27 @@ await p4.screenshot({ path: `${process.env.SCREENSHOT ?? 'graph'}-v20-example.pn
 await p4.goto('http://localhost:4175/?example=pam4-100m-om4');
 await p4.waitForFunction(() => /Opened the example “100G SR lane/.test(document.querySelector('.message')?.textContent ?? ''), null, { timeout: 60000 });
 check(true, 'the old id pam4-100m-om4 opens the 100G SR lane');
+// Single-mode: the 400GBASE-FR4 lane (EML at 1271 nm, 2 km G.652 at the 802.3 worst case).
+await p4.goto('http://localhost:4175/?example=400g-fr4-lane');
+await p4.waitForFunction(() => /Opened the example “400GBASE-FR4/.test(document.querySelector('.message')?.textContent ?? '')
+  && document.querySelector('.svelte-flow__node[data-id="tq"] .lcd .value'), null, { timeout: 60000 });
+// Wait for the run of this graph (the EML badge shows its bandwidth only with a result).
+await p4.waitForFunction(() => /GHz/.test(document.querySelector('.svelte-flow__node[data-id="eml"] .badge')?.textContent ?? ''), null, { timeout: 60000 });
+await p4.waitForTimeout(500);
+const fib = (await p4.locator('.svelte-flow__node[data-id="el1"] .badge').first().textContent()).trim();
+const fr4tq = (await p4.locator('.svelte-flow__node[data-id="tq"] .lcd .value').first().textContent()).trim();
+const emlBadge = (await p4.locator('.svelte-flow__node[data-id="eml"] .badge').first().textContent()).trim();
+check(/^2\.00 km · G\.652 · λ₀ 1324 nm$/.test(fib) && fr4tq === '0.78' && /40 GHz · α 0\.00/.test(emlBadge),
+  `?example=400g-fr4-lane: fiber “${fib}”, EML “${emlBadge}”, TDECQ ${fr4tq} dB as in Python`);
+await p4.locator('.svelte-flow__node[data-id="eml"]').click();
+await p4.waitForSelector('.inspector input[id$="-eml-chirp_alpha"]', { timeout: 10000 }).catch(() => null);
+const beforeA = Number(await p4.getAttribute('.canvas .status', 'data-runs'));
+await p4.$eval('.inspector input[id$="-eml-chirp_alpha"]', (el) => { el.value = '1'; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); });
+await p4.waitForFunction((b) => Number(document.querySelector('.canvas .status')?.dataset.runs ?? 0) > b, beforeA, { timeout: 60000 });
+await p4.waitForTimeout(1500);
+const fr4tq1 = Number((await p4.locator('.svelte-flow__node[data-id="tq"] .lcd .value').first().textContent()).trim());
+check(fr4tq1 < 0.6, `chirp α = +1 at negative dispersion lowers TDECQ (pulse compression): ${fr4tq} → ${fr4tq1} dB`);
+await p4.screenshot({ path: `${process.env.SCREENSHOT ?? 'graph'}-fr4.png` });
 await p4.close();
 
 console.log('errors:', errors.length ? errors : 'none');

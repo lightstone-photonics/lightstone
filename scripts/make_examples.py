@@ -24,7 +24,7 @@ def base(sps=8, baud=None, levels=4, ffe_taps=5):
     return lightstone.Graph.reference(lane_config=lane)
 
 
-def finish(g, name, example, tdecq_taps=None, notes=None):
+def finish(g, name, example, tdecq_taps=None, notes=None, layout_from=None):
     after = "ffe" if "ffe" in g.nodes() else "rxf"
     g.add("ana", "pam4_analyzer").wire(after, "ana").wire("src", "ana.ref")
     g.add("eye", "eye_diagram", width=300, height=200).wire(after, "eye").wire("src", "eye.ref")
@@ -34,6 +34,13 @@ def finish(g, name, example, tdecq_taps=None, notes=None):
     # Keep node positions and sizes arranged in the editor; only the example block is regenerated.
     path = OUT / f"{name}.json"
     old = json.loads(path.read_text()).get("layout", {}) if path.exists() else {}
+    if not old and layout_from:
+        # A new example: start from the layout of a similar one (same node ids).
+        old = {k: v for k, v in json.loads((OUT / f"{layout_from}.json").read_text())["layout"].items()
+               if k in ("positions", "sizes", "frames")}
+        for k in ("positions", "sizes"):
+            if "vcsel" in old.get(k, {}) and "eml" in g.nodes():
+                old[k]["eml"] = old[k].pop("vcsel")
     cfg["layout"] = {**{k: v for k, v in old.items() if k not in ("example", "notes")}, "example": example}
     g = lightstone.Graph(cfg).run()
     a = g.report("ana")
@@ -162,6 +169,57 @@ finish(g, "200g-lane-preview", {
                  "not to predict.",
 }, tdecq_taps=9, notes=notes_200g)
 
+
+def notes_fr4(a, t):
+    return [
+        note("note1", -12, -260, 1806, 210, f"""# 400GBASE-FR4 lane over 2 km of single-mode fiber
+
+One of the four lanes of 400GBASE-FR4 (IEEE 802.3cu): an **EML** (a DFB laser with an electro-absorption modulator) sends 53.125 GBd PAM-4 at **1271 nm**, the CWDM4 lane farthest from the fiber's zero-dispersion wavelength, over **2 km of G.652 fiber** with the 802.3 worst-case dispersion (λ₀ = 1324 nm): **{DL_FR4:.1f} ps/nm**.
+
+The laser's narrow line makes dispersion act on the optical field; together with the modulator's chirp α it shapes the received signal. The graph runs at the **field** level (⚙ Settings → Signal level): the EML's complex envelope goes through the fiber's dispersion and is detected as |E|². Here α = 0: TDECQ **{t:.2f} dB** at the fiber output, SER **{sci(a['ser'])}**. [What is validated]({DOCS}/examples.md)"""),
+        note("note2", -12, 290, 834, 170, """### Try this
+
+- **Chirp:** set the EML's chirp α to +1, then −1. Below λ₀ (negative dispersion) a positive α compresses the pulses and TDECQ drops; a negative α makes it worse.
+- **Wavelength:** 1331 nm with the fiber's dispersion set to the 802.3 worst case λ₀ = 1300 nm (positive dispersion): now the signs swap.
+- **Length:** 10 km (LR): the dispersion grows fivefold.
+- **Model:** switch ⚙ Settings → Signal level to *power* for the small-signal model; at 2 km both agree within 0.05 dB (V23)."""),
+    ]
+
+
+# 400GBASE-FR4 lane 0 (802.3cu): EML at 1271 nm over 2 km G.652 with the 802.3 worst-case dispersion.
+FR4_LAMBDA = 1271e-9
+FR4_DISP = {"zero_dispersion_wavelength": 1324e-9, "dispersion_slope": 92.0}
+DL_FR4 = FR4_DISP["dispersion_slope"] / 4 * (FR4_LAMBDA - FR4_DISP["zero_dispersion_wavelength"] ** 4 / FR4_LAMBDA ** 3) * 2000 * 1e3
+g = base()
+cfg = g.config
+cfg["settings"]["level"] = "field"  # field model for the EML (eq:smf-field), V23
+for n in cfg["nodes"]:
+    if n["id"] == "vcsel":
+        n["id"], n["kind"] = "eml", "eml"
+        n["params"] = {"p_avg_dbm": 1.0, "er_db": 5.0, "eml": {"wavelength": FR4_LAMBDA, "chirp_alpha": 0.0, "bandwidth": 40e9,
+                                                               "rin_db_hz": -145.0, "linewidth": 2e6}, "seed": n["params"]["seed"]}
+    if n["id"] == "el1":
+        n["kind"], n["params"] = "smf", {"type": "g652", "length": 2000.0, "attenuation_db_per_km": 0.4, "extra_loss_db": 0.0,
+                                         "dispersion": FR4_DISP}
+    if n["id"] == "pin":
+        n["params"].update(responsivity=0.8, responsivity_wavelength=1310e-9)
+for w in cfg["wires"]:
+    w["from"], w["to"] = (x.replace("vcsel.", "eml.") for x in (w["from"], w["to"]))
+g = lightstone.Graph(cfg)
+finish(g, "400g-fr4-lane", {
+    "label": "400GBASE-FR4 lane, 2 km SMF (802.3cu)",
+    "note": "53.125 GBd PAM-4, EML at 1271 nm, 2 km G.652 at the 802.3 worst-case dispersion; single-mode (power-level model)",
+    "describes": "One lane of 400GBASE-FR4 (IEEE 802.3cu, Clause 151): 100 Gb/s per wavelength on the CWDM4 grid "
+                 "(1271/1291/1311/1331 nm), 2 km of single-mode fiber. This is lane 0, the one with the most negative dispersion.",
+    "from_standard": ["symbol rate 53.125 GBd PAM-4", "lane wavelength 1271 nm (CWDM4)", "reach 2 km SMF",
+                      "worst-case dispersion: lambda0 1324 nm, S0 0.092 ps/(nm2 km) (-10.4 ps/nm at 1271 nm)",
+                      "TDECQ reference receiver: 4th-order Bessel-Thomson at 26.5625 GHz, 5-tap equalizer"],
+    "lightstone_defaults": ["assumed EML: 40 GHz bandwidth, chirp 0, RIN -145 dB/Hz, ER 5 dB, 1 dBm",
+                            "PIN 0.8 A/W at 1310 nm, receiver noise and 5-tap link FFE as in the reference link",
+                            "fiber 0.4 dB/km, no connector loss"],
+    "validated": "Partly: the dispersion values and the chirp-dispersion transfer are validated (V22a, V22b); TDECQ after "
+                 "fiber has not been compared with measurements yet, and the model is small-signal (docs/model/eml.md).",
+}, tdecq_taps=5, notes=notes_fr4, layout_from="100g-sr-lane")
 
 # SWDM4 (hand-made layout, examples/graphs/links/swdm4-wdm-link.json): only its notes are generated.
 path = OUT / "swdm4-wdm-link.json"

@@ -107,6 +107,36 @@ impl Default for VcselConfig {
     }
 }
 
+/// Electro-absorption modulated laser (component `eml`, docs/model/eml.md).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EmlConfig {
+    /// Center wavelength \[m\].
+    pub wavelength: f64,
+    /// −3 dB bandwidth of the modulator response (2nd-order Butterworth) \[Hz\].
+    pub bandwidth: f64,
+    /// Transient chirp (linewidth-enhancement) factor α of the modulator:
+    /// Δν(t) = α/(4π)·d ln P/dt (`eq:eml-chirp`).
+    pub chirp_alpha: f64,
+    /// Relative intensity noise \[dB/Hz\].
+    pub rin_db_hz: f64,
+    /// Laser linewidth (FWHM) \[Hz\]; enters only the optical spectrum and the coherence
+    /// descriptor.
+    pub linewidth: f64,
+}
+
+impl Default for EmlConfig {
+    fn default() -> Self {
+        Self {
+            wavelength: 1310e-9,
+            bandwidth: 40e9,
+            chirp_alpha: 0.0,
+            rin_db_hz: -145.0,
+            linewidth: 2e6,
+        }
+    }
+}
+
 /// Launch / connector geometry at the fiber input facet.
 ///
 /// The VCSEL near field is modeled as an incoherent, equal-power mixture of its lowest
@@ -220,6 +250,78 @@ pub struct FiberConfig {
     pub grid_points_per_radius: usize,
     /// Computational domain radius / core radius.
     pub domain_factor: f64,
+    /// Chromatic dispersion from the IEEE 802.3 / ITU-T formula instead of the mode solver
+    /// (`eq:smf-dispersion`); `None` = from the mode solver (all fibers before v0.3).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dispersion: Option<DispersionSpec>,
+}
+
+/// Chromatic dispersion of a single-mode fiber from its zero-dispersion wavelength λ₀ and the
+/// slope S₀ there: D(λ) = S₀/4·(λ − λ₀⁴/λ³) (IEEE 802.3, ITU-T G.652; `eq:smf-dispersion`).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DispersionSpec {
+    /// λ₀ \[m\].
+    pub zero_dispersion_wavelength: f64,
+    /// S₀ \[s/m³\] (0.092 ps/(nm²·km) = 92 s/m³).
+    pub dispersion_slope: f64,
+}
+
+impl DispersionSpec {
+    /// D(λ) \[s/m²\] (1 ps/(nm·km) = 10⁻⁶ s/m²).
+    pub fn at(&self, wavelength: f64) -> f64 {
+        let l0 = self.zero_dispersion_wavelength;
+        self.dispersion_slope / 4.0 * (wavelength - l0.powi(4) / wavelength.powi(3))
+    }
+
+    /// The IEEE 802.3 worst cases for single-mode fiber: (λ₀ = 1324 nm, most negative D),
+    /// (λ₀ = 1300 nm, most positive D), with S₀ = 0.092 ps/(nm²·km) (802.3cu).
+    pub const IEEE_MIN: DispersionSpec = DispersionSpec {
+        zero_dispersion_wavelength: 1324e-9,
+        dispersion_slope: 92.0,
+    };
+    pub const IEEE_MAX: DispersionSpec = DispersionSpec {
+        zero_dispersion_wavelength: 1300e-9,
+        dispersion_slope: 92.0,
+    };
+}
+
+/// Standard single-mode fiber types (component `smf`, docs/model/smf.md).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SmfType {
+    /// ITU-T G.652 (OS2), the standard single-mode fiber of IEEE 802.3 SMF PMDs.
+    #[default]
+    G652,
+}
+
+/// Maximum attenuation accepted by the `smf` preset \[dB/km\] (cabled OS2 ≤ 0.5 at 1310 nm;
+/// higher values belong in `extra_loss_db` or a custom fiber).
+pub const SMF_MAX_ATTENUATION_DB_PER_KM: f64 = 1.0;
+
+impl SmfType {
+    pub fn name(self) -> &'static str {
+        match self {
+            SmfType::G652 => "G.652",
+        }
+    }
+
+    /// The preset's fiber: a step-index germania-doped core (a = 4.1 µm, NA 0.115 at 850 nm),
+    /// single-mode above ≈ 1250 nm; 2 km, 0.4 dB/km at every wavelength (O-band value).
+    pub fn config(self) -> FiberConfig {
+        FiberConfig {
+            length: 2000.0,
+            core_radius: 4.1e-6,
+            na: 0.115,
+            profile: Profile::Step,
+            core_material: CoreMaterial::GermaniaDoped,
+            attenuation_db_per_km: 0.4,
+            attenuation_spectrum: AttenuationSpectrum::Flat,
+            extra_loss_db: 0.0,
+            grid_points_per_radius: 300,
+            domain_factor: 5.0,
+            dispersion: None,
+        }
+    }
 }
 
 /// Standard multimode fiber types (component `mmf`, docs/model/mmf.md).
@@ -279,6 +381,7 @@ impl MmfType {
             extra_loss_db: 0.0,
             grid_points_per_radius: 600,
             domain_factor: 2.0,
+            dispersion: None,
         }
     }
 
@@ -294,6 +397,7 @@ impl MmfType {
                 && p.attenuation_spectrum == f.attenuation_spectrum
                 && p.grid_points_per_radius == f.grid_points_per_radius
                 && p.domain_factor == f.domain_factor
+                && p.dispersion == f.dispersion
         })
     }
 }

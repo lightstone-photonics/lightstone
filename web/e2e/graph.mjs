@@ -962,6 +962,49 @@ await p4.waitForTimeout(800);
 const big = await p4.$eval('.svelte-flow__node[data-id="poi_tx"] canvas.sphere', (c) => c.width);
 check(big > 1.5 * small, `resizing the Poincaré node enlarges its sphere (${small} → ${big} px)`);
 await p4.screenshot({ path: `${process.env.SCREENSHOT ?? 'graph'}-polmux.png` });
+// Paddle polarization controller in place of the half-wave plate: with exact λ/4 · λ/2 · λ/4
+// paddles (Ø59.8 mm at 1310 nm) and paddle 2 at 4°, the λ/2 paddle rotates the light by 8° and
+// the last λ/4 paddle (at 0°) makes it elliptical with its axis at 0° and ellipticity 8°: the
+// same −17.0 dB crosstalk, but a PBS turned to any angle cannot remove it (best angle 0°);
+// turning paddle 2 back to 0° does.
+await p4.evaluate(() => {
+  const g = JSON.parse(localStorage.getItem('lightstone.graph-editor.v1'));
+  const pc = g.nodes.find((n) => n.id === 'pc');
+  pc.kind = 'polarization_controller';
+  pc.params = { loops: [3, 6, 3], angles: [0, (4 * Math.PI) / 180, 0], loop_diameter: (12 * Math.PI * 0.133 * 125e-6 * 125e-6) / 1310e-9 };
+  localStorage.setItem('lightstone.graph-editor.v1', JSON.stringify(g));
+});
+await p4.goto('http://localhost:4175/');
+await p4.waitForFunction(() => /DOP/.test(document.querySelector('.svelte-flow__node[data-id="poi_rx"] .lcd')?.textContent ?? '')
+  && /@1310/.test(document.querySelector('.svelte-flow__node[data-id="pc"]')?.textContent ?? ''), null, { timeout: 60000 });
+const pcText = (await p4.locator('.svelte-flow__node[data-id="pc"]').textContent()).replace(/\s+/g, ' ');
+check(/0 \/ 4 \/ 0°/.test(pcText) && /0\.25 · 0\.50 · 0\.25 λ @1310/.test(pcText), `paddle controller node: paddle angles and retardances (“${pcText.trim()}”)`);
+const pcXt = async () => {
+  await p4.locator('.svelte-flow__node[data-id="poi_rx"] button.open').click();
+  await p4.waitForSelector('.scope.full .panel.sweep .read', { timeout: 10000 });
+  const t = (await p4.locator('.scope.full .panel.sweep .read').textContent()).replace(/\s+/g, ' ');
+  await p4.keyboard.press('Escape');
+  await p4.waitForSelector('.scope.full', { state: 'detached', timeout: 5000 });
+  return t;
+};
+const xt4 = await pcXt();
+check(/θ = 0\.0°: port → eml1, crosstalk −17\.[01] dB/.test(xt4) && /best 0\.0° \(−17\.[01] dB\)/.test(xt4), `paddle 2 at 4°: elliptical light, crosstalk not removable at the PBS: “${xt4.trim()}”`);
+await p4.locator('.svelte-flow__node[data-id="pc"]').click();
+await p4.waitForSelector('#g-pc-angles-1', { timeout: 10000 });
+check((await p4.locator('#g-pc-angles-0, #g-pc-angles-1, #g-pc-angles-2, #g-pc-loops-1, #g-pc-loop_diameter').count()) === 5, 'paddle controller inspector: an angle and a loop slider per paddle, loop diameter');
+await p4.$eval('#g-pc-angles-1', (el) => {
+  el.value = '0';
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+});
+await p4.waitForFunction(() => /0 \/ 0 \/ 0°/.test(document.querySelector('.svelte-flow__node[data-id="pc"]')?.textContent ?? ''), null, { timeout: 30000 });
+let xt0 = '';
+for (let k = 0; k < 15 && !/crosstalk < −60 dB/.test(xt0); k++) {
+  await p4.waitForTimeout(1000);
+  xt0 = await pcXt();
+}
+check(/crosstalk < −60 dB/.test(xt0), `turning paddle 2 to 0° aligns the channels to the PBS: “${xt0.trim()}”`);
+await p4.screenshot({ path: `${process.env.SCREENSHOT ?? 'graph'}-paddles.png` });
 await p4.close();
 
 console.log('errors:', errors.length ? errors : 'none');

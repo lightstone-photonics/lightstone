@@ -301,7 +301,7 @@
   url: null
   access: paywalled
   checked: 2026-12-16
-  used_by: [polarizer, waveplate, pbs, pbc, poincare-analyzer]
+  used_by: [polarizer, waveplate, polarization-controller, pbs, pbc, poincare-analyzer]
   note: "Jones matrices of polarizers and retarders, Malus' law, Stokes parameters and the Poincaré sphere."
 
 - id: collett-polarized-light
@@ -312,3 +312,12 @@
   checked: 2026-12-16
   used_by: [polarizer, waveplate, pbs, pbc, poincare-analyzer]
   note: "Conventions for Jones and Mueller matrices and Stokes vectors."
+
+- id: lefevre-1980
+  title: "H. C. Lefèvre, 'Single-mode fibre fractional wave devices and polarisation controllers', Electronics Letters 16(20), 778–780, 1980"
+  type: paper
+  url: null
+  access: paywalled
+  checked: 2026-12-16
+  used_by: [polarization-controller]
+  note: "Bend birefringence of a coiled fiber, δ = a·ℓ·(r/R)², and the λ/4–λ/2–λ/4 three-loop controller; the same relation and example (80 µm fiber, R 0.85 cm, 663 nm) in US patent 4,389,090 (https://patents.google.com/patent/US4389090A/en)."

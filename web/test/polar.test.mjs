@@ -53,3 +53,13 @@ test('random fiber rotation without tracking: the leaked fraction is uniform on 
   for (const q of [0.1, 0.25, 0.5, 0.75, 0.9]) close(f[Math.floor(q * f.length)], q, 0.03);
   assert.deepEqual(rotationCrosstalk([H, V], [1, 1], 0, 100, 3), rotationCrosstalk([H, V], [1, 1], 0, 100, 3));
 });
+
+test('paddle controller: bend retardance as polarization.rs (Lefèvre’s example, 1/λ), badge', async () => {
+  const { paddleRetardance, badge, SPECS } = await import('../src/lib/graph/catalog.js');
+  // 80 µm fiber, 2 turns at R = 0.85 cm, 663 nm: ≈ λ/2.
+  close(paddleRetardance(2, { cladding_diameter: 80e-6, loop_diameter: 1.7e-2 }, 0.663e-6), 0.4745, 1e-3);
+  close(paddleRetardance(6, {}, 1310e-9), 0.534, 1e-3);
+  close(paddleRetardance(6, {}, 1310e-9) * 1310, paddleRetardance(6, {}, 1550e-9) * 1550, 1e-9);
+  assert.deepEqual(badge('polarization_controller', { loops: [3, 6, 3], angles: [0, Math.PI / 4, -Math.PI / 18] }, null), ['0 / 45 / -10°', '0.27 · 0.53 · 0.27 λ @1310']);
+  assert.ok(SPECS.polarization_controller.some((s) => s.path === 'angles.1'));
+});

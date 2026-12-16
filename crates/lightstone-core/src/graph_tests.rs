@@ -1866,6 +1866,81 @@ mod polarization {
         assert!(err.contains("Signal level"), "{err}");
     }
 
+    /// P5 paddle polarization controller: the bend retardance reproduces Lefèvre's example
+    /// (Ø80 µm fiber, R 0.85 cm, 663 nm: 2 turns ≈ λ/2, 1 turn ≈ λ/4); the controller is
+    /// unitary; λ/4 · λ/2 · λ/4 paddles take H to any target state (ψ, χ) with the angles
+    /// (0, (ψ + χ)/2, ψ); the retardance scales as 1/λ.
+    #[test]
+    fn p5_polarization_controller() {
+        use crate::polarization::{bend_retardance, PolarizationControllerParams};
+        let half = bend_retardance(0.133, 2.0, 80e-6, 1.7e-2, 0.663e-6);
+        assert!((half - 0.5).abs() < 0.03, "{half}");
+        assert!((bend_retardance(0.133, 1.0, 80e-6, 1.7e-2, 0.663e-6) - half / 2.0).abs() < 1e-12);
+        let p = PolarizationControllerParams::default();
+        let (r1310, r1550) = (p.retardances(1310e-9), p.retardances(1550e-9));
+        assert!(
+            (r1310[1] - 0.534).abs() < 0.002 && (r1310[0] - r1310[1] / 2.0).abs() < 1e-12,
+            "{r1310:?}"
+        );
+        assert!((r1310[1] * 1310.0 - r1550[1] * 1550.0).abs() < 1e-9);
+
+        let lambda = 1310e-9;
+        // Loop diameter for exactly 1/12 wave per loop, so 3 / 6 / 3 loops are λ/4 · λ/2 · λ/4.
+        let d_exact = 12.0 * PI * 0.133 * 125e-6 * 125e-6 / lambda;
+        let analyze = |angles: [f64; 3], loop_diameter: f64| {
+            let mut g = base("field");
+            g.node("s1", "prbs13q", json!({}))
+                .node("d1", "driver", json!({}))
+                .node("ex", "eml", json!({ "rin_enabled": false, "stokes": [1.0, 1.0, 0.0, 0.0], "eml": { "wavelength": lambda } }))
+                .node("pc", "polarization_controller", json!({ "angles": angles, "loop_diameter": loop_diameter }))
+                .node("pa", "poincare_analyzer", json!({ "symbols": 8 }))
+                .wire("s1.out", "d1.in")
+                .wire("d1.out", "ex.in")
+                .wire("ex.out", "pc.in")
+                .wire("pc.out", "pa.in");
+            let mut e = GraphEngine::new(g);
+            e.run().unwrap();
+            let r = poincare(&e, "pa");
+            let s: Vec<f64> = r["stokes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_f64().unwrap())
+                .collect();
+            (
+                s,
+                r["dop"].as_f64().unwrap(),
+                r["average_power"].as_f64().unwrap(),
+            )
+        };
+        let (_, _, p0) = analyze([0.0; 3], d_exact);
+        for (psi, chi) in [(0.3, 0.0), (-0.7, 0.2), (1.1, -0.35), (0.0, PI / 4.0)] {
+            let (s, dop, pw) = analyze([0.0, (psi + chi) / 2.0, psi], d_exact);
+            let want = [
+                (2.0 * chi).cos() * (2.0 * psi).cos(),
+                (2.0 * chi).cos() * (2.0 * psi).sin(),
+            ];
+            assert!((dop - 1.0).abs() < 1e-9 && (pw - p0).abs() < 1e-12 * p0);
+            assert!(
+                (s[0] - want[0]).abs() < 1e-9 && (s[1] - want[1]).abs() < 1e-9,
+                "{psi} {chi}: {s:?}"
+            );
+            assert!(
+                (s[2].abs() - (2.0 * chi).sin().abs()).abs() < 1e-9,
+                "{psi} {chi}: {s:?}"
+            );
+        }
+        // Default paddles (not exact waveplates) with all paddles at 0: H is an eigenstate.
+        let (s, dop, _) = analyze([0.0; 3], 0.056);
+        assert!((s[0] - 1.0).abs() < 1e-9 && (dop - 1.0).abs() < 1e-9);
+        // Parameter checks.
+        let bad = PolarizationControllerParams {
+            angles: vec![0.0; 2],
+            ..Default::default()
+        };
+        assert!(bad.check().is_err());
+    }
+
     /// P3/P4 and the sphere: equal orthogonal sources give DOP 0; a quarter-wave plate at 45°
     /// turns linear 0° into circular (s₃ = ±1); a half-wave plate at θ maps linear 0° to linear
     /// 2θ; a fiber rotation keeps power and DOP; the trajectory of two PAM-4 channels on X and

@@ -8,7 +8,7 @@ export const GROUPS = [
   { name: 'Fiber', kinds: ['mmf', 'smf', 'custom_fiber'] },
   { name: 'Optical', kinds: ['connector', 'attenuator', 'splitter', 'combiner', 'probe'] },
   { name: 'WDM', kinds: ['wdm_mux', 'wdm_demux', 'bandpass_filter'] },
-  { name: 'Polarization', kinds: ['polarizer', 'waveplate', 'pbs', 'pbc'] },
+  { name: 'Polarization', kinds: ['polarizer', 'waveplate', 'polarization_controller', 'pbs', 'pbc'] },
   { name: 'Receiver', kinds: ['pin', 'tia', 'bessel_thomson', 'ffe', 'receiver_output'] },
   { name: 'Analysis', kinds: ['pam4_analyzer', 'eye_diagram', 'tdecq', 'power_meter', 'poincare_analyzer', 'optical_spectrum_analyzer', 'electrical_spectrum_analyzer'] },
   { name: 'Custom', kinds: ['rust_example'] },
@@ -44,6 +44,7 @@ export const LABEL = {
   rust_example: 'Example (Rust): gain & delay',
   polarizer: 'Polarizer',
   waveplate: 'Waveplate',
+  polarization_controller: 'Polarization controller (paddles)',
   pbs: 'Polarization beam splitter',
   pbc: 'Polarization beam combiner',
   poincare_analyzer: 'Poincaré analyzer',
@@ -64,7 +65,7 @@ export const PREFIX = {
   ffe: 'ffe', receiver_output: 'rx', pam4_analyzer: 'ana', eye_diagram: 'eye', tdecq: 'tq', power_meter: 'pm',
   bandpass_filter: 'bpf', wdm_mux: 'mux', wdm_demux: 'dmx', optical_spectrum_analyzer: 'osa', electrical_spectrum_analyzer: 'esa',
   rust_example: 'ex',
-  polarizer: 'pol', waveplate: 'wp', pbs: 'pbs', pbc: 'pbc', poincare_analyzer: 'poi',
+  polarizer: 'pol', waveplate: 'wp', polarization_controller: 'fpc', pbs: 'pbs', pbc: 'pbc', poincare_analyzer: 'poi',
 };
 
 /** Model document (docs/model/<id>.md) of each kind: one doc per component (docs/architecture.md, 5.1). */
@@ -76,7 +77,7 @@ export const DOC = {
   bandpass_filter: 'bandpass-filter', wdm_mux: 'wdm-mux', wdm_demux: 'wdm-demux',
   optical_spectrum_analyzer: 'optical-spectrum-analyzer', electrical_spectrum_analyzer: 'electrical-spectrum-analyzer',
   rust_example: 'rust-example',
-  polarizer: 'polarizer', waveplate: 'waveplate', pbs: 'pbs', pbc: 'pbc', poincare_analyzer: 'poincare-analyzer',
+  polarizer: 'polarizer', waveplate: 'waveplate', polarization_controller: 'polarization-controller', pbs: 'pbs', pbc: 'pbc', poincare_analyzer: 'poincare-analyzer',
 };
 
 /** Signal type of a port type string ('data', 'electrical', 'electrical (current)', 'optical'). */
@@ -166,6 +167,17 @@ export const SPECS = {
     s('retardance', 'Retardance', 'waves', 0, 1, 0.01, 2, undefined, 0.5),
     s('angle', 'Slow axis', '°', -90, 90, 0.5, 1, Math.PI / 180),
   ],
+  // Paddle controller: three paddles (the editor shows three; more or fewer via JSON).
+  polarization_controller: [
+    s('angles.0', 'Paddle 1 angle', '°', -90, 90, 0.5, 1, Math.PI / 180, 0),
+    s('angles.1', 'Paddle 2 angle', '°', -90, 90, 0.5, 1, Math.PI / 180, 0),
+    s('angles.2', 'Paddle 3 angle', '°', -90, 90, 0.5, 1, Math.PI / 180, 0),
+    s('loops.0', 'Paddle 1 loops', '', 0, 12, 1, 0, undefined, 3),
+    s('loops.1', 'Paddle 2 loops', '', 0, 12, 1, 0, undefined, 6),
+    s('loops.2', 'Paddle 3 loops', '', 0, 12, 1, 0, undefined, 3),
+    s('loop_diameter', 'Loop diameter', 'mm', 10, 80, 1, 0, 1e-3, 56),
+    s('insertion_loss_db', 'Insertion loss', 'dB', 0, 3, 0.05, 2),
+  ],
   pbs: [
     s('angle', 'x axis', '°', -90, 90, 0.5, 1, Math.PI / 180),
     s('extinction_db', 'Extinction ratio', 'dB', 10, 60, 1, 0, undefined, 40),
@@ -242,6 +254,13 @@ export const SWITCHES = {
 };
 
 const fmt = (v, d = 2) => (v === null || v === undefined || !isFinite(v) ? '—' : Number(v).toFixed(d));
+
+/** Retardance in waves of one paddle of a fiber polarization controller at `lambda` [m]:
+ *  Γ = π·a·N·d²/(λ·D) (eq:pc-bend, docs/model/polarization-controller.md; as polarization.rs). */
+export function paddleRetardance(loops, params = {}, lambda = 1310e-9) {
+  const a = params.bend_coefficient ?? 0.133, d = params.cladding_diameter ?? 125e-6, D = params.loop_diameter ?? 0.056;
+  return (Math.PI * a * loops * d * d) / (lambda * D);
+}
 const exp = (v) => (v === null || v === undefined ? '—' : v === 0 ? '0' : Number(v).toExponential(1));
 const dbm = (w) => (w > 0 ? `${(10 * Math.log10(w / 1e-3)).toFixed(2)} dBm` : '—');
 const mhzkm = (v) => (v ? `${(v / 1e9).toFixed(0)} MHz·km` : '—');
@@ -497,6 +516,13 @@ export function badge(kind, params, r) {
     case 'pbs':
     case 'pbc':
       return `x at ${fmt(((params.angle ?? 0) * 180) / Math.PI, 1)}° · ER ${fmt(params.extinction_db ?? 40, 0)} dB`;
+    case 'polarization_controller': {
+      // Paddle angles, and the retardance per paddle at 1310 nm (eq:pc-bend; it scales as 1/λ).
+      const loops = params.loops ?? [3, 6, 3];
+      const ang = (params.angles ?? loops.map(() => 0)).map((a) => fmt((a * 180) / Math.PI, 0)).join(' / ');
+      const g = loops.map((n) => fmt(paddleRetardance(n, params, 1310e-9), 2)).join(' · ');
+      return [`${ang}°`, `${g} λ @1310`];
+    }
     case 'pam4_analyzer':
       return r
         ? [
@@ -624,5 +650,5 @@ export const ZONE_OF = {
   connector: 'Channel', mmf: 'Channel', smf: 'Channel', custom_fiber: 'Channel', attenuator: 'Channel', splitter: 'Channel', combiner: 'Channel', probe: 'Channel', power_meter: 'Channel',
   pin: 'Receiver front end', tia: 'Receiver front end', bessel_thomson: 'Receiver front end',
   ffe: 'Data recovery', receiver_output: 'Data recovery', pam4_analyzer: 'Data recovery', eye_diagram: 'Data recovery', tdecq: 'Data recovery',
-  bandpass_filter: 'Channel', wdm_mux: 'Channel', wdm_demux: 'Channel', polarizer: 'Channel', waveplate: 'Channel', pbs: 'Channel', pbc: 'Channel', poincare_analyzer: 'Channel', optical_spectrum_analyzer: 'Channel', electrical_spectrum_analyzer: 'Data recovery',
+  bandpass_filter: 'Channel', wdm_mux: 'Channel', wdm_demux: 'Channel', polarizer: 'Channel', waveplate: 'Channel', polarization_controller: 'Channel', pbs: 'Channel', pbc: 'Channel', poincare_analyzer: 'Channel', optical_spectrum_analyzer: 'Channel', electrical_spectrum_analyzer: 'Data recovery',
 };

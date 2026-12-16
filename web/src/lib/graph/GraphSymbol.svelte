@@ -30,6 +30,13 @@
   {:else if kind === 'waveplate'}
     <line x1="1" y1="14" x2="43" y2="14" class="o" /><rect x="19" y="3" width="6" height="22" rx="1" class="b" />
     <path d="M30,6 a8,8 0 1 1 -2,16" class="l thin" />
+  {:else if kind === 'polarization_controller'}
+    <!-- Three paddles with fiber loops on a base (fiber paddle controller). -->
+    <line x1="1" y1="20" x2="43" y2="20" class="o" /><line x1="4" y1="25" x2="40" y2="25" class="l thin" />
+    {#each [11, 22, 33] as x, i}
+      <ellipse cx={x} cy="11" rx={i === 1 ? 4.5 : 3.5} ry="8" class="b" /><circle cx={x} cy="11" r={i === 1 ? 2.6 : 2} class="o thin" />
+      <line x1={x} y1="19" x2={x} y2="25" class="l thin" />
+    {/each}
   {:else if kind === 'pbs' || kind === 'pbc'}
     <rect x="12" y="4" width="20" height="20" class="b" /><line x1="12" y1="24" x2="32" y2="4" class="l" />
     {#if kind === 'pbs'}<line x1="1" y1="14" x2="12" y2="14" class="o" /><line x1="32" y1="9" x2="43" y2="9" class="o" /><line x1="32" y1="19" x2="43" y2="19" class="o" />

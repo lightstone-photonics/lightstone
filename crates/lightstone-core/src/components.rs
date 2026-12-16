@@ -113,6 +113,9 @@ pub fn default_params(kind: &str) -> Option<serde_json::Value> {
         "waveplate" => v(serde_json::to_value(
             crate::polarization::WaveplateParams::default(),
         )),
+        "polarization_controller" => v(serde_json::to_value(
+            crate::polarization::PolarizationControllerParams::default(),
+        )),
         "poincare_analyzer" => v(serde_json::to_value(
             crate::polarization::PoincareParams::default(),
         )),
@@ -169,6 +172,11 @@ pub fn register_builtins(r: &mut Registry) {
             Ok(Box::new(Polarizer(p)))
         });
         r.register_builtin("waveplate", |p, _| Ok(Box::new(Waveplate(parse(p)?))));
+        r.register_builtin("polarization_controller", |p, _| {
+            let p: PolarizationControllerParams = parse(p)?;
+            p.check()?;
+            Ok(Box::new(PolarizationController(p)))
+        });
         r.register_builtin("pbs", |p, _| {
             let p: PolarizerParams = parse(p)?;
             p_check(&p)?;

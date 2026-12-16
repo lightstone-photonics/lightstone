@@ -7,7 +7,9 @@
 //!
 //! - polarizer at θ: J = t·R(θ)·diag(1, ε)·R(−θ), t = 10^(−IL/20), ε = 10^(−ER/20);
 //! - waveplate of retardance Γ (waves) at θ: J = R(θ)·diag(e^(−jπΓ), e^(jπΓ))·R(−θ);
-//! - PBS / PBC: the polarizer at θ (port `x`) and at θ + 90° (port `y`).
+//! - PBS / PBC: the polarizer at θ (port `x`) and at θ + 90° (port `y`);
+//! - paddle polarization controller: waveplates of bend retardance Γ = π·a·N·d²/(λ·D)
+//!   (`eq:pc-bend`) at the paddle angles.
 //!
 //! Polarization needs the `Stokes` or `Field` level; at `Power` there is no state, and the
 //! components stop with a message.
@@ -166,6 +168,119 @@ impl Component for Waveplate {
             s,
             &waveplate_jones(self.0.retardance, self.0.angle),
         )))
+    }
+}
+
+/// Retardance in waves of `loops` turns of fiber (cladding diameter `d`) on a paddle of loop
+/// diameter `big_d` at wavelength `lambda` (`eq:pc-bend`): Γ = π·a·N·d²/(λ·D), from the bend
+/// birefringence δ = a·ℓ·(r/R)² with ℓ = 2πNR (Lefèvre 1980, a ≈ 0.133 for silica).
+pub fn bend_retardance(a: f64, loops: f64, d: f64, big_d: f64, lambda: f64) -> f64 {
+    std::f64::consts::PI * a * loops * d * d / (lambda * big_d)
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PolarizationControllerParams {
+    /// Fiber turns on each paddle, in light order (0 = paddle unused).
+    pub loops: Vec<f64>,
+    /// Paddle angles \[rad\]: the slow axis (the paddle plane's normal) from x.
+    pub angles: Vec<f64>,
+    /// Loop diameter of the paddles \[m\].
+    pub loop_diameter: f64,
+    /// Cladding diameter of the fiber \[m\].
+    pub cladding_diameter: f64,
+    /// Photoelastic bend coefficient a (silica ≈ 0.133).
+    pub bend_coefficient: f64,
+    pub insertion_loss_db: f64,
+}
+
+impl Default for PolarizationControllerParams {
+    fn default() -> Self {
+        Self {
+            loops: vec![3.0, 6.0, 3.0],
+            angles: vec![0.0; 3],
+            loop_diameter: 0.056,
+            cladding_diameter: 125e-6,
+            bend_coefficient: 0.133,
+            insertion_loss_db: 0.0,
+        }
+    }
+}
+
+impl PolarizationControllerParams {
+    pub fn check(&self) -> Result<(), String> {
+        if self.loops.is_empty() || self.loops.len() > 4 || self.loops.len() != self.angles.len() {
+            return Err("A polarization controller has 1 to 4 paddles, each with a number of loops and an angle.".into());
+        }
+        if self.loops.iter().any(|&n| !(0.0..=50.0).contains(&n)) {
+            return Err("Loops per paddle must be between 0 and 50.".into());
+        }
+        if !(self.loop_diameter > 0.0
+            && self.cladding_diameter > 0.0
+            && self.bend_coefficient > 0.0)
+        {
+            return Err(
+                "Loop diameter, cladding diameter and bend coefficient must be > 0.".into(),
+            );
+        }
+        if self.insertion_loss_db < 0.0 {
+            return Err("Insertion loss must be ≥ 0 dB.".into());
+        }
+        Ok(())
+    }
+
+    /// Retardance of each paddle in waves at `lambda`.
+    pub fn retardances(&self, lambda: f64) -> Vec<f64> {
+        self.loops
+            .iter()
+            .map(|&n| {
+                bend_retardance(
+                    self.bend_coefficient,
+                    n,
+                    self.cladding_diameter,
+                    self.loop_diameter,
+                    lambda,
+                )
+            })
+            .collect()
+    }
+
+    /// Jones matrix of the whole controller at `lambda` (paddles in light order).
+    pub fn jones(&self, lambda: f64) -> Jones {
+        let t = db_to_lin(-self.insertion_loss_db).sqrt();
+        let mut j: Jones = [[Complex64::new(t, 0.0), C0], [C0, Complex64::new(t, 0.0)]];
+        for (g, &a) in self.retardances(lambda).iter().zip(&self.angles) {
+            j = crate::signal::jones_mul(&waveplate_jones(*g, a), &j);
+        }
+        j
+    }
+}
+
+/// Fiber paddle polarization controller (`polarization_controller`): loops of fiber on rotatable
+/// paddles, each a waveplate of bend-induced retardance (`eq:pc-bend`) at the paddle angle; the
+/// retardance follows each source's wavelength. Default: 3 / 6 / 3 loops on Ø56 mm, about
+/// λ/4 · λ/2 · λ/4 at 1310 nm, which turns any polarization into any other.
+pub struct PolarizationController(pub PolarizationControllerParams);
+
+impl Component for PolarizationController {
+    fn inputs(&self) -> Vec<PortSpec> {
+        vec![PortSpec::new("in", optical())]
+    }
+    fn outputs(&self) -> Vec<PortSpec> {
+        vec![PortSpec::new("out", optical())]
+    }
+    fn linearity(&self) -> Linearity {
+        Linearity::Linear
+    }
+    fn process(&self, _: &mut ProcessCtx, inputs: &[Signal]) -> Result<Output, String> {
+        let s = forward_of(&inputs[0])?;
+        require_polarization(s, "polarization controller")?;
+        let mut o = s.clone();
+        for c in o.contributions.iter_mut() {
+            let j = self.0.jones(c.source.wavelength);
+            c.apply_jones(&j);
+        }
+        Ok(one_optical(o))
     }
 }
 

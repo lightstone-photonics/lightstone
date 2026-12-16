@@ -598,6 +598,12 @@
   /** Nested parameter objects (e.g. vcsel.wavelength) may be missing in hand-written graphs. */
   function ensureParams(n) {
     n.params ??= {};
+    // Paddle controller: per-paddle arrays (the sliders edit `loops.0`, `angles.1`, …).
+    if (n.kind === 'polarization_controller') {
+      n.params.loops ??= [3, 6, 3];
+      n.params.angles ??= n.params.loops.map(() => 0);
+      return;
+    }
     // A multimode preset owns no nested physics objects (they would make it invalid).
     if (n.kind === 'mmf' || n.kind === 'smf') return;
     for (const sp of SPECS[n.kind] ?? []) {

@@ -5,6 +5,7 @@
   import EyeThumb from './EyeThumb.svelte';
   import TraceThumb from './TraceThumb.svelte';
   import InstrumentDisplay from './InstrumentDisplay.svelte';
+  import PoincareSphere from './PoincareSphere.svelte';
 
   /**
    * Graph editor node. data: { label, kind, inputs, outputs, badge, issue, warning, linear,
@@ -68,6 +69,9 @@
   {#if data.display}<InstrumentDisplay display={data.display} />{/if}
   {#if data.trace}
     <TraceThumb {...data.trace} label="Spectrum of {id} from the last run" onopen={data.onscope ? () => data.onscope(id) : null} />
+  {/if}
+  {#if data.poincare}
+    <PoincareSphere report={data.poincare} compact label="Poincaré sphere of {id}" onopen={data.onscope ? () => data.onscope(id) : null} />
   {/if}
   {#if data.eye?.counts?.length && data.eye.meta}
     <EyeThumb counts={data.eye.counts} meta={data.eye.meta} label="Eye diagram of {id} from the last run" onopen={data.onscope ? () => data.onscope(id) : null} />

@@ -254,6 +254,32 @@ pub struct FiberConfig {
     /// (`eq:smf-dispersion`); `None` = from the mode solver (all fibers before v0.3).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dispersion: Option<DispersionSpec>,
+    /// Fixed random rotation of the polarization over the span (birefringence, `eq:pol-fiber`);
+    /// `None` = polarization kept.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<RotationSpec>,
+}
+
+/// A fixed polarization rotation drawn from `seed`: uniformly distributed over all rotations
+/// of the Poincaré sphere (Haar measure on SU(2)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RotationSpec {
+    #[serde(with = "crate::seed::plain")]
+    pub seed: u64,
+}
+
+impl FiberConfig {
+    /// Jones matrix of the span's polarization rotation, if any.
+    pub fn rotation_jones(&self) -> Option<crate::signal::Jones> {
+        self.rotation.map(|r| {
+            let mut rng = crate::rng::Rng::new(r.seed ^ 0x9E37_79B9_7F4A_7C15);
+            let q: [f64; 4] = std::array::from_fn(|_| rng.normal());
+            let n = q.iter().map(|x| x * x).sum::<f64>().sqrt();
+            let [a, b, c, d] = q.map(|x| x / n);
+            use num_complex::Complex64 as C;
+            [[C::new(a, b), C::new(c, d)], [C::new(-c, d), C::new(a, -b)]]
+        })
+    }
 }
 
 /// Chromatic dispersion of a single-mode fiber from its zero-dispersion wavelength λ₀ and the
@@ -320,6 +346,7 @@ impl SmfType {
             grid_points_per_radius: 300,
             domain_factor: 5.0,
             dispersion: None,
+            rotation: None,
         }
     }
 }
@@ -382,6 +409,7 @@ impl MmfType {
             grid_points_per_radius: 600,
             domain_factor: 2.0,
             dispersion: None,
+            rotation: None,
         }
     }
 
@@ -398,6 +426,7 @@ impl MmfType {
                 && p.grid_points_per_radius == f.grid_points_per_radius
                 && p.domain_factor == f.domain_factor
                 && p.dispersion == f.dispersion
+                && p.rotation == f.rotation
         })
     }
 }

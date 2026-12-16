@@ -107,6 +107,15 @@ pub fn default_params(kind: &str) -> Option<serde_json::Value> {
         "ffe" => v(serde_json::to_value(crate::ffe::FfeParams::default())),
         "bandpass_filter" => v(serde_json::to_value(crate::wdm::BandpassParams::default())),
         "wdm_mux" | "wdm_demux" => v(serde_json::to_value(crate::wdm::WdmParams::default())),
+        "polarizer" | "pbs" | "pbc" => v(serde_json::to_value(
+            crate::polarization::PolarizerParams::default(),
+        )),
+        "waveplate" => v(serde_json::to_value(
+            crate::polarization::WaveplateParams::default(),
+        )),
+        "poincare_analyzer" => v(serde_json::to_value(
+            crate::polarization::PoincareParams::default(),
+        )),
         crate::example::KIND => v(serde_json::to_value(
             crate::example::RustExampleParams::default(),
         )),
@@ -152,6 +161,28 @@ pub fn register_builtins(r: &mut Registry) {
         Ok(Box::new(crate::wdm::WdmDemux::new(p)?))
     });
     r.register_builtin("receiver_output", |_, _| Ok(Box::new(ReceiverOutput)));
+    {
+        use crate::polarization::*;
+        r.register_builtin("polarizer", |p, _| {
+            let p: PolarizerParams = parse(p)?;
+            p_check(&p)?;
+            Ok(Box::new(Polarizer(p)))
+        });
+        r.register_builtin("waveplate", |p, _| Ok(Box::new(Waveplate(parse(p)?))));
+        r.register_builtin("pbs", |p, _| {
+            let p: PolarizerParams = parse(p)?;
+            p_check(&p)?;
+            Ok(Box::new(Pbs(p)))
+        });
+        r.register_builtin("pbc", |p, _| {
+            let p: PolarizerParams = parse(p)?;
+            p_check(&p)?;
+            Ok(Box::new(Pbc(p)))
+        });
+        r.register_builtin("poincare_analyzer", |p, _| {
+            Ok(Box::new(PoincareAnalyzer(parse(p)?)))
+        });
+    }
     // Example component written in Rust (docs/model/rust-example.md).
     r.register_builtin(crate::example::KIND, |p, _| {
         Ok(Box::new(crate::example::RustExample::new(p)?))
@@ -772,6 +803,7 @@ fn emit(ctx: &mut ProcessCtx, drive: &ElectricalSignal, e: &Emitter) -> Result<O
                 factor: 1.0,
             },
             h_extra: None,
+            jones: None,
         }],
     });
     out.report = Some(Report::Transmitter { tx });
@@ -1135,6 +1167,9 @@ pub struct SmfParams {
     pub extra_loss_db: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dispersion: Option<DispersionSpec>,
+    /// Fixed random polarization rotation of the span (`eq:pol-fiber`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<crate::config::RotationSpec>,
 }
 
 impl Default for SmfParams {
@@ -1146,6 +1181,7 @@ impl Default for SmfParams {
             attenuation_db_per_km: c.attenuation_db_per_km,
             extra_loss_db: c.extra_loss_db,
             dispersion: None,
+            rotation: None,
         }
     }
 }
@@ -1182,6 +1218,7 @@ impl SmfParams {
             attenuation_db_per_km: m.attenuation_db_per_km,
             extra_loss_db: m.extra_loss_db,
             dispersion: m.dispersion,
+            rotation: m.rotation,
             ..m.fiber_type.config()
         })
     }
@@ -1227,8 +1264,10 @@ impl Component for Fiber {
                     let (cpl, emb) = ctx.shared.coupling(&set, &sp, &launch);
                     let ofl = ctx.shared.ofl(&set, &sp);
                     let powers: Vec<f64> = cpl.modes.iter().map(|m| m.power).collect();
+                    // Polarization elements before the fiber are folded into the launched state.
+                    let (t_pol, stokes) = c.free_space_polarization();
                     let mode_bins =
-                        launch_bins(&set, &powers, *factor, level, resolution, &c.source.stokes);
+                        launch_bins(&set, &powers, *factor * t_pol, level, resolution, &stokes);
                     launch_report = Some(Arc::new(LaunchReport {
                         launch: launch.clone(),
                         modes: set.clone(),
@@ -1259,12 +1298,19 @@ impl Component for Fiber {
                 c.source.wavelength,
                 &mut reference_delay,
             );
+            if matches!(c.prop, Propagation::FreeSpace { .. }) {
+                c.jones = None;
+            }
             c.prop = Propagation::Guided {
                 basis: set.clone(),
                 solver: sp,
                 mode_bins,
                 reference_delay,
             };
+            // Fiber birefringence: a fixed random rotation of the polarization (`smf`).
+            if let Some(j) = f.rotation_jones() {
+                c.apply_jones(&j);
+            }
             if ci == 0 {
                 report = Some(Report::FiberSpan {
                     basis: set,

@@ -1677,3 +1677,282 @@ mod single_mode {
             .all(|(x, y)| (x - y).norm() <= 1e-12 * a[0].norm()));
     }
 }
+
+// Polarization (signal-spec 8.6 P1–P4; docs/model/polarizer.md, waveplate.md, pbs.md, pbc.md,
+// poincare-analyzer.md; validation V24)
+mod polarization {
+    use super::*;
+    use std::f64::consts::PI;
+
+    fn base(level: &str) -> GraphConfig {
+        let mut g = GraphConfig::default();
+        g.settings.sps = 8;
+        g.settings.level = serde_json::from_value(json!(level)).unwrap();
+        g
+    }
+
+    /// Two EMLs with independent patterns, linear X and Y (`stokes` [1, ±1, 0, 0]), into a PBC.
+    fn two_lasers(g: &mut GraphConfig) {
+        g.node("s1", "prbs13q", json!({ "seed": 1 }))
+            .node("s2", "prbs13q", json!({ "seed": 77 }))
+            .node("d1", "driver", json!({}))
+            .node("d2", "driver", json!({}))
+            .node(
+                "ex",
+                "eml",
+                json!({ "rin_enabled": false, "stokes": [1.0, 1.0, 0.0, 0.0] }),
+            )
+            .node(
+                "ey",
+                "eml",
+                json!({ "rin_enabled": false, "p_avg_dbm": 2.0, "stokes": [1.0, -1.0, 0.0, 0.0] }),
+            )
+            .node("pbc", "pbc", json!({ "extinction_db": 300.0 }))
+            .wire("s1.out", "d1.in")
+            .wire("s2.out", "d2.in")
+            .wire("d1.out", "ex.in")
+            .wire("d2.out", "ey.in")
+            .wire("ex.out", "pbc.x")
+            .wire("ey.out", "pbc.y");
+    }
+
+    fn tx_power(e: &GraphEngine, id: &str) -> Vec<f64> {
+        let Some(Report::Transmitter { tx }) = e.report(id) else {
+            panic!()
+        };
+        tx.power.clone()
+    }
+
+    fn detected(e: &GraphEngine, id: &str) -> Vec<f64> {
+        let Some(Report::Detection(d)) = e.report(id) else {
+            panic!()
+        };
+        d.p_det.to_vec()
+    }
+
+    fn poincare(e: &GraphEngine, id: &str) -> serde_json::Value {
+        let Some(Report::Data { value, .. }) = e.report(id) else {
+            panic!()
+        };
+        (**value).clone()
+    }
+
+    /// V24a polmux crosstalk: a half-wave plate at φ/2 rotates the two channels by φ; behind the
+    /// PBS the `x` detector sees exactly cos²φ·P_X(t) + sin²φ·P_Y(t), at both levels, with and
+    /// without 2 km of fiber in between.
+    #[test]
+    fn v24a_polmux_crosstalk_is_sin2() {
+        for (level, fiber) in [("stokes", false), ("field", false), ("field", true)] {
+            for phi in [0.0, 0.2, PI / 4.0, 1.0] {
+                let mut g = base(level);
+                two_lasers(&mut g);
+                g.node(
+                    "hw",
+                    "waveplate",
+                    json!({ "retardance": 0.5, "angle": phi / 2.0 }),
+                )
+                .node("pbs", "pbs", json!({ "extinction_db": 300.0 }))
+                .node(
+                    "pin",
+                    "pin",
+                    json!({ "responsivity": 0.8, "shot_noise": false }),
+                )
+                .node("rx", "receiver_output", json!({}))
+                .wire("hw.out", "pbs.in")
+                .wire("pbs.x", "pin.in")
+                .wire("pin.out", "rx.in");
+                if fiber {
+                    g.node(
+                        "fib",
+                        "smf",
+                        json!({ "length": 2000.0, "attenuation_db_per_km": 0.0 }),
+                    )
+                    .wire("pbc.out", "fib.in")
+                    .wire("fib.out", "hw.in");
+                } else {
+                    g.wire("pbc.out", "hw.in");
+                }
+                let mut e = GraphEngine::new(g);
+                e.run()
+                    .unwrap_or_else(|err| panic!("{level} {fiber}: {err}"));
+                let (px, py, d) = (tx_power(&e, "ex"), tx_power(&e, "ey"), detected(&e, "pin"));
+                let (c2, s2) = (phi.cos().powi(2), phi.sin().powi(2));
+                // With the fiber: launch coupling (same for both) and the fiber's delay.
+                let scale = if fiber {
+                    d.iter().sum::<f64>()
+                        / (c2 * px.iter().sum::<f64>() + s2 * py.iter().sum::<f64>())
+                } else {
+                    1.0
+                };
+                if !fiber {
+                    let worst = px
+                        .iter()
+                        .zip(&py)
+                        .zip(&d)
+                        .map(|((a, b), x)| (x - (c2 * a + s2 * b)).abs())
+                        .fold(0.0, f64::max);
+                    assert!(
+                        worst < 1e-12 * py.iter().fold(0.0f64, |m, v| m.max(*v)),
+                        "{level} φ {phi}: {worst:e}"
+                    );
+                } else {
+                    assert!((scale - 1.0).abs() < 0.01, "coupling {scale}");
+                    let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+                    let want = scale * (c2 * mean(&px) + s2 * mean(&py));
+                    assert!((mean(&d) / want - 1.0).abs() < 1e-9);
+                }
+            }
+        }
+    }
+
+    /// P2 (Malus) and the extinction floor; P1 (no polarization optics: same result at every
+    /// level); polarization components refuse the `power` level.
+    #[test]
+    fn p1_p2_malus_and_levels() {
+        let one = |level: &str, angle: Option<f64>, stokes: [f64; 4]| {
+            let mut g = base(level);
+            g.node("s", "prbs13q", json!({}))
+                .node("d", "driver", json!({}))
+                .node(
+                    "e",
+                    "eml",
+                    json!({ "rin_enabled": false, "stokes": stokes }),
+                )
+                .node("pin", "pin", json!({ "shot_noise": false }))
+                .node("rx", "receiver_output", json!({}))
+                .wire("s.out", "d.in")
+                .wire("d.out", "e.in")
+                .wire("pin.out", "rx.in");
+            match angle {
+                Some(a) => {
+                    g.node(
+                        "pol",
+                        "polarizer",
+                        json!({ "angle": a, "extinction_db": 30.0 }),
+                    )
+                    .wire("e.out", "pol.in")
+                    .wire("pol.out", "pin.in");
+                }
+                None => {
+                    g.wire("e.out", "pin.in");
+                }
+            }
+            let mut e = GraphEngine::new(g);
+            e.run().map(|_| {
+                let d = detected(&e, "pin");
+                d.iter().sum::<f64>() / d.len() as f64
+            })
+        };
+        let lin = [1.0, 1.0, 0.0, 0.0];
+        let p0 = one("power", None, lin).unwrap();
+        for l in ["stokes", "field"] {
+            assert!(
+                (one(l, None, lin).unwrap() / p0 - 1.0).abs() < 1e-12,
+                "P1 {l}"
+            );
+            for th in [0.0f64, 0.3, 1.0] {
+                let want = th.cos().powi(2) * (1.0 - 1e-3) + 1e-3;
+                let got = one(l, Some(th), lin).unwrap() / p0;
+                assert!(
+                    (got - want).abs() < 1e-9,
+                    "Malus {l} θ {th}: {got} vs {want}"
+                );
+            }
+            // Unpolarized light: half.
+            let un = one(l, Some(0.7), [1.0, 0.0, 0.0, 0.0]).unwrap() / p0;
+            assert!((un - 0.5 * (1.0 + 1e-3)).abs() < 1e-9, "{l}: {un}");
+        }
+        let err = one("power", Some(0.0), lin).unwrap_err().to_string();
+        assert!(err.contains("Signal level"), "{err}");
+    }
+
+    /// P3/P4 and the sphere: equal orthogonal sources give DOP 0; a quarter-wave plate at 45°
+    /// turns linear 0° into circular (s₃ = ±1); a half-wave plate at θ maps linear 0° to linear
+    /// 2θ; a fiber rotation keeps power and DOP; the trajectory of two PAM-4 channels on X and
+    /// Y lies on the s₁ axis.
+    #[test]
+    fn p3_p4_poincare_analyzer() {
+        let analyze = |plate: Option<(f64, f64)>, two: bool, rotation: bool| {
+            let mut g = base("field");
+            if two {
+                two_lasers(&mut g);
+                g.nodes.iter_mut().find(|n| n.id == "ey").unwrap().params["p_avg_dbm"] = json!(1.0);
+            } else {
+                g.node("s1", "prbs13q", json!({}))
+                    .node("d1", "driver", json!({}))
+                    .node(
+                        "ex",
+                        "eml",
+                        json!({ "rin_enabled": false, "stokes": [1.0, 1.0, 0.0, 0.0] }),
+                    )
+                    .node("pbc", "polarizer", json!({ "extinction_db": 300.0 }))
+                    .wire("s1.out", "d1.in")
+                    .wire("d1.out", "ex.in")
+                    .wire("ex.out", "pbc.in");
+            }
+            let mut last = "pbc.out".to_string();
+            if let Some((r, a)) = plate {
+                g.node("wp", "waveplate", json!({ "retardance": r, "angle": a }))
+                    .wire(&last, "wp.in");
+                last = "wp.out".into();
+            }
+            if rotation {
+                g.node(
+                    "fib",
+                    "smf",
+                    json!({ "length": 1000.0, "rotation": { "seed": 5 } }),
+                )
+                .wire(&last, "fib.in");
+                last = "fib.out".into();
+            }
+            g.node("pa", "poincare_analyzer", json!({ "symbols": 64 }))
+                .wire(&last, "pa.in");
+            let mut e = GraphEngine::new(g);
+            e.run().unwrap();
+            poincare(&e, "pa")
+        };
+        let v = |x: &serde_json::Value| -> Vec<f64> {
+            x.as_array()
+                .unwrap()
+                .iter()
+                .map(|a| a.as_f64().unwrap())
+                .collect()
+        };
+        let close = |a: &[f64], b: &[f64]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-9);
+        // Equal X and Y: DOP 0 on average; every trajectory point on the s₁ axis.
+        let r = analyze(None, true, false);
+        assert!(r["dop"].as_f64().unwrap() < 0.02, "{}", r["dop"]);
+        let (s2, s3) = (v(&r["trajectory"]["s2"]), v(&r["trajectory"]["s3"]));
+        assert!(s2.iter().chain(&s3).all(|x| x.abs() < 1e-9));
+        assert!(v(&r["trajectory"]["s1"]).iter().any(|x| x.abs() > 0.05));
+        // λ/4 at 45°: circular.
+        let q = analyze(Some((0.25, PI / 4.0)), false, false);
+        assert!(
+            (v(&q["stokes"])[2].abs() - 1.0).abs() < 1e-9,
+            "{}",
+            q["stokes"]
+        );
+        // λ/2 at θ: linear at 2θ.
+        let th = 0.3;
+        let h = analyze(Some((0.5, th)), false, false);
+        assert!(
+            close(&v(&h["stokes"]), &[(4.0 * th).cos(), (4.0 * th).sin(), 0.0]),
+            "{}",
+            h["stokes"]
+        );
+        // Fiber rotation: unitary.
+        let a = analyze(None, false, false);
+        let b = analyze(None, false, true);
+        assert!((b["dop"].as_f64().unwrap() - 1.0).abs() < 1e-9);
+        let pa = a["average_power"].as_f64().unwrap();
+        let pb = b["average_power"].as_f64().unwrap();
+        assert!(
+            pb < pa && pb > 0.9 * pa,
+            "only coupling and 0.4 dB loss: {pa} → {pb}"
+        );
+        assert!(
+            !close(&v(&a["stokes"]), &v(&b["stokes"])),
+            "the rotation moves the state"
+        );
+    }
+}

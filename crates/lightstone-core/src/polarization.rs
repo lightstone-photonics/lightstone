@@ -1,0 +1,358 @@
+//! Polarization components (docs/model/polarizer.md, waveplate.md, pbs.md, pbc.md,
+//! poincare-analyzer.md; design: signal-spec 8).
+//!
+//! `eq:pol-jones` — every element is a 2×2 Jones matrix; a contribution accumulates them
+//! (`Contribution::apply_jones`) and they act on every mode bin's polarization state. Rotation
+//! R(θ) = [[cos θ, −sin θ], [sin θ, cos θ]]:
+//!
+//! - polarizer at θ: J = t·R(θ)·diag(1, ε)·R(−θ), t = 10^(−IL/20), ε = 10^(−ER/20);
+//! - waveplate of retardance Γ (waves) at θ: J = R(θ)·diag(e^(−jπΓ), e^(jπΓ))·R(−θ);
+//! - PBS / PBC: the polarizer at θ (port `x`) and at θ + 90° (port `y`).
+//!
+//! Polarization needs the `Stokes` or `Field` level; at `Power` there is no state, and the
+//! components stop with a message.
+
+use crate::component::*;
+use crate::components::{forward_of, one_optical, optical};
+use crate::signal::{Jones, Level, OpticalSignal, Propagation};
+use crate::units::db_to_lin;
+use num_complex::Complex64;
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+
+const C0: Complex64 = Complex64 { re: 0.0, im: 0.0 };
+
+fn rot(th: f64) -> Jones {
+    let (s, c) = th.sin_cos();
+    [
+        [Complex64::new(c, 0.0), Complex64::new(-s, 0.0)],
+        [Complex64::new(s, 0.0), Complex64::new(c, 0.0)],
+    ]
+}
+
+/// R(θ)·diag(a, b)·R(−θ).
+fn rotated_diag(th: f64, a: Complex64, b: Complex64) -> Jones {
+    let d = [[a, C0], [C0, b]];
+    crate::signal::jones_mul(&rot(th), &crate::signal::jones_mul(&d, &rot(-th)))
+}
+
+/// Jones matrix of a polarizer with transmission axis at `angle`.
+pub fn polarizer_jones(angle: f64, extinction_db: f64, insertion_loss_db: f64) -> Jones {
+    let t = db_to_lin(-insertion_loss_db).sqrt();
+    let e = db_to_lin(-extinction_db).sqrt();
+    rotated_diag(angle, Complex64::new(t, 0.0), Complex64::new(t * e, 0.0))
+}
+
+/// Jones matrix of a waveplate of `retardance` waves with its slow axis at `angle`.
+pub fn waveplate_jones(retardance: f64, angle: f64) -> Jones {
+    let p = std::f64::consts::PI * retardance;
+    rotated_diag(
+        angle,
+        Complex64::from_polar(1.0, -p),
+        Complex64::from_polar(1.0, p),
+    )
+}
+
+fn require_polarization(s: &OpticalSignal, kind: &str) -> Result<(), String> {
+    if s.level == Level::Power {
+        return Err(format!(
+            "A {kind} acts on polarization, which the `power` signal level does not carry. Set \
+             ⚙ Settings → Signal level to `stokes` or `field` (graph setting `level`)."
+        ));
+    }
+    Ok(())
+}
+
+fn through(s: &OpticalSignal, j: &Jones) -> OpticalSignal {
+    let mut o = s.clone();
+    o.contributions.iter_mut().for_each(|c| c.apply_jones(j));
+    o
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PolarizerParams {
+    /// Transmission axis \[rad\], from x.
+    pub angle: f64,
+    /// Extinction ratio \[dB\]: power transmission of the blocked axis relative to the passed.
+    pub extinction_db: f64,
+    pub insertion_loss_db: f64,
+}
+
+impl Default for PolarizerParams {
+    fn default() -> Self {
+        Self {
+            angle: 0.0,
+            extinction_db: 40.0,
+            insertion_loss_db: 0.0,
+        }
+    }
+}
+
+/// Check polarizer, PBS and PBC parameters.
+pub fn p_check(p: &PolarizerParams) -> Result<(), String> {
+    p.check()
+}
+
+impl PolarizerParams {
+    fn check(&self) -> Result<(), String> {
+        if self.extinction_db < 0.0 || self.insertion_loss_db < 0.0 {
+            return Err("Extinction ratio and insertion loss must be ≥ 0 dB.".into());
+        }
+        Ok(())
+    }
+}
+
+/// Linear polarizer (node kind `polarizer`).
+pub struct Polarizer(pub PolarizerParams);
+
+impl Component for Polarizer {
+    fn inputs(&self) -> Vec<PortSpec> {
+        vec![PortSpec::new("in", optical())]
+    }
+    fn outputs(&self) -> Vec<PortSpec> {
+        vec![PortSpec::new("out", optical())]
+    }
+    fn linearity(&self) -> Linearity {
+        Linearity::Linear
+    }
+    fn process(&self, _: &mut ProcessCtx, inputs: &[Signal]) -> Result<Output, String> {
+        let s = forward_of(&inputs[0])?;
+        require_polarization(s, "polarizer")?;
+        let p = &self.0;
+        Ok(one_optical(through(
+            s,
+            &polarizer_jones(p.angle, p.extinction_db, p.insertion_loss_db),
+        )))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WaveplateParams {
+    /// Retardance in waves: 0.25 = quarter-wave, 0.5 = half-wave.
+    pub retardance: f64,
+    /// Slow axis \[rad\], from x.
+    pub angle: f64,
+}
+
+impl Default for WaveplateParams {
+    fn default() -> Self {
+        Self {
+            retardance: 0.5,
+            angle: 0.0,
+        }
+    }
+}
+
+/// Waveplate (retarder), node kind `waveplate`; several in a row make a polarization
+/// controller.
+pub struct Waveplate(pub WaveplateParams);
+
+impl Component for Waveplate {
+    fn inputs(&self) -> Vec<PortSpec> {
+        vec![PortSpec::new("in", optical())]
+    }
+    fn outputs(&self) -> Vec<PortSpec> {
+        vec![PortSpec::new("out", optical())]
+    }
+    fn linearity(&self) -> Linearity {
+        Linearity::Linear
+    }
+    fn process(&self, _: &mut ProcessCtx, inputs: &[Signal]) -> Result<Output, String> {
+        let s = forward_of(&inputs[0])?;
+        require_polarization(s, "waveplate")?;
+        Ok(one_optical(through(
+            s,
+            &waveplate_jones(self.0.retardance, self.0.angle),
+        )))
+    }
+}
+
+/// Polarization beam splitter (`pbs`): `in` → `x` (axis at `angle`) and `y` (+90°).
+pub struct Pbs(pub PolarizerParams);
+
+impl Component for Pbs {
+    fn inputs(&self) -> Vec<PortSpec> {
+        vec![PortSpec::new("in", optical())]
+    }
+    fn outputs(&self) -> Vec<PortSpec> {
+        vec![PortSpec::new("x", optical()), PortSpec::new("y", optical())]
+    }
+    fn linearity(&self) -> Linearity {
+        Linearity::Linear
+    }
+    fn process(&self, _: &mut ProcessCtx, inputs: &[Signal]) -> Result<Output, String> {
+        let s = forward_of(&inputs[0])?;
+        require_polarization(s, "polarization beam splitter")?;
+        let p = &self.0;
+        let half = std::f64::consts::FRAC_PI_2;
+        let out = |a: f64| {
+            Signal::Optical(Arc::new(crate::signal::OpticalWave::forward(through(
+                s,
+                &polarizer_jones(a, p.extinction_db, p.insertion_loss_db),
+            ))))
+        };
+        Ok(Output::signals(vec![out(p.angle), out(p.angle + half)]))
+    }
+}
+
+/// Polarization beam combiner (`pbc`): `x` (axis at `angle`) and `y` (+90°) → `out`. Light of
+/// different sources adds incoherently; the same source on both inputs (one laser, two
+/// modulators) needs the coherent model of step 2 and is flagged.
+pub struct Pbc(pub PolarizerParams);
+
+impl Component for Pbc {
+    fn inputs(&self) -> Vec<PortSpec> {
+        vec![PortSpec::new("x", optical()), PortSpec::new("y", optical())]
+    }
+    fn outputs(&self) -> Vec<PortSpec> {
+        vec![PortSpec::new("out", optical())]
+    }
+    fn linearity(&self) -> Linearity {
+        Linearity::Linear
+    }
+    fn process(&self, _: &mut ProcessCtx, inputs: &[Signal]) -> Result<Output, String> {
+        let (a, b) = (forward_of(&inputs[0])?, forward_of(&inputs[1])?);
+        require_polarization(a, "polarization beam combiner")?;
+        if a.level != b.level {
+            return Err("Both inputs must have the same signal level.".into());
+        }
+        let p = &self.0;
+        let half = std::f64::consts::FRAC_PI_2;
+        let mut out = through(
+            a,
+            &polarizer_jones(p.angle, p.extinction_db, p.insertion_loss_db),
+        );
+        out.contributions.extend(
+            through(
+                b,
+                &polarizer_jones(p.angle + half, p.extinction_db, p.insertion_loss_db),
+            )
+            .contributions,
+        );
+        let mut o = one_optical(out);
+        let shared = a.contributions.iter().any(|x| {
+            b.contributions
+                .iter()
+                .any(|y| Arc::ptr_eq(&x.source, &y.source) || x.source.node == y.source.node)
+        });
+        if shared {
+            o.warnings.push(
+                "The same source reaches both inputs: its two parts are added incoherently \
+                 (no interference). Coherent recombination of one laser is not modeled yet."
+                    .into(),
+            );
+        }
+        Ok(o)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PoincareParams {
+    /// Length of the trajectory in symbols: every sample of the first `symbols` symbols of the
+    /// record (contiguous, so transitions between states are drawn as paths).
+    pub symbols: usize,
+}
+
+impl Default for PoincareParams {
+    fn default() -> Self {
+        Self { symbols: 64 }
+    }
+}
+
+/// Poincaré-sphere analyzer (`poincare_analyzer`, monitor input): polarization of every source
+/// contribution, of the total light, and the trajectory of the total Stokes vector in time
+/// (incoherent sum of the contributions, `eq:pol-trajectory`).
+pub struct PoincareAnalyzer(pub PoincareParams);
+
+impl Component for PoincareAnalyzer {
+    fn inputs(&self) -> Vec<PortSpec> {
+        vec![PortSpec::monitor("in", optical())]
+    }
+    fn outputs(&self) -> Vec<PortSpec> {
+        vec![]
+    }
+    fn linearity(&self) -> Linearity {
+        Linearity::Linear
+    }
+    fn process(&self, ctx: &mut ProcessCtx, inputs: &[Signal]) -> Result<Output, String> {
+        let s = forward_of(&inputs[0])?;
+        require_polarization(s, "Poincaré analyzer")?;
+        let grid = ctx.grid;
+        let n = grid.n();
+        let sps = grid.sps;
+        let n_sym = n / sps;
+        let k = self.0.symbols.clamp(1, n_sym.max(1)) * sps;
+        let idx: Vec<usize> = (0..k).collect();
+        let mut contribs = Vec::new();
+        let mut total = [0.0f64; 4];
+        let mut traj = vec![[0.0f64; 4]; k];
+        for c in &s.contributions {
+            let st = c.stokes_bins().into_iter().fold([0.0; 4], |a, b| {
+                [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]]
+            });
+            let norm = if st[0] > 0.0 {
+                [1.0, st[1] / st[0], st[2] / st[0], st[3] / st[0]]
+            } else {
+                [0.0; 4]
+            };
+            // Detected power of this contribution over time (all light collected).
+            let ch = c.channel(None);
+            let mut spec = c.detected_spectrum(&ch, &grid, &ctx.spectral, s.level);
+            if let Some(h) = &c.h_extra {
+                spec.iter_mut().zip(h.iter()).for_each(|(a, b)| *a *= b);
+            }
+            let p = ctx.spectral.inverse_real(spec);
+            let avg = p.iter().sum::<f64>() / n as f64;
+            for (t, &i) in traj.iter_mut().zip(&idx) {
+                for (q, x) in t.iter_mut().enumerate() {
+                    *x += p[i] * norm[q];
+                }
+            }
+            for (q, x) in total.iter_mut().enumerate() {
+                *x += avg * norm[q];
+            }
+            let dop = (norm[1] * norm[1] + norm[2] * norm[2] + norm[3] * norm[3]).sqrt();
+            contribs.push(serde_json::json!({
+                "source": c.source.node,
+                "average_power": avg,
+                "stokes": [norm[1], norm[2], norm[3]],
+                "dop": dop,
+                "guided": matches!(c.prop, Propagation::Guided { .. }),
+            }));
+        }
+        let unit = |v: &[f64; 4]| -> [f64; 3] {
+            if v[0] > 0.0 {
+                [v[1] / v[0], v[2] / v[0], v[3] / v[0]]
+            } else {
+                [0.0; 3]
+            }
+        };
+        let tn = unit(&total);
+        let dop = (tn[0] * tn[0] + tn[1] * tn[1] + tn[2] * tn[2]).sqrt();
+        let tr: Vec<[f64; 3]> = traj.iter().map(unit).collect();
+        let value = serde_json::json!({
+            "contributions": contribs,
+            "average_power": total[0],
+            "stokes": tn,
+            "dop": dop,
+            "trajectory": {
+                "sps": sps,
+                "baud": grid.baud,
+                "s1": tr.iter().map(|x| x[0]).collect::<Vec<_>>(),
+                "s2": tr.iter().map(|x| x[1]).collect::<Vec<_>>(),
+                "s3": tr.iter().map(|x| x[2]).collect::<Vec<_>>(),
+                "s0": traj.iter().map(|x| x[0]).collect::<Vec<_>>(),
+            },
+        });
+        Ok(Output {
+            report: Some(Report::Data {
+                kind: "poincare".into(),
+                value: Arc::new(value),
+            }),
+            ..Default::default()
+        })
+    }
+}

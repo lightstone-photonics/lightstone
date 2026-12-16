@@ -24,6 +24,19 @@
     <rect x="3" y="3" width="13" height="22" rx="2" class="b" /><rect x="17" y="3" width="13" height="22" rx="2" class="b" />
     <path d="M6,14 h7 M9.5,10 v8" class="l thin" /><path d="M20,19 l3,-10 l3,10" class="l thin" />
     <path d="M30,14 h12" class="o" /><path d="M38,11 l4,3 l-4,3" class="o" />
+  {:else if kind === 'polarizer'}
+    <line x1="1" y1="14" x2="43" y2="14" class="o" /><rect x="18" y="2" width="8" height="24" rx="1" class="b" />
+    {#each [6, 10, 14, 18, 22] as y}<line x1="19" y1={y} x2="25" y2={y} class="l thin" />{/each}
+  {:else if kind === 'waveplate'}
+    <line x1="1" y1="14" x2="43" y2="14" class="o" /><rect x="19" y="3" width="6" height="22" rx="1" class="b" />
+    <path d="M30,6 a8,8 0 1 1 -2,16" class="l thin" />
+  {:else if kind === 'pbs' || kind === 'pbc'}
+    <rect x="12" y="4" width="20" height="20" class="b" /><line x1="12" y1="24" x2="32" y2="4" class="l" />
+    {#if kind === 'pbs'}<line x1="1" y1="14" x2="12" y2="14" class="o" /><line x1="32" y1="9" x2="43" y2="9" class="o" /><line x1="32" y1="19" x2="43" y2="19" class="o" />
+    {:else}<line x1="1" y1="9" x2="12" y2="9" class="o" /><line x1="1" y1="19" x2="12" y2="19" class="o" /><line x1="32" y1="14" x2="43" y2="14" class="o" />{/if}
+  {:else if kind === 'poincare_analyzer'}
+    <circle cx="22" cy="14" r="11" class="b" /><ellipse cx="22" cy="14" rx="11" ry="4" class="l thin" /><line x1="22" y1="3" x2="22" y2="25" class="l thin" />
+    <circle cx="28" cy="9" r="2" style="fill: #6cb6ff" />
   {:else if kind === 'connector'}
     <line x1="1" y1="14" x2="12" y2="14" class="o" /><line x1="32" y1="14" x2="43" y2="14" class="o" />
     <rect x="12" y="7" width="9" height="14" class="b" /><rect x="23" y="7" width="9" height="14" class="b" />

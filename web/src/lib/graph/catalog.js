@@ -8,8 +8,9 @@ export const GROUPS = [
   { name: 'Fiber', kinds: ['mmf', 'smf', 'custom_fiber'] },
   { name: 'Optical', kinds: ['connector', 'attenuator', 'splitter', 'combiner', 'probe'] },
   { name: 'WDM', kinds: ['wdm_mux', 'wdm_demux', 'bandpass_filter'] },
+  { name: 'Polarization', kinds: ['polarizer', 'waveplate', 'pbs', 'pbc'] },
   { name: 'Receiver', kinds: ['pin', 'tia', 'bessel_thomson', 'ffe', 'receiver_output'] },
-  { name: 'Analysis', kinds: ['pam4_analyzer', 'eye_diagram', 'tdecq', 'power_meter', 'optical_spectrum_analyzer', 'electrical_spectrum_analyzer'] },
+  { name: 'Analysis', kinds: ['pam4_analyzer', 'eye_diagram', 'tdecq', 'power_meter', 'poincare_analyzer', 'optical_spectrum_analyzer', 'electrical_spectrum_analyzer'] },
   { name: 'Custom', kinds: ['rust_example'] },
 ];
 
@@ -41,6 +42,11 @@ export const LABEL = {
   optical_spectrum_analyzer: 'Optical spectrum analyzer',
   electrical_spectrum_analyzer: 'Electrical spectrum analyzer',
   rust_example: 'Example (Rust): gain & delay',
+  polarizer: 'Polarizer',
+  waveplate: 'Waveplate',
+  pbs: 'Polarization beam splitter',
+  pbc: 'Polarization beam combiner',
+  poincare_analyzer: 'Poincaré analyzer',
 };
 
 /** Shorter names in the palette, where the group heading already says what they are. */
@@ -48,6 +54,7 @@ export const PALETTE_LABEL = {
   mmf: 'Multimode', smf: 'Single-mode', custom_fiber: 'Custom', eml: 'EML', wdm_mux: 'Multiplexer', wdm_demux: 'Demultiplexer', bandpass_filter: 'Bandpass filter',
   optical_spectrum_analyzer: 'Optical spectrum', electrical_spectrum_analyzer: 'Electrical spectrum',
   rust_example: 'Rust example (gain & delay)',
+  pbs: 'Beam splitter (PBS)', pbc: 'Beam combiner (PBC)', poincare_analyzer: 'Poincaré sphere',
 };
 
 /** Short id prefix for new nodes. */
@@ -57,6 +64,7 @@ export const PREFIX = {
   ffe: 'ffe', receiver_output: 'rx', pam4_analyzer: 'ana', eye_diagram: 'eye', tdecq: 'tq', power_meter: 'pm',
   bandpass_filter: 'bpf', wdm_mux: 'mux', wdm_demux: 'dmx', optical_spectrum_analyzer: 'osa', electrical_spectrum_analyzer: 'esa',
   rust_example: 'ex',
+  polarizer: 'pol', waveplate: 'wp', pbs: 'pbs', pbc: 'pbc', poincare_analyzer: 'poi',
 };
 
 /** Model document (docs/model/<id>.md) of each kind: one doc per component (docs/architecture.md, 5.1). */
@@ -68,6 +76,7 @@ export const DOC = {
   bandpass_filter: 'bandpass-filter', wdm_mux: 'wdm-mux', wdm_demux: 'wdm-demux',
   optical_spectrum_analyzer: 'optical-spectrum-analyzer', electrical_spectrum_analyzer: 'electrical-spectrum-analyzer',
   rust_example: 'rust-example',
+  polarizer: 'polarizer', waveplate: 'waveplate', pbs: 'pbs', pbc: 'pbc', poincare_analyzer: 'poincare-analyzer',
 };
 
 /** Signal type of a port type string ('data', 'electrical', 'electrical (current)', 'optical'). */
@@ -148,6 +157,21 @@ export const SPECS = {
     s('domain_factor', 'Solver domain', '× a', 1.5, 3, 0.1, 1),
   ],
   attenuator: [s('loss_db', 'Attenuation', 'dB', 0, 20, 0.1, 1)],
+  polarizer: [
+    s('angle', 'Transmission axis', '°', -90, 90, 0.5, 1, Math.PI / 180),
+    s('extinction_db', 'Extinction ratio', 'dB', 10, 60, 1, 0, undefined, 40),
+    s('insertion_loss_db', 'Insertion loss', 'dB', 0, 3, 0.05, 2),
+  ],
+  waveplate: [
+    s('retardance', 'Retardance', 'waves', 0, 1, 0.01, 2, undefined, 0.5),
+    s('angle', 'Slow axis', '°', -90, 90, 0.5, 1, Math.PI / 180),
+  ],
+  pbs: [
+    s('angle', 'x axis', '°', -90, 90, 0.5, 1, Math.PI / 180),
+    s('extinction_db', 'Extinction ratio', 'dB', 10, 60, 1, 0, undefined, 40),
+    s('insertion_loss_db', 'Insertion loss', 'dB', 0, 3, 0.05, 2),
+  ],
+  poincare_analyzer: [s('symbols', 'Trajectory length', 'symbols', 8, 1024, 8, 0, undefined, 64)],
   splitter: [s('excess_loss_db', 'Excess loss', 'dB', 0, 3, 0.05, 2)],
   combiner: [s('excess_loss_db', 'Excess loss', 'dB', 0, 3, 0.05, 2)],
   probe: [
@@ -189,6 +213,7 @@ export const SPECS = {
   ],
 };
 SPECS.wdm_demux = SPECS.wdm_mux;
+SPECS.pbc = SPECS.pbs;
 
 SPECS.mmf = SPECS.custom_fiber;
 
@@ -328,6 +353,15 @@ export function fecMargin(r) {
 export function display(kind, params, r) {
   if (!r) return null;
   switch (kind) {
+    case 'poincare_analyzer':
+      return {
+        main: { label: 'DOP', value: fmt(r.dop, 3), unit: '' },
+        rows: [
+          ['s₁ s₂ s₃', (r.stokes ?? []).map((x) => fmt(x, 2)).join(' ')],
+          ['Sources', String((r.contributions ?? []).length)],
+          ['P', dbm(r.average_power)],
+        ],
+      };
     case 'power_meter': {
       const w = r.average_power;
       return {
@@ -453,6 +487,16 @@ export function badge(kind, params, r) {
       return params.clip ? 'clipping (nonlinear)' : `${fmt(params.transimpedance, 0)} Ω`;
     case 'power_meter':
       return r ? dbm(r.average_power) : '';
+    case 'polarizer':
+      return `${fmt(((params.angle ?? 0) * 180) / Math.PI, 1)}° · ER ${fmt(params.extinction_db ?? 40, 0)} dB`;
+    case 'waveplate': {
+      const g = params.retardance ?? 0.5;
+      const name = Math.abs(g - 0.5) < 1e-9 ? 'λ/2' : Math.abs(g - 0.25) < 1e-9 ? 'λ/4' : `${fmt(g, 2)} λ`;
+      return `${name} at ${fmt(((params.angle ?? 0) * 180) / Math.PI, 1)}°`;
+    }
+    case 'pbs':
+    case 'pbc':
+      return `x at ${fmt(((params.angle ?? 0) * 180) / Math.PI, 1)}° · ER ${fmt(params.extinction_db ?? 40, 0)} dB`;
     case 'pam4_analyzer':
       return r
         ? [
@@ -580,5 +624,5 @@ export const ZONE_OF = {
   connector: 'Channel', mmf: 'Channel', smf: 'Channel', custom_fiber: 'Channel', attenuator: 'Channel', splitter: 'Channel', combiner: 'Channel', probe: 'Channel', power_meter: 'Channel',
   pin: 'Receiver front end', tia: 'Receiver front end', bessel_thomson: 'Receiver front end',
   ffe: 'Data recovery', receiver_output: 'Data recovery', pam4_analyzer: 'Data recovery', eye_diagram: 'Data recovery', tdecq: 'Data recovery',
-  bandpass_filter: 'Channel', wdm_mux: 'Channel', wdm_demux: 'Channel', optical_spectrum_analyzer: 'Channel', electrical_spectrum_analyzer: 'Data recovery',
+  bandpass_filter: 'Channel', wdm_mux: 'Channel', wdm_demux: 'Channel', polarizer: 'Channel', waveplate: 'Channel', pbs: 'Channel', pbc: 'Channel', poincare_analyzer: 'Channel', optical_spectrum_analyzer: 'Channel', electrical_spectrum_analyzer: 'Data recovery',
 };

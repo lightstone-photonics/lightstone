@@ -885,6 +885,83 @@ await p4.waitForTimeout(1500);
 const fr4tq1 = Number((await p4.locator('.svelte-flow__node[data-id="tq"] .lcd .value').first().textContent()).trim());
 check(fr4tq1 < 0.6, `chirp α = +1 at negative dispersion lowers TDECQ (pulse compression): ${fr4tq} → ${fr4tq1} dB`);
 await p4.screenshot({ path: `${process.env.SCREENSHOT ?? 'graph'}-fr4.png` });
+// Polarization multiplexing: two EMLs on X and Y, Poincaré spheres on the nodes and in the inspector.
+await p4.goto('http://localhost:4175/?example=polmux-2x100g');
+await p4.waitForFunction(() => /Opened the example “Polarization multiplexing/.test(document.querySelector('.message')?.textContent ?? '')
+  && document.querySelector('.svelte-flow__node[data-id="poi_tx"] canvas.sphere')
+  && /DOP/.test(document.querySelector('.svelte-flow__node[data-id="poi_tx"] .lcd')?.textContent ?? ''), null, { timeout: 60000 });
+const dopTx = (await p4.locator('.svelte-flow__node[data-id="poi_tx"] .lcd .value').first().textContent()).trim();
+const pbsBadge = (await p4.locator('.svelte-flow__node[data-id="pbs"] .badge').first().textContent()).trim();
+check(dopTx === '0.000' && pbsBadge === 'x at 0.0° · ER 40 dB' && /SER/.test(await p4.locator('.svelte-flow__node[data-id="ana1"] .lcd .mlabel').textContent()),
+  `?example=polmux-2x100g: transmitter DOP ${dopTx} (X and Y equal), PBS “${pbsBadge}”, both receivers analyzed`);
+await p4.locator('.svelte-flow__node[data-id="poi_rx"]').click();
+await p4.waitForSelector('.inspector canvas.sphere.interactive', { timeout: 15000 });
+const rows = await p4.locator('.inspector table.results tbody tr').count();
+check(rows === 3 && /DOP/.test(await p4.getAttribute('.inspector canvas.sphere.interactive', 'aria-label')),
+  `selecting a Poincaré analyzer shows the rotatable sphere and a table of ${rows - 1} sources plus all light`);
+// Fullscreen from the node's Scope button; the sphere fills the window; Escape closes.
+await p4.locator('.svelte-flow__node[data-id="poi_rx"] button.open').click();
+await p4.waitForSelector('.scope.full canvas.sphere.interactive', { timeout: 10000 });
+const fsBox2 = await p4.locator('.scope.full canvas.sphere').boundingBox();
+const fsPx = await p4.$eval('.scope.full canvas.sphere', (c) => c.width);
+check(fsBox2 && fsBox2.height > 700 && fsPx >= Math.floor(fsBox2.width), `Poincaré fullscreen: sphere screen ${Math.round(fsBox2?.width)} × ${Math.round(fsBox2?.height)} px, rendered at ${fsPx} px`);
+await p4.screenshot({ path: `${process.env.SCREENSHOT ?? 'graph'}-poincare-full.png` });
+// Time strip: hovering shows the instantaneous Stokes vector; ▶ Play moves the cursor by itself.
+const stripBox = await p4.locator('.scope.full .strip svg').boundingBox();
+check(!!stripBox && (await p4.locator('.scope.full .strip svg path').count()) === 4, 'Poincaré scope: time strip with s1, s2, s3 and the total power');
+await p4.mouse.move(stripBox.x + stripBox.width / 2, stripBox.y + stripBox.height / 2);
+await p4.waitForSelector('.scope.full .legend .now', { timeout: 5000 });
+const nowHover = await p4.locator('.scope.full .legend .now').textContent();
+check(/^symbol \d+\.\d: s = \(-?\d\.\d\d, -?\d\.\d\d, -?\d\.\d\d\)$/.test(nowHover.trim()), `hovering the strip reads out the moment (“${nowHover.trim()}”)`);
+await p4.mouse.move(stripBox.x + stripBox.width / 2, stripBox.y - 200);
+await p4.locator('.scope.full button.runstop').click();
+await p4.waitForTimeout(400);
+const t1 = await p4.locator('.scope.full .legend .now').textContent();
+await p4.waitForTimeout(600);
+const t2 = await p4.locator('.scope.full .legend .now').textContent();
+check(t1 !== t2 && /Stop/.test(await p4.locator('.scope.full button.runstop').textContent()), `▶ Play advances the time cursor (${t1.split(':')[0]} → ${t2.split(':')[0]})`);
+// Demux angle sweep and random-rotation statistics (PolarPanels.svelte): the receiver's
+// half-wave plate is off by 4°, so the sources sit at ±8°: crosstalk tan²(8°) = −17.1 dB at 0°,
+// best angle 8°; clicking at 8° removes the crosstalk.
+const sweepRead = async () => (await p4.locator('.scope.full .panel.sweep .read').textContent()).replace(/\s+/g, ' ');
+const r0 = await sweepRead();
+check(/θ = 0\.0°: port → eml1, crosstalk −17\.[01] dB/.test(r0) && /best 8\.0°/.test(r0), `angle sweep at the PBS angle 0°: “${r0.trim()}”`);
+const sw = await p4.locator('.scope.full .panel.sweep svg').boundingBox();
+await p4.mouse.click(sw.x + 34 + ((sw.width - 44) * 8) / 180, sw.y + sw.height / 2);
+const r8 = await sweepRead();
+check(/θ = 8\.0°/.test(r8) && /crosstalk (< −60 dB|−[3-9]\d\.\d dB)/.test(r8), `clicking at 8° moves the demux to the best angle: “${r8.trim()}”`);
+await p4.keyboard.press('ArrowRight');
+check(/θ = 9\.0°/.test(await sweepRead()), 'arrow keys step the demux angle by 1°');
+const statsRead = (await p4.locator('.scope.full .panel.stats .read').textContent()).replace(/\s+/g, ' ');
+const pct = Number(statsRead.match(/P\(XT > −20 dB\) = (\d+) %/)?.[1]);
+check(pct >= 95 && (await p4.locator('.scope.full .panel.stats path.cdf').count()) === 1, `random fiber rotation without tracking: ${statsRead.trim()}`);
+const inset = await p4.$eval('.scope.full canvas.sphere', (c) => {
+  const k = window.devicePixelRatio || 1, s = Math.round(0.2 * c.height);
+  const d = c.getContext('2d').getImageData(Math.round(14 * k), c.height - s - Math.round(14 * k), s, s).data;
+  let n = 0;
+  for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 1] > 180 && d[i + 2] < 120) n++; // eml1 yellow
+  return n;
+});
+check(inset > 30, `polarization-ellipse inset on the sphere screen (${inset} px of eml1’s ellipse)`);
+await p4.screenshot({ path: `${process.env.SCREENSHOT ?? 'graph'}-poincare-play.png` });
+await p4.locator('.scope.full button.runstop').click();
+await p4.keyboard.press('Escape');
+await p4.waitForSelector('.scope.full', { state: 'detached', timeout: 5000 });
+check(true, 'Escape closes the fullscreen sphere');
+// A resized node draws a larger sphere (the canvas follows the node size).
+const small = await p4.$eval('.svelte-flow__node[data-id="poi_tx"] canvas.sphere', (c) => c.width);
+await p4.evaluate(() => {
+  const g = JSON.parse(localStorage.getItem('lightstone.graph-editor.v1'));
+  g.layout.sizes = { ...(g.layout.sizes ?? {}), poi_tx: [420, 420] };
+  localStorage.setItem('lightstone.graph-editor.v1', JSON.stringify(g));
+});
+await p4.goto('http://localhost:4175/');
+await p4.waitForFunction(() => document.querySelector('.svelte-flow__node[data-id="poi_tx"] canvas.sphere')?.width > 0
+  && /DOP/.test(document.querySelector('.svelte-flow__node[data-id="poi_tx"] .lcd')?.textContent ?? ''), null, { timeout: 60000 });
+await p4.waitForTimeout(800);
+const big = await p4.$eval('.svelte-flow__node[data-id="poi_tx"] canvas.sphere', (c) => c.width);
+check(big > 1.5 * small, `resizing the Poincaré node enlarges its sphere (${small} → ${big} px)`);
+await p4.screenshot({ path: `${process.env.SCREENSHOT ?? 'graph'}-polmux.png` });
 await p4.close();
 
 console.log('errors:', errors.length ? errors : 'none');

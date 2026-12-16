@@ -221,6 +221,79 @@ finish(g, "400g-fr4-lane", {
                  "fiber has not been compared with measurements yet, and the model is small-signal (docs/model/eml.md).",
 }, tdecq_taps=5, notes=notes_fr4, layout_from="100g-sr-lane")
 
+# Polarization multiplexing: two EMLs on X and Y of one fiber (docs/model/pbc.md, pbs.md; V24).
+def polmux():
+    import math
+    name = "polmux-2x100g"
+    path = OUT / f"{name}.json"
+    mis_deg = 8.0
+    g = lightstone.Graph(settings={"sps": 8, "level": "field"})
+    for i, (pol, seed) in enumerate((([1.0, 1.0, 0.0, 0.0], 2731), ([1.0, -1.0, 0.0, 0.0], 1234)), start=1):
+        g.add(f"src{i}", "prbs13q", seed=seed)
+        g.add(f"drv{i}", "driver")
+        g.add(f"eml{i}", "eml", eml={"wavelength": 1310e-9}, stokes=pol)
+        g.chain(f"src{i}", f"drv{i}", f"eml{i}")
+    g.add("pbc", "pbc").wire("eml1", "pbc.x").wire("eml2", "pbc.y")
+    g.add("poi_tx", "poincare_analyzer").wire("pbc", "poi_tx")
+    g.add("fib", "smf", length=2000.0)
+    g.add("pc", "waveplate", retardance=0.5, angle=math.radians(mis_deg / 2))
+    g.add("poi_rx", "poincare_analyzer").wire("pc", "poi_rx")
+    g.add("pbs", "pbs")
+    g.chain("pbc", "fib", "pc", "pbs")
+    for i, port in ((1, "x"), (2, "y")):
+        g.add(f"pin{i}", "pin", responsivity=0.8, responsivity_wavelength=1310e-9)
+        g.add(f"tia{i}", "tia").add(f"rxf{i}", "bessel_thomson").add(f"ffe{i}", "ffe", n_taps=5)
+        g.add(f"ana{i}", "pam4_analyzer")
+        g.wire(f"pbs.{port}", f"pin{i}").chain(f"pin{i}", f"tia{i}", f"rxf{i}", f"ffe{i}", f"ana{i}")
+        g.wire(f"src{i}", f"ffe{i}.ref").wire(f"src{i}", f"ana{i}.ref")
+    cfg = g.config
+    pos = {"src1": [0, 0], "drv1": [280, 0], "eml1": [560, 0], "src2": [0, 170], "drv2": [280, 170], "eml2": [560, 170],
+           "pbc": [860, 85], "poi_tx": [860, 260], "fib": [1140, 85], "pc": [1420, 85], "poi_rx": [1420, 260], "pbs": [1700, 85]}
+    for i, y in ((1, 0), (2, 170)):
+        for j, k in enumerate(("pin", "tia", "rxf", "ffe", "ana")):
+            pos[f"{k}{i}"] = [1980 + 280 * j, y]
+    r = lightstone.Graph(json.loads(json.dumps(cfg))).run()
+    ser = [r.report(f"ana{i}")["ser"] for i in (1, 2)]
+    tx, rx = r.report("poi_tx"), r.report("poi_rx")
+    xt = math.sin(math.radians(mis_deg)) ** 2
+    notes = [
+        note("note1", 0, -320, 1960, 260, f"""# Polarization multiplexing: 2 × 100G on one wavelength
+
+Two EMLs at 1310 nm send independent 53 GBd PAM-4 streams on the two orthogonal polarizations of one single-mode fiber: a **polarization beam combiner** puts laser 1 on X and laser 2 on Y, a **polarization beam splitter** separates them again at the receiver. The two lasers are independent, so their light adds without interference.
+
+The **Poincaré analyzers** show the polarization: at the transmitter the two sources sit on opposite points of the sphere (X at s₁ = +1, Y at s₁ = −1), and the total light moves along the s₁ axis as the two PAM-4 powers change (average DOP {tx['dop']:.2f}). A polarization controller (here one half-wave plate) aligns the light to the PBS. It is **misaligned by {mis_deg:.0f}°**, so each receiver gets sin²({mis_deg:.0f}°) = {100 * xt:.1f} % ({10 * math.log10(xt):.0f} dB) of the other channel: SER {sci(ser[0])} / {sci(ser[1])}.
+
+The graph runs at the field level (⚙ Settings → Signal level); polarization needs *stokes* or *field*."""),
+        note("note2", 0, 560, 1400, 250, """### Try this
+
+- **Align:** set the half-wave plate's slow axis to 0°: the crosstalk vanishes. At 22.5° (45° rotation) each receiver gets half of each channel and the eye closes.
+- **Real fiber:** tick *Polarization rotation* on the fiber: the states move to random points of the sphere, and the receivers get a mix of both channels. Turn the waveplate (or add a quarter-wave plate) to bring them back onto s₁ = ±1, watching the receiver-side sphere. Note: both lasers carry the same PRBS13Q, shifted by thousands of symbols (as from one pattern generator and a delay line), so an analyzer that synchronizes to the pattern may lock onto the *other* channel and still show a clean eye: the sphere tells which one arrives.
+- **Why products don't do this:** the fiber's rotation drifts with temperature and handling, so a real IM/DD receiver would need fast polarization tracking. Coherent receivers separate the polarizations in DSP instead."""),
+    ]
+    cfg["layout"] = {
+        "positions": pos,
+        "frames": [
+            {"id": "frame1", "label": "Two transmitters, X and Y", "x": -20, "y": -40, "w": 1180, "h": 420},
+            {"id": "frame2", "label": "Channel and polarization controller", "x": 1120, "y": 40, "w": 820, "h": 340},
+            {"id": "frame3", "label": "Receivers X and Y", "x": 1960, "y": -40, "w": 1400, "h": 420},
+        ],
+        "notes": notes,
+        "example": {
+            "label": "Polarization multiplexing 2 × 100G (1310 nm)",
+            "note": "two EMLs on X and Y, PBC, 2 km SMF, polarization controller, PBS; Poincaré spheres",
+            "describes": "Polarization multiplexing with direct detection: two independent 53.125 GBd PAM-4 channels on the "
+                         "two polarizations of one wavelength, separated by a polarization beam splitter.",
+            "from_standard": ["symbol rate 53.125 GBd PAM-4 (as 100G-per-lane Ethernet); not an IEEE PMD"],
+            "lightstone_defaults": ["EML, fiber and receiver defaults as in the 400GBASE-FR4 lane", f"polarization controller misaligned by {mis_deg:.0f} degrees"],
+            "validated": "The polarization optics and the crosstalk sin^2 are validated exactly (V24); the link itself is an illustration.",
+        },
+    }
+    path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
+    print(f"{name}: SER {ser[0]:.2e} / {ser[1]:.2e}, DOP Tx {tx['dop']:.3f}, Rx {rx['dop']:.3f}, crosstalk {xt:.4f}")
+
+
+polmux()
+
 # SWDM4 (hand-made layout, examples/graphs/links/swdm4-wdm-link.json): only its notes are generated.
 path = OUT / "swdm4-wdm-link.json"
 cfg = json.loads(path.read_text())

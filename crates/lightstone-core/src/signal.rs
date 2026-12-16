@@ -735,6 +735,58 @@ pub struct Contribution {
     pub prop: Propagation,
     /// Extra linear filter common to all mode bins (custom linear components).
     pub h_extra: Option<Spectrum>,
+    /// Polarization elements passed since the source or the last launch, as one Jones matrix
+    /// (`eq:pol-jones`), applied to every mode bin's polarization state. `None` = identity.
+    pub jones: Option<Jones>,
+}
+
+/// 2×2 Jones matrix \[[j_xx, j_xy\], \[j_yx, j_yy\]\].
+pub type Jones = [[Complex64; 2]; 2];
+
+/// J·e.
+pub fn jones_apply(j: &Jones, e: &[Complex64; 2]) -> [Complex64; 2] {
+    [
+        j[0][0] * e[0] + j[0][1] * e[1],
+        j[1][0] * e[0] + j[1][1] * e[1],
+    ]
+}
+
+/// a·b (b acts first).
+pub fn jones_mul(a: &Jones, b: &Jones) -> Jones {
+    let mut c = [[Complex64::new(0.0, 0.0); 2]; 2];
+    for (i, row) in c.iter_mut().enumerate() {
+        for (k, x) in row.iter_mut().enumerate() {
+            *x = a[i][0] * b[0][k] + a[i][1] * b[1][k];
+        }
+    }
+    c
+}
+
+/// Stokes vector \[W\] of light with Stokes vector `s` after the Jones matrix `j` (exact for
+/// partially polarized light: applied to its incoherent Jones decomposition).
+pub fn stokes_through(j: &Jones, s: &[f64; 4]) -> [f64; 4] {
+    if s[0] <= 0.0 {
+        return [0.0; 4];
+    }
+    let norm = [1.0, s[1] / s[0], s[2] / s[0], s[3] / s[0]];
+    jones_decomposition(s[0], &norm)
+        .iter()
+        .map(|e| jones_to_stokes(&jones_apply(j, e)))
+        .fold([0.0; 4], |a, b| {
+            [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]]
+        })
+}
+
+impl BinState {
+    /// The state after the Jones matrix `j`.
+    pub fn through(&self, j: &Jones) -> BinState {
+        match self {
+            // No polarization state at the `Power` level: polarization components refuse it.
+            BinState::Power(p) => BinState::Power(*p),
+            BinState::Stokes(s) => BinState::Stokes(stokes_through(j, s)),
+            BinState::Field(c) => BinState::Field(c.iter().map(|e| jones_apply(j, e)).collect()),
+        }
+    }
 }
 
 /// Explicit per-mode-bin power waveforms of a contribution (signal-spec 3.3).
@@ -744,6 +796,57 @@ pub struct MaterializedOptical {
 }
 
 impl Contribution {
+    /// Pass a polarization element `j` (left-multiplied onto `jones`).
+    pub fn apply_jones(&mut self, j: &Jones) {
+        self.jones = Some(match &self.jones {
+            None => *j,
+            Some(x) => jones_mul(j, x),
+        });
+    }
+
+    /// Power of mode bin `b` after the pending polarization elements.
+    fn bin_power(&self, b: &ModeBin) -> f64 {
+        match &self.jones {
+            None => b.state.power(),
+            Some(j) => b.state.through(j).power(),
+        }
+    }
+
+    /// Emitted state of the source (unit power) after the pending polarization elements:
+    /// (power transmission, normalized Stokes vector). Before the first fiber.
+    pub fn free_space_polarization(&self) -> (f64, [f64; 4]) {
+        let s = self.source.stokes;
+        match &self.jones {
+            None => (1.0, s),
+            Some(j) => {
+                let o = stokes_through(j, &s);
+                if o[0] > 0.0 {
+                    (o[0], [1.0, o[1] / o[0], o[2] / o[0], o[3] / o[0]])
+                } else {
+                    (0.0, s)
+                }
+            }
+        }
+    }
+
+    /// Stokes vectors \[W, relative\] of every mode bin after the pending polarization
+    /// elements (all light collected); one entry before the first fiber.
+    pub fn stokes_bins(&self) -> Vec<[f64; 4]> {
+        match &self.prop {
+            Propagation::FreeSpace { factor, .. } => {
+                let (t, s) = self.free_space_polarization();
+                vec![s.map(|x| x * t * factor)]
+            }
+            Propagation::Guided { mode_bins, .. } => mode_bins
+                .iter()
+                .map(|b| match &self.jones {
+                    None => b.state.stokes(),
+                    Some(j) => b.state.through(j).stokes(),
+                })
+                .collect(),
+        }
+    }
+
     /// Polarization-independent power transmission `t`.
     pub fn scale(&mut self, t: f64) {
         match &mut self.prop {
@@ -758,9 +861,9 @@ impl Contribution {
     /// including the DC gain of `h_extra`.
     pub fn transmission(&self) -> f64 {
         let t: f64 = match &self.prop {
-            Propagation::FreeSpace { factor, .. } => *factor,
+            Propagation::FreeSpace { factor, .. } => *factor * self.free_space_polarization().0,
             Propagation::Guided { mode_bins, .. } => {
-                mode_bins.iter().map(|b| b.state.power()).sum()
+                mode_bins.iter().map(|b| self.bin_power(b)).sum()
             }
         };
         t * self.h_extra.as_ref().map_or(1.0, |h| h[0].re)
@@ -815,14 +918,14 @@ impl Contribution {
                 terms: vec![ChannelTerm {
                     l: 0,
                     m: 0,
-                    weight: *factor,
+                    weight: *factor * self.free_space_polarization().0,
                     delay: 0.0,
                     sigma: 0.0,
                     dl: 0.0,
                 }],
                 mean_delay: 0.0,
                 rms_delay_spread: 0.0,
-                transmission: *factor,
+                transmission: *factor * self.free_space_polarization().0,
             },
             Propagation::Guided {
                 mode_bins,
@@ -835,9 +938,9 @@ impl Contribution {
                     .zip(&eta)
                     .map(|(b, e)| {
                         if rd.is_some() {
-                            b.state.power() * e
+                            self.bin_power(b) * e
                         } else {
-                            b.state.power()
+                            self.bin_power(b)
                         }
                     })
                     .collect();

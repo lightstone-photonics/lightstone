@@ -35,6 +35,7 @@ The references are analytic results, an independent NumPy implementation (`refer
 | V21 | Transmitter + TDECQ | Calibrate on back-to-back numbers (overshoot, R_LM, TDECQ), predict TDECQ through the 802.3db fiber emulation (33.6 / 20.7 / 18 GHz), vs. FFE taps, overshoot at 1e-2 | Published measurement: Marvell (ghiasi_802.3db_01_092321) | Prediction within 0.5 dB of the mean published value (their own repeatability: 0.3 dB) |
 | V22 | Single-mode IM/DD | (a) 802.3 SMF dispersion formula with the worst-case fibers; (b) small-signal chirp–dispersion transfer of EML → SMF; (c) TDECQ of the FR4 lane vs. chirp sign | (a) 802.3cu FR4 limits −11.7 / +6.6 ps/nm and the 10 km table of stassar_cu_adhoc_041719; (b) closed form cos θ − α sin θ; (c) expected physics (pulse compression) | (a) < 0.06 ps/nm; (b) < 10⁻¹²; (c) qualitative |
 | V23 | Single-mode, field level | Complex-envelope model of EML → SMF (`level` = `field`): independent NumPy implementation; small-signal limit; TDECQ error map of the small-signal model | NumPy reference; V22 model in the limit | < 10⁻⁹; error ∝ modulation depth; map documented |
+| V24 | Polarization | Polarizer, waveplate, PBS/PBC, fiber rotation, Poincaré analyzer; polarization multiplexing with two lasers | Malus' law, Jones calculus (signal-spec 8.6 P1–P4), crosstalk sin²φ | < 10⁻⁹ (crosstalk sample by sample < 10⁻¹²) |
 | V18 | Fiber | OM3/OM4 effective bandwidth 844–918 nm (presets, modes at each λ, same dispersion term) | IEEE 802.3cm table (TIA worst-case EMB + 10G-model dispersion) | 850 nm within 1 %; gap pinned: OM4 +20…28 %, OM3 +6…12 % at 918 nm (documented, not a pass criterion) |
 | S1/S2 | Analysis | Electrical / optical spectrum analyzer | Parseval (signal variance, mean σ²), Bessel–Thomson −3 dB point; OSA total power and line shape | 10⁻⁹ / 10⁻³ |
 | S3 | Analysis | Electrical analyzer transfer function CH2/CH1 across the receive filter (TIA output → Bessel–Thomson output) | Analytic 4th-order Bessel–Thomson H(f): gain, group delay, −3 dB frequency, delay | gain < 0.02 dB; group delay < 0.01 ps (≤ f_3dB), < 0.15 ps (≤ 1.2 baud); f_3dB < 0.5 % |
@@ -210,9 +211,19 @@ Findings:
 - **With chirp and long fiber it fails, always optimistically**: at 10 km and α = 2 it predicts better than back-to-back (negative TDECQ from pulse compression that the field model limits), and at 20 km it misses by 0.6–3.8 dB. LR (10 km) links with chirped EMLs need the field level.
 - Not yet compared with measurements (as for V22).
 
+## 8. V24: polarization optics and polarization multiplexing
+
+**Model** (`docs/model/polarizer.md`, `waveplate.md`, `pbs.md`, `pbc.md`, `poincare-analyzer.md`). Polarization elements are 2×2 Jones matrices accumulated per source contribution and applied to its polarization state (exact for partially polarized light through its incoherent Jones decomposition). They need the `stokes` or `field` level. Light of different lasers is incoherent and adds in power. Not yet: one laser split onto both polarizations (coherent recombination).
+
+**Tests** (`graph_tests.rs`, `polarization`; `tests/python/test_v24_polarization.py`):
+- **P1**: without polarization components the detected power is the same at the `power`, `stokes` and `field` levels (< 10⁻¹²). At `power` the components stop with a message.
+- **P2**: Malus' law with a 30 dB extinction floor at three angles, and ½ for unpolarized light, at `stokes` and `field` (< 10⁻⁹).
+- **P3/P4**: λ/4 at 45° turns linear 0° into circular; λ/2 at θ gives linear 2θ; two equal orthogonal sources give DOP < 0.02 and a trajectory on the s₁ axis; a random fiber rotation keeps DOP = 1 and the two channels antipodal.
+- **V24a**, polarization multiplexing: two EMLs on X and Y, a PBC, a half-wave plate rotating by φ, a PBS. The detected power at `x` is cos²φ·P_X(t) + sin²φ·P_Y(t) sample by sample (< 10⁻¹²) at `stokes` and `field`, and on average with 2 km of fiber in between. On the example `links/polmux-2x100g.json` (2 × 53 GBd PAM-4 at 1310 nm, 2 km), the SER of both channels stays below 10⁻¹² up to 8° rotation (crosstalk 1.9 %), is 3 × 10⁻¹¹ at 20° (11.7 %), 0.19 at 30° and 0.56 at 45°.
+
 ---
 
-## 8. Results by test
+## 9. Results by test
 
 | ID | Where | Result |
 |---|---|---|
@@ -233,11 +244,12 @@ Findings:
 | V21 | `tests/python/test_v21_marvell.py` | Partial. Calibrated on back-to-back overshoot, R_LM and TDECQ; predicted TDECQ through the 802.3db fiber emulation: 33.6 GHz within 0.05 dB, 20.7 GHz +0.13…+0.29 dB, 18 GHz +0.33…+0.53 dB against the published mean (repeatability 0.3 dB). TDECQ vs. overshoot not reproduced (driver re-optimized per point in the measurement) (Section 5) |
 | V22 | `graph_tests.rs` (`single_mode`), `tests/python/test_v22_single_mode.py` | Pass. 802.3 dispersion limits within 0.06 ps/nm; chirp–dispersion transfer exact (< 10⁻¹²); G.652 preset dispersion between the 802.3 worst cases; TDECQ vs. chirp sign as expected (Section 6). No measurement comparison yet |
 | V23 | `graph_tests.rs` (`single_mode`), `tests/python/test_v23_field.py` | Pass. Field model equals a NumPy implementation (< 10⁻¹²); small-signal limit reached; small-signal TDECQ error ≤ 0.01 dB at 2 km, up to 3.8 dB with strong chirp at 20 km (Section 7) |
+| V24 | `graph_tests.rs` (`polarization`), `tests/python/test_v24_polarization.py` | Pass. Malus' law, waveplate rotations, DOP of orthogonal sources, unitary fiber rotation; polmux crosstalk sin²φ exact (Section 8) |
 | V15 | `tests/python` | Pass, with the tolerances in Section 1. The original 10⁻⁹ target was not reachable: finite-difference derivatives of n_eff(λ) amplify the ~10⁻¹³ eigenvalue differences between the two solvers |
 
 ---
 
-## 9. Known limitations
+## 10. Known limitations
 
 - TDECQ uses MMSE taps and symbol-aware histograms; V19 sizes the deviations against an independent implementation of the IEEE method (0.02–0.09 dB conservative). Not compared with a commercial scope or measured TDECQ.
 - α is a calibrated parameter, not a measured profile. Profile dispersion is modeled since v0.12 (germania-doped core).
@@ -247,11 +259,12 @@ Findings:
 - Chromatic dispersion of the launched modes is about 6 % below the IEEE 802.3 MMF value (V14b), which makes the 100 m TDECQ 0.1–0.3 dB optimistic.
 - Two comparisons with published measurements: V20 (RIN and ER unknown and fitted) and V21 (calibrated back-to-back, predicted with fiber emulation: up to 0.5 dB pessimistic for the 18 GHz filter). No comparison with measured waveforms.
 - Single-mode links: the `power` level uses a small-signal chirp–dispersion model, accurate at FR reach but optimistic with chirp at 10 km and beyond (V23); the `field` level is exact for the signal, with the noise linearized. No adiabatic chirp (DML), no MPI. Not compared with single-mode measurements yet.
+- Polarization: fixed polarization per source and per fiber span; no PMD, no polarization-dependent loss in fibers, no time-varying polarization, no coherent recombination of one laser on two polarizations (V24).
 - RIN is white (no relaxation-oscillation peak) and grows with the power level. V21 suggests the measured transmitter's noise is mostly level-independent (threshold adjustment); the noise model does not explain V21's pessimistic narrow-filter TDECQ, the transmitter's ISI is the likelier cause (`scripts/v21_noise_models.py`).
 - If you have measured eye diagrams, SER or TDECQ of a multimode link, please open an issue.
 
 ---
 
-## 10. Browser performance
+## 11. Browser performance
 
 Measured in headless Chromium in a development VM (software rendering), not on a laptop: a fiber-length change ≈ 95–100 ms engine time (≈ 125 ms until painted), a connector-offset change ≈ 150 ms (includes re-coupling); TDECQ runs only on slider release (≈ 70 ms).

@@ -258,6 +258,24 @@ pub struct FiberConfig {
     /// `None` = polarization kept.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rotation: Option<RotationSpec>,
+    /// Distributed power coupling between adjacent principal mode groups (`eq:fmf-coupling`);
+    /// `None` = no coupling.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode_coupling: Option<ModeCouplingSpec>,
+}
+
+/// Distributed coupling between adjacent mode groups (coupled-power model, first order).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModeCouplingSpec {
+    /// Power moved from a group into each adjacent group per km \[dB\] (e.g. −30: 0.1 %/km).
+    pub crosstalk_db_per_km: f64,
+}
+
+impl ModeCouplingSpec {
+    /// Coupling coefficient κ \[1/m\]: fraction moved into each adjacent group per metre.
+    pub fn kappa(&self) -> f64 {
+        10f64.powf(self.crosstalk_db_per_km / 10.0) / 1000.0
+    }
 }
 
 /// A fixed polarization rotation drawn from `seed`: uniformly distributed over all rotations
@@ -347,6 +365,49 @@ impl SmfType {
             domain_factor: 5.0,
             dispersion: None,
             rotation: None,
+            mode_coupling: None,
+        }
+    }
+}
+
+/// Few-mode fiber types (component `fmf`, docs/model/fmf.md).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FmfType {
+    /// Graded-index few-mode fiber for mode-group multiplexing (illustrative design, not a
+    /// product): six principal mode groups at 1550 nm, groups 1–3 within ≈ 30 ps/km.
+    #[default]
+    Graded,
+}
+
+/// Maximum attenuation accepted by the `fmf` preset \[dB/km\].
+pub const FMF_MAX_ATTENUATION_DB_PER_KM: f64 = 1.0;
+
+impl FmfType {
+    pub fn name(self) -> &'static str {
+        match self {
+            FmfType::Graded => "graded-index FMF",
+        }
+    }
+
+    /// The preset's fiber: germania-doped graded core, a = 18 µm, NA 0.16 (at 850 nm),
+    /// α = 1.90 (lowest delay spread of groups 1–3 at 1550 nm: LP11 +21, LP02 +8, LP21
+    /// +27 ps/km relative to LP01); 2 km, 0.25 dB/km at every wavelength (C-band value).
+    pub fn config(self) -> FiberConfig {
+        FiberConfig {
+            length: 2000.0,
+            core_radius: 18e-6,
+            na: 0.16,
+            profile: Profile::Graded { alpha: 1.90 },
+            core_material: CoreMaterial::GermaniaDoped,
+            attenuation_db_per_km: 0.25,
+            attenuation_spectrum: AttenuationSpectrum::Flat,
+            extra_loss_db: 0.0,
+            grid_points_per_radius: 300,
+            domain_factor: 3.0,
+            dispersion: None,
+            rotation: None,
+            mode_coupling: None,
         }
     }
 }
@@ -410,6 +471,7 @@ impl MmfType {
             domain_factor: 2.0,
             dispersion: None,
             rotation: None,
+            mode_coupling: None,
         }
     }
 
@@ -427,6 +489,7 @@ impl MmfType {
                 && p.domain_factor == f.domain_factor
                 && p.dispersion == f.dispersion
                 && p.rotation == f.rotation
+                && p.mode_coupling == f.mode_coupling
         })
     }
 }

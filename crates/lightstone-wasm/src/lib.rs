@@ -572,14 +572,14 @@ impl Graph {
         v.to_string()
     }
 
-    /// Mode powers (normalized to 1) of the optical signal at `node.out`, per mode of the
-    /// signal's basis, with the bins' accumulated delays: (basis, [(mode index, power,
-    /// delay, group)]). `None` unless the signal is guided.
-    fn mode_powers(&self, node: &str) -> Option<(Arc<ModeSet>, Vec<ModePower>)> {
+    /// Mode powers (normalized to 1) of source contribution `source` of the optical signal at
+    /// `node.out`, per mode of the signal's basis, with the bins' accumulated delays: (basis,
+    /// [(mode index, power, delay, group)]). `None` unless the signal is guided.
+    fn mode_powers(&self, node: &str, source: usize) -> Option<(Arc<ModeSet>, Vec<ModePower>)> {
         let Some(Signal::Optical(w)) = self.engine.output(node, "out") else {
             return None;
         };
-        let c = w.forward.contributions.first()?;
+        let c = w.forward.contributions.get(source)?;
         let Propagation::Guided {
             basis, mode_bins, ..
         } = &c.prop
@@ -610,18 +610,26 @@ impl Graph {
 
     /// Fiber view of a `fiber` node (index profile, mode delays and powers at its output,
     /// transfer function from the source to this point, launch metrics) as JSON in the shape
-    /// of the system view's fiber summary: `{ fiber, modes, group_power, metrics }`.
-    pub fn fiber_view(&mut self, node: &str) -> String {
+    /// of the system view's fiber summary: `{ fiber, modes, group_power, metrics }`, for the
+    /// light of source contribution `source` (index; `sources` lists them all).
+    pub fn fiber_view(&mut self, node: &str, source: usize) -> String {
         let Some(Report::FiberSpan { basis, launch }) = self.engine.report(node).cloned() else {
-            return "null".into();
-        };
-        let Some((set, powers)) = self.mode_powers(node) else {
             return "null".into();
         };
         let Some(Signal::Optical(w)) = self.engine.output(node, "out").cloned() else {
             return "null".into();
         };
-        let c = &w.forward.contributions[0];
+        let source = source.min(w.forward.contributions.len().saturating_sub(1));
+        let Some((set, powers)) = self.mode_powers(node, source) else {
+            return "null".into();
+        };
+        let c = &w.forward.contributions[source];
+        let sources: Vec<&str> = w
+            .forward
+            .contributions
+            .iter()
+            .map(|c| c.source.node.as_str())
+            .collect();
         let ch = c.channel(None);
         let h0 = ch.response(0.0).norm().max(1e-300);
         let modal = lightstone_core::fiber::FiberChannel {
@@ -688,6 +696,9 @@ impl Graph {
             "modes": modes,
             "group_power": group_power,
             "first_span": launch.is_some(),
+            "by_group": launch.as_ref().is_some_and(|l| l.by_group),
+            "sources": sources,
+            "source": source,
             "metrics": {
                 "v_number": basis.v_number,
                 "modes": basis.modes.len(),
@@ -711,11 +722,12 @@ impl Graph {
         n: usize,
         extent: f64,
         mode_index: usize,
+        source: usize,
     ) -> Vec<f32> {
         let Some(Report::FiberSpan { launch, .. }) = self.engine.report(node).cloned() else {
             return vec![0.0; n * n];
         };
-        let Some((set, powers)) = self.mode_powers(node) else {
+        let Some((set, powers)) = self.mode_powers(node, source) else {
             return vec![0.0; n * n];
         };
         let mut per_mode = vec![0.0; set.modes.len()];

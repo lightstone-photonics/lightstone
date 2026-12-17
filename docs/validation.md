@@ -36,6 +36,8 @@ The references are analytic results, an independent NumPy implementation (`refer
 | V22 | Single-mode IM/DD | (a) 802.3 SMF dispersion formula with the worst-case fibers; (b) small-signal chirp–dispersion transfer of EML → SMF; (c) TDECQ of the FR4 lane vs. chirp sign | (a) 802.3cu FR4 limits −11.7 / +6.6 ps/nm and the 10 km table of stassar_cu_adhoc_041719; (b) closed form cos θ − α sin θ; (c) expected physics (pulse compression) | (a) < 0.06 ps/nm; (b) < 10⁻¹²; (c) qualitative |
 | V23 | Single-mode, field level | Complex-envelope model of EML → SMF (`level` = `field`): independent NumPy implementation; small-signal limit; TDECQ error map of the small-signal model | NumPy reference; V22 model in the limit | < 10⁻⁹; error ∝ modulation depth; map documented |
 | V24 | Polarization | Polarizer, waveplate, paddle polarization controller, PBS/PBC, fiber rotation, Poincaré analyzer; polarization multiplexing with two lasers | Malus' law, Jones calculus (signal-spec 8.6 P1–P4), crosstalk sin²φ | < 10⁻⁹ (crosstalk sample by sample < 10⁻¹²) |
+| V25 | Mode-group multiplexing | Few-mode fiber, mode-group multiplexer and demultiplexer, distributed coupling between groups | Closed forms; exact coupled-power equations | < 10⁻¹² (lumped), < 10⁻⁸ (box transfer), O((κL)²) (first order) |
+| V26 | Optical amplifier | Erbium-doped fiber amplifier, single- and few-mode: gain, saturation, ASE, noise figure, overlap integrals per mode group, beat noise | Closed forms (unpumped, fully inverted, saturated two-level solution, quantum-limit NF) | 0.01–0.05 dB; beat noise 10⁻⁶ |
 | V18 | Fiber | OM3/OM4 effective bandwidth 844–918 nm (presets, modes at each λ, same dispersion term) | IEEE 802.3cm table (TIA worst-case EMB + 10G-model dispersion) | 850 nm within 1 %; gap pinned: OM4 +20…28 %, OM3 +6…12 % at 918 nm (documented, not a pass criterion) |
 | S1/S2 | Analysis | Electrical / optical spectrum analyzer | Parseval (signal variance, mean σ²), Bessel–Thomson −3 dB point; OSA total power and line shape | 10⁻⁹ / 10⁻³ |
 | S3 | Analysis | Electrical analyzer transfer function CH2/CH1 across the receive filter (TIA output → Bessel–Thomson output) | Analytic 4th-order Bessel–Thomson H(f): gain, group delay, −3 dB frequency, delay | gain < 0.02 dB; group delay < 0.01 ps (≤ f_3dB), < 0.15 ps (≤ 1.2 baud); f_3dB < 0.5 % |
@@ -224,7 +226,34 @@ Findings:
 
 ---
 
-## 9. Results by test
+## 9. V25: mode-group multiplexing over few-mode fiber
+
+**Model** (`docs/model/fmf.md`, `mode-mux.md`, `mode-demux.md`). Space-division multiplexing by principal mode groups with direct detection: a mode-group multiplexer launches channel k into group g_k, the few-mode fiber couples adjacent groups weakly (coupled-power model, first order in κL), and a demultiplexer sends each group to its own receiver. No MIMO: light in the wrong group is crosstalk. Light that changes group along the fiber arrives spread out between the two groups' delays (a box of width |τ_a − τ_h|·L). Not modeled: per-mode coherent MDM with MIMO, mode-dependent loss, strong coupling.
+
+**Tests** (`graph_tests.rs`, `sdm`; `tests/python/test_v25_mgdm.py`):
+- **M1**, lumped crosstalk: three EMLs at 1550 nm, mux, 2 km few-mode fiber without coupling, demux. Receiver k gets Σ_h mux(j→h)·demux(k←h)·T of channel j, exactly (< 10⁻¹²); with −20 dB per adjacent group in both devices the neighbours arrive 17 dB below the wanted channel.
+- **M2**, distributed coupling: group 1 launched, −20 dB/km over 2 km. The group-2 port carries κL·T with the box spread |τ₁ − τ₂|·L around (τ₁ + τ₂)L/2, transfer κL·T·sinc(πf|τ₁ − τ₂|L) (< 10⁻⁸); the group-1 port T·(1 − κL).
+- **M2b**: the first-order transfer against the exact two-group coupled-power equations (matrix exponential per frequency, 0–100 GHz): difference < 1.5·(κL)² for κL = 0.001 … 0.05.
+- **M3**: total power over the six groups conserved (< 10⁻¹²); a group couples only into its neighbours.
+- **Link** (`links/mgdm-3x100g-fmf.json`, 3 × 53.125 GBd PAM-4, 2 km): SER of every channel below 10⁻¹⁸ with −20 dB devices and −25 dB/km fiber coupling; with −12 dB devices the middle channel (two neighbours) fails first (SER 4 × 10⁻³, outer channels 4 × 10⁻¹¹ and 2 × 10⁻⁷).
+
+The few-mode fiber (graded-index, a = 18 µm, α = 1.90) and the device values are illustrative; nothing here is compared with a measurement yet. A published reference for a later comparison: mode-group multiplexing with direct detection over 2.2 km of OM2 fiber with four mode groups (Benyahya et al., JLT 2018).
+
+## 10. V26: erbium-doped fiber amplifier, single- and few-mode
+
+**Model** (`docs/model/edfa.md`). Two-level Er³⁺ rate and propagation equations with the transverse dependence kept: the population at every radius follows the local intensities of signals, pump and ASE, and each light's gain is its overlap integral with the inverted ions. That gives single-mode gain, saturation and ASE, and for few-mode fiber the gain per mode group (differential modal gain) from the doping profile and the pump's mode. ASE travels on as an optical contribution; the photodiode adds signal–ASE and ASE–ASE beat noise. Cross sections are illustrative (tabulated absorption, McCumber emission).
+
+**Tests** (`graph_tests.rs`, `edfa`; `tests/python/test_v26_edfa.py`):
+- **E1**, unpumped: transmission exp(−σ_a Γ n_t L), Γ from the mode solver (within 0.02 dB).
+- **E2**, full inversion: gain exp(σ_e Γ n_t L) (within 0.05 dB); ASE per mode and polarization n_sp·hν·(G − 1) with n_sp ∈ [1, 1.01]; noise figure 2·n_sp, the 3 dB quantum limit.
+- **E3**, saturation: against the closed-form two-level solution for confined doping (Saleh et al. 1990), from −20 to +6 dBm input, within 0.01 dB.
+- **E4**, few-mode overlap integrals: the absorption of mode groups 1–3 of the few-mode fiber for whole-core and ring doping equals exp(−σ_a Γ_g n_t L) with Γ_g the group's power in the doped region (within 0.03 dB).
+- **E5**, beat noise: the receiver's σ² equals Z²(fs/2)(4R²S·P̄ + 4R²S²B_o) to 10⁻⁶; the ASE power reaches the detector.
+- **Link** (`links/fm-edfa-mgdm.json`): with 15 dB extra loss the three mode-group channels fail without the amplifier (SER ≈ 7 × 10⁻²). With a cladding-pumped few-mode EDFA all groups gain 15.1–15.6 dB (NF 5.5 dB), SER 3–6 × 10⁻⁶. With a 0.3 W LP01 core pump the gains spread over 28 dB and groups 2 and 3 fail.
+
+Not compared with a measured amplifier: the cross sections are a typical shape, the fiber an illustrative design. Candidates for a comparison: published single-mode EDFA gain and NF curves, and few-mode EDFA DMG measurements (e.g. Ip 2012).
+
+## 11. Results by test
 
 | ID | Where | Result |
 |---|---|---|
@@ -246,11 +275,13 @@ Findings:
 | V22 | `graph_tests.rs` (`single_mode`), `tests/python/test_v22_single_mode.py` | Pass. 802.3 dispersion limits within 0.06 ps/nm; chirp–dispersion transfer exact (< 10⁻¹²); G.652 preset dispersion between the 802.3 worst cases; TDECQ vs. chirp sign as expected (Section 6). No measurement comparison yet |
 | V23 | `graph_tests.rs` (`single_mode`), `tests/python/test_v23_field.py` | Pass. Field model equals a NumPy implementation (< 10⁻¹²); small-signal limit reached; small-signal TDECQ error ≤ 0.01 dB at 2 km, up to 3.8 dB with strong chirp at 20 km (Section 7) |
 | V24 | `graph_tests.rs` (`polarization`), `tests/python/test_v24_polarization.py` | Pass. Malus' law, waveplate rotations, paddle controller (bend retardance, any-to-any state), DOP of orthogonal sources, unitary fiber rotation; polmux crosstalk sin²φ exact (Section 8) |
+| V25 | `graph_tests.rs` (`sdm`), `tests/python/test_v25_mgdm.py` | Pass. Lumped and distributed crosstalk exact; first order within 1.5·(κL)² of the exact coupled-power solution; power conserved (Section 9) |
+| V26 | `graph_tests.rs` (`edfa`), `tests/python/test_v26_edfa.py` | Pass. Gain unpumped, fully inverted and saturated within 0.01–0.05 dB of the closed forms; NF at the quantum limit; few-mode overlap integrals; beat noise exact (Section 10) |
 | V15 | `tests/python` | Pass, with the tolerances in Section 1. The original 10⁻⁹ target was not reachable: finite-difference derivatives of n_eff(λ) amplify the ~10⁻¹³ eigenvalue differences between the two solvers |
 
 ---
 
-## 10. Known limitations
+## 12. Known limitations
 
 - TDECQ uses MMSE taps and symbol-aware histograms; V19 sizes the deviations against an independent implementation of the IEEE method (0.02–0.09 dB conservative). Not compared with a commercial scope or measured TDECQ.
 - α is a calibrated parameter, not a measured profile. Profile dispersion is modeled since v0.12 (germania-doped core).
@@ -266,6 +297,6 @@ Findings:
 
 ---
 
-## 11. Browser performance
+## 13. Browser performance
 
 Measured in headless Chromium in a development VM (software rendering), not on a laptop: a fiber-length change ≈ 95–100 ms engine time (≈ 125 ms until painted), a connector-offset change ≈ 150 ms (includes re-coupling); TDECQ runs only on slider release (≈ 70 ms).

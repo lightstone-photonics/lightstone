@@ -2031,3 +2031,556 @@ mod polarization {
         );
     }
 }
+
+// Mode-group division multiplexing over few-mode fiber (docs/model/fmf.md, mode-mux.md,
+// mode-demux.md; validation V25, design-document Section 19)
+mod sdm {
+    use super::*;
+    use crate::fiber::{box_spread, FiberChannel};
+    use crate::sdm::ModeGroupMuxParams;
+    use num_complex::Complex64;
+    use serde_json::Value;
+    use std::f64::consts::PI;
+
+    const LAMBDA: f64 = 1550e-9;
+
+    /// `n` EMLs at 1550 nm (no RIN) → mode_mux(mux) → fmf(fib) → mode_demux(demux) → one PIN
+    /// per demux port.
+    fn link(n: usize, mux: Value, fib: Value, demux: Value, ports: usize) -> GraphEngine {
+        let mut g = GraphConfig::default();
+        g.settings.sps = 8;
+        g.node("mux", "mode_mux", mux)
+            .node("fib", "fmf", fib)
+            .node("demux", "mode_demux", demux)
+            .wire("mux.out", "fib.in")
+            .wire("fib.out", "demux.in");
+        for k in 0..n {
+            g.node(
+                &format!("s{k}"),
+                "prbs13q",
+                json!({ "seed": 11 + 97 * k as u64 }),
+            )
+            .node(&format!("d{k}"), "driver", json!({}))
+            .node(
+                &format!("e{k}"),
+                "eml",
+                json!({ "rin_enabled": false, "eml": { "wavelength": LAMBDA } }),
+            )
+            .wire(&format!("s{k}.out"), &format!("d{k}.in"))
+            .wire(&format!("d{k}.out"), &format!("e{k}.in"))
+            .wire(&format!("e{k}.out"), &format!("mux.in{k}"));
+        }
+        for k in 0..ports {
+            g.node(&format!("pin{k}"), "pin", json!({}))
+                .wire(&format!("demux.out{k}"), &format!("pin{k}.in"));
+        }
+        let mut e = GraphEngine::new(g);
+        e.run().unwrap();
+        e
+    }
+
+    fn channels(e: &GraphEngine, pin: &str) -> Vec<FiberChannel> {
+        let Some(Report::Detection(d)) = e.report(pin) else {
+            panic!("no detection report at {pin}")
+        };
+        d.channels.clone()
+    }
+
+    fn fiber_t(length: f64) -> f64 {
+        let f = crate::config::FmfType::Graded.config();
+        10f64.powf(-f.attenuation_db_per_km * length / 1000.0 / 10.0)
+    }
+
+    /// Mode set of the preset at 1550 nm and the orientation-weighted group delay τ_g \[s/m\].
+    fn group_delay(g: u32) -> f64 {
+        let f = crate::config::FmfType::Graded.config();
+        let set = crate::modes::solve(&crate::modes::SolverParams::from_fiber(&f, LAMBDA));
+        let (mut num, mut den) = (0.0, 0.0);
+        for m in set.modes.iter().filter(|m| m.group == g) {
+            num += m.orientations() as f64 * m.group_delay;
+            den += m.orientations() as f64;
+        }
+        num / den
+    }
+
+    /// M1: lumped crosstalk only. Receiver k gets Σ_h mux(j→h)·demux(k←h)·T of channel j
+    /// (`eq:mg-mux`), exactly; the fiber's six groups are all guided at 1550 nm.
+    #[test]
+    fn m1_lumped_crosstalk() {
+        let p = ModeGroupMuxParams::default();
+        let e = link(3, json!({}), json!({ "length": 2000.0 }), json!({}), 3);
+        let t = fiber_t(2000.0);
+        let frac = |from: u32, to: u32| {
+            p.spread(from)
+                .iter()
+                .find(|x| x.0 == to)
+                .map_or(0.0, |x| x.1)
+        };
+        for k in 0..3 {
+            let ch = channels(&e, &format!("pin{k}"));
+            assert_eq!(ch.len(), 3, "port {k}: one channel per transmitter");
+            for (j, c) in ch.iter().enumerate() {
+                let want: f64 = (1..=6)
+                    .map(|h| frac(p.groups[j], h) * frac(p.groups[k], h))
+                    .sum::<f64>()
+                    * t;
+                assert!(
+                    (c.transmission - want).abs() < 1e-12 * want.max(1e-12),
+                    "port {k} from channel {j}: {} vs {want}",
+                    c.transmission
+                );
+            }
+            // Wanted channel ≈ (1 − n·x)²·IL², neighbours ≈ 2x·IL² (−17 dB).
+            let xt = 10.0
+                * (ch
+                    .iter()
+                    .enumerate()
+                    .filter(|(j, _)| *j != k)
+                    .map(|(_, c)| c.transmission)
+                    .fold(0.0, f64::max)
+                    / ch[k].transmission)
+                    .log10();
+            assert!(
+                (-17.5..-16.5).contains(&xt),
+                "port {k}: crosstalk {xt:.2} dB"
+            );
+        }
+    }
+
+    /// M2: distributed coupling, one group launched. At the adjacent port the channel is κL·T
+    /// with a box-shaped delay spread |τ₁ − τ₂|·L around (τ₁ + τ₂)L/2, exactly; at the launched
+    /// port T·(1 − κL).
+    #[test]
+    fn m2_distributed_coupling_box() {
+        let (len, xt) = (2000.0, -20.0);
+        let kl = 10f64.powf(xt / 10.0) * len / 1000.0;
+        let ideal = json!({ "groups": [1], "insertion_loss_db": 0.0, "crosstalk_db": -200.0 });
+        let e = link(
+            1,
+            ideal,
+            json!({ "length": len, "crosstalk_db_per_km": xt }),
+            json!({ "groups": [1, 2], "insertion_loss_db": 0.0, "crosstalk_db": -200.0 }),
+            2,
+        );
+        let t = fiber_t(len);
+        let direct = &channels(&e, "pin0")[0];
+        let coupled = &channels(&e, "pin1")[0];
+        assert!(
+            (direct.transmission - t * (1.0 - kl)).abs() < 1e-12,
+            "{}",
+            direct.transmission
+        );
+        assert!(
+            (coupled.transmission - t * kl).abs() < 1e-12,
+            "{}",
+            coupled.transmission
+        );
+        let (t1, t2) = (group_delay(1), group_delay(2));
+        let big = coupled.terms.iter().map(|t| t.weight).fold(0.0, f64::max);
+        let main: Vec<_> = coupled
+            .terms
+            .iter()
+            .filter(|t| t.weight > 1e-9 * big)
+            .collect();
+        assert_eq!(main.len(), 1, "{:?}", coupled.terms);
+        let term = main[0];
+        assert!(
+            (term.spread - (t2 - t1).abs() * len).abs() < 1e-18,
+            "{:e}",
+            term.spread
+        );
+        assert!(
+            (coupled.mean_delay - 0.5 * (t1 + t2) * len).abs() < 1e-15,
+            "{:e}",
+            coupled.mean_delay
+        );
+        for f in [1e9, 13e9, 26.5e9, 53e9] {
+            let h = coupled.response(f);
+            let want = t * kl * box_spread(f, (t2 - t1).abs() * len);
+            // 1e-8: the EML's chromatic Gaussian factor (σ < 1 fs) is left out of `want`.
+            assert!(
+                (h - Complex64::new(want, 0.0)).norm() < 1e-8 * t * kl,
+                "{f:e}: {h} vs {want}"
+            );
+        }
+    }
+
+    /// M2b: the first-order solution against the exact two-group coupled-power equations
+    /// dP/dz = [[−j2πfτ₁ − κ, κ], [κ, −j2πfτ₂ − κ]]·P (2×2 matrix exponential per frequency):
+    /// the difference is O((κL)²).
+    #[test]
+    fn m2b_first_order_vs_exact_coupled_power() {
+        let (t1, t2, l) = (4.9e-6, 4.9e-6 + 25e-15, 5000.0);
+        for kl in [0.001, 0.01, 0.05] {
+            let k = kl / l;
+            let mut worst: f64 = 0.0;
+            for i in 0..=200 {
+                let f = 100e9 * i as f64 / 200.0;
+                let w = 2.0 * PI * f;
+                // A = [[a, k], [k, d]]; e^{AL} via eigenvalues (A symmetric complex).
+                let a = Complex64::new(-k, -w * t1);
+                let d = Complex64::new(-k, -w * t2);
+                let m = (a + d) / 2.0;
+                let q = ((a - d) * (a - d) / 4.0 + k * k).sqrt();
+                let (l1, l2) = (m + q, m - q);
+                // Off-diagonal element of e^{AL}: k·(e^{λ1 L} − e^{λ2 L})/(λ1 − λ2).
+                let exact = k * ((l1 * l).exp() - (l2 * l).exp()) / (l1 - l2);
+                let first = Complex64::from_polar(
+                    kl * box_spread(f, (t2 - t1) * l),
+                    -w * 0.5 * (t1 + t2) * l,
+                );
+                worst = worst.max((exact - first).norm());
+            }
+            assert!(
+                worst < 1.5 * kl * kl,
+                "κL = {kl}: max |exact − first order| = {worst:e}"
+            );
+        }
+    }
+
+    /// M3: power is conserved over all groups (first order, per span): group 2 launched, all
+    /// six groups demultiplexed, no attenuation.
+    #[test]
+    fn m3_power_conservation() {
+        let ideal =
+            |g: Value| json!({ "groups": g, "insertion_loss_db": 0.0, "crosstalk_db": -200.0 });
+        let e = link(
+            1,
+            ideal(json!([2])),
+            json!({ "length": 3000.0, "attenuation_db_per_km": 0.0, "crosstalk_db_per_km": -18.0 }),
+            ideal(json!([1, 2, 3, 4, 5, 6])),
+            6,
+        );
+        let total: f64 = (0..6)
+            .map(|k| {
+                channels(&e, &format!("pin{k}"))
+                    .iter()
+                    .map(|c| c.transmission)
+                    .sum::<f64>()
+            })
+            .sum();
+        assert!((total - 1.0).abs() < 1e-12, "{total}");
+        // Group 2 couples into groups 1 and 3 only (first order).
+        let kl = 10f64.powf(-1.8) * 3.0;
+        for (k, want) in [(0, kl), (1, 1.0 - 2.0 * kl), (2, kl), (3, 0.0)] {
+            let got: f64 = channels(&e, &format!("pin{k}"))
+                .iter()
+                .map(|c| c.transmission)
+                .sum();
+            assert!(
+                (got - want).abs() < 1e-12,
+                "group {}: {got} vs {want}",
+                k + 1
+            );
+        }
+    }
+
+    /// Errors: a fiber before the multiplexer, free-space light at the demultiplexer, too much
+    /// coupling for the first-order model.
+    #[test]
+    fn m4_checks() {
+        let mut g = GraphConfig::default();
+        g.settings.sps = 8;
+        g.node("s", "prbs13q", json!({}))
+            .node("d", "driver", json!({}))
+            .node("e", "eml", json!({ "eml": { "wavelength": LAMBDA } }))
+            .node("smf", "smf", json!({}))
+            .node("mux", "mode_mux", json!({ "groups": [1] }))
+            .wire("s.out", "d.in")
+            .wire("d.out", "e.in")
+            .wire("e.out", "smf.in")
+            .wire("smf.out", "mux.in0");
+        let mut e = GraphEngine::new(g);
+        let err = format!("{:?}", e.run());
+        assert!(err.contains("multiplexer directly"), "{err}");
+        assert!(crate::sdm::FmfParams::fiber(&json!({ "crosstalk_db_per_km": 0.0 })).is_err());
+        assert!(ModeGroupMuxParams {
+            groups: vec![1, 1],
+            ..Default::default()
+        }
+        .check()
+        .is_err());
+    }
+}
+
+// Erbium-doped fiber amplifier (docs/model/edfa.md; validation V26, design-document 19.5)
+mod edfa {
+    use super::*;
+    use crate::edfa::{cross_sections, H_PLANCK};
+    use crate::units::C0;
+    use serde_json::Value;
+
+    const LAMBDA: f64 = 1550e-9;
+
+    fn data(e: &GraphEngine, id: &str) -> Value {
+        let Some(Report::Data { value, .. }) = e.report(id) else {
+            panic!("no report at {id}")
+        };
+        (**value).clone()
+    }
+
+    /// EML at 1550 nm (`dbm`) → 1 m SMF → EDFA → pin → tia → receiver_output (no receiver
+    /// noise unless `rx_noise`).
+    fn smf_link(dbm: f64, edfa: Value, rx_noise: bool) -> GraphEngine {
+        let mut g = GraphConfig::default();
+        g.settings.sps = 8;
+        g.node("s", "prbs13q", json!({}))
+            .node("d", "driver", json!({}))
+            .node(
+                "e",
+                "eml",
+                json!({ "rin_enabled": false, "p_avg_dbm": dbm, "eml": { "wavelength": LAMBDA } }),
+            )
+            .node("pig", "smf", json!({ "length": 1.0, "attenuation_db_per_km": 0.0 }))
+            .node("amp", "edfa", edfa)
+            .node(
+                "pin",
+                "pin",
+                json!({ "responsivity": 1.0, "responsivity_wavelength": LAMBDA, "shot_noise": rx_noise }),
+            )
+            .node("tia", "tia", json!({ "thermal_noise": rx_noise, "transimpedance": 1000.0 }))
+            .node("rx", "receiver_output", json!({}))
+            .wire("s.out", "d.in")
+            .wire("d.out", "e.in")
+            .wire("e.out", "pig.in")
+            .wire("pig.out", "amp.in")
+            .wire("amp.out", "pin.in")
+            .wire("pin.out", "tia.in")
+            .wire("tia.out", "rx.in");
+        let mut e = GraphEngine::new(g);
+        e.run().unwrap();
+        e
+    }
+
+    fn smf_mode_set() -> std::sync::Arc<crate::modes::ModeSet> {
+        let f = crate::config::SmfType::G652.config();
+        std::sync::Arc::new(crate::modes::solve(
+            &crate::modes::SolverParams::from_fiber(&f, LAMBDA),
+        ))
+    }
+
+    /// E1 unpumped, small signal: transmission exp(−σ_a Γ n_t L) with Γ the mode power inside
+    /// the doped core (from the mode solver), and the insertion loss.
+    #[test]
+    fn e1_unpumped_absorption() {
+        let (nt, l) = (3e24, 4.0);
+        let e = smf_link(
+            -40.0,
+            json!({ "pump_power": 0.0, "er_density": nt, "length": l, "insertion_loss_db": 1.0 }),
+            false,
+        );
+        let ch = &data(&e, "amp")["channels"][0];
+        let set = smf_mode_set();
+        let gamma = crate::modes::power_within(&set, &set.modes[0], set.core_radius);
+        let (sa, _) = cross_sections(LAMBDA);
+        let want = -10.0 * (sa * gamma * nt * l) / 10f64.ln() - 1.0;
+        let got = ch["gain_db"].as_f64().unwrap();
+        assert!(
+            (got - want).abs() < 0.02,
+            "gain {got:.3} dB vs {want:.3} dB (Γ = {gamma:.4})"
+        );
+    }
+
+    /// E2 full inversion (strong 980 nm pump, small signal): gain exp(σ_e Γ n_t L); the ASE per
+    /// mode and polarization n_sp·hν·(G − 1) with n_sp = σ_e n₂/(σ_e n₂ − σ_a n₁) ≈ 1, so the
+    /// noise figure approaches the quantum limit 2·n_sp (3 dB) plus the input loss.
+    #[test]
+    fn e2_full_inversion_gain_and_quantum_limit() {
+        let (nt, l) = (3e24, 6.0);
+        let e = smf_link(
+            -40.0,
+            json!({ "pump_power": 50.0, "er_density": nt, "length": l, "insertion_loss_db": 0.0, "steps": 400 }),
+            false,
+        );
+        let r = data(&e, "amp");
+        let ch = &r["channels"][0];
+        let set = smf_mode_set();
+        let gamma = crate::modes::power_within(&set, &set.modes[0], set.core_radius);
+        let (_, se) = cross_sections(LAMBDA);
+        let g_full = se * gamma * nt * l;
+        let got = ch["gain_db"].as_f64().unwrap();
+        let want = 10.0 * g_full / 10f64.ln();
+        // Within 0.05 dB (n₂ < n_t by 1/(τ R_a); the 32-ring overlap differs from Γ by ~10⁻⁴).
+        assert!(
+            (want - got).abs() < 0.05,
+            "gain {got:.3} dB vs fully inverted {want:.3} dB"
+        );
+        let g = 10f64.powf(got / 10.0);
+        let psd = r["ase"][0]["groups"][0]["psd_per_mode"].as_f64().unwrap();
+        let hv = H_PLANCK * C0 / LAMBDA;
+        let nsp = psd / (hv * (g - 1.0));
+        assert!((1.0..1.01).contains(&nsp), "n_sp {nsp}");
+        let nf = ch["nf_db"].as_f64().unwrap();
+        assert!(
+            (nf - 10.0 * (2.0 * nsp).log10()).abs() < 0.05,
+            "NF {nf:.3} dB"
+        );
+    }
+
+    /// E3 saturated gain against the closed-form two-level solution for a confined doping
+    /// (Saleh et al. 1990): with uniform intensities over the doped area A_d,
+    /// ln(P_k(L)/P_k(0)) = (σ_a + σ_e)_k Γ_k τ/A_d · (Q_in − Q_out)/1 − α_k L, Q = Σ P/(hν), no ASE.
+    #[test]
+    fn e3_saturation_against_closed_form() {
+        let set = smf_mode_set();
+        let a = set.core_radius;
+        let rho = 0.02; // doped radius / core radius: intensities uniform to < 10⁻³
+        let (l, tau) = (8.0, 10e-3);
+        // Same α as 3·10²⁴ m⁻³ over the whole core.
+        let ad = std::f64::consts::PI * (rho * a).powi(2);
+        let psi0 = set.modes[0].field[0].powi(2);
+        let gamma_full = crate::modes::power_within(&set, &set.modes[0], a);
+        let nt = 3e24 * gamma_full / (psi0 * ad);
+        for (dbm, pump) in [(-20.0, 0.05), (0.0, 0.05), (6.0, 0.1)] {
+            let e = smf_link(
+                dbm,
+                json!({ "pump_power": pump, "er_density": nt, "length": l, "insertion_loss_db": 0.0,
+                        "doping_radius": rho, "ase": false, "steps": 1000 }),
+                false,
+            );
+            let r = data(&e, "amp");
+            let got = r["channels"][0]["gain_db"].as_f64().unwrap();
+            // Closed form: lights = signal (1550) and pump (980, LP01 at 980 nm).
+            let pset = crate::modes::solve(&crate::modes::SolverParams::from_fiber(
+                &crate::config::SmfType::G652.config(),
+                980e-9,
+            ));
+            let gam = |s: &crate::modes::ModeSet| s.modes[0].field[0].powi(2) * ad;
+            let ps_in = r["channels"][0]["input_power"].as_f64().unwrap();
+            let lights = [(LAMBDA, gam(&set), ps_in), (980e-9, gam(&pset), pump)];
+            let hv = |lam: f64| H_PLANCK * C0 / lam;
+            let q_in: f64 = lights.iter().map(|x| x.2 / hv(x.0)).sum();
+            let out = |q_out: f64| -> Vec<f64> {
+                lights
+                    .iter()
+                    .map(|&(lam, g, p)| {
+                        let (sa, se) = cross_sections(lam);
+                        p * ((sa + se) * g * tau / ad * (q_in - q_out) - sa * g * nt * l).exp()
+                    })
+                    .collect()
+            };
+            let f = |q: f64| {
+                out(q)
+                    .iter()
+                    .zip(&lights)
+                    .map(|(p, x)| p / hv(x.0))
+                    .sum::<f64>()
+                    - q
+            };
+            let (mut lo, mut hi) = (0.0, q_in * 1e3);
+            for _ in 0..200 {
+                let mid = 0.5 * (lo + hi);
+                if f(mid) > 0.0 {
+                    lo = mid
+                } else {
+                    hi = mid
+                }
+            }
+            let want = 10.0 * (out(lo)[0] / ps_in).log10();
+            assert!(
+                (got - want).abs() < 0.01,
+                "{dbm} dBm, {pump} W: {got:.4} dB vs closed form {want:.4} dB"
+            );
+        }
+    }
+
+    /// E4 few-mode overlap integrals: unpumped, small signals in groups 1–3 of the few-mode
+    /// fiber; each group loses exp(−σ_a Γ_g n_t L) with Γ_g its power inside the doped region
+    /// (whole core, then a ring 0.5–1 × core radius), from the mode solver.
+    #[test]
+    fn e4_few_mode_overlap() {
+        let lam = LAMBDA;
+        let fset = {
+            let f = crate::config::FmfType::Graded.config();
+            crate::modes::solve(&crate::modes::SolverParams::from_fiber(&f, lam))
+        };
+        let (nt, l) = (1e24, 3.0);
+        for (inner, outer) in [(0.0, 1.0), (0.5, 1.0)] {
+            let mut g = GraphConfig::default();
+            g.settings.sps = 8;
+            let ideal =
+                json!({ "groups": [1, 2, 3], "insertion_loss_db": 0.0, "crosstalk_db": -200.0 });
+            g.node("mux", "mode_mux", ideal.clone())
+                .node("fib", "fmf", json!({ "length": 1.0, "attenuation_db_per_km": 0.0 }))
+                .node("amp", "edfa", json!({ "pump_power": 0.0, "er_density": nt, "length": l, "insertion_loss_db": 0.0,
+                                            "doping_inner_radius": inner, "doping_radius": outer }))
+                .wire("mux.out", "fib.in")
+                .wire("fib.out", "amp.in");
+            for k in 0..3 {
+                g.node(&format!("s{k}"), "prbs13q", json!({ "seed": 3 + k as u64 }))
+                    .node(&format!("d{k}"), "driver", json!({}))
+                    .node(&format!("e{k}"), "eml", json!({ "rin_enabled": false, "p_avg_dbm": -40.0, "eml": { "wavelength": lam } }))
+                    .wire(&format!("s{k}.out"), &format!("d{k}.in"))
+                    .wire(&format!("d{k}.out"), &format!("e{k}.in"))
+                    .wire(&format!("e{k}.out"), &format!("mux.in{k}"));
+            }
+            let mut e = GraphEngine::new(g);
+            e.run().unwrap();
+            let r = data(&e, "amp");
+            let (sa, _) = cross_sections(lam);
+            let a = fset.core_radius;
+            for grp in 1..=3u32 {
+                let (mut num, mut den) = (0.0, 0.0);
+                for m in fset.modes.iter().filter(|m| m.group == grp) {
+                    let w = m.orientations() as f64;
+                    let inside = crate::modes::power_within(&fset, m, outer * a)
+                        - if inner > 0.0 {
+                            crate::modes::power_within(&fset, m, inner * a)
+                        } else {
+                            0.0
+                        };
+                    num += w * inside;
+                    den += w;
+                }
+                let gamma = num / den;
+                let want = -10.0 * sa * gamma * nt * l / 10f64.ln();
+                let ch = r["channels"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|c| c["group"].as_u64() == Some(grp as u64))
+                    .map(|c| c["gain_db"].as_f64().unwrap())
+                    .fold(f64::MIN, f64::max);
+                assert!(
+                    (ch - want).abs() < 0.03,
+                    "doping {inner}–{outer}, group {grp}: {ch:.3} vs {want:.3} dB (Γ {gamma:.3})"
+                );
+            }
+        }
+    }
+
+    /// E5 beat noise at the receiver: σ² = Z²·(fs/2)·(4R²S·P̄ + 2·2R²S²B_o) for one spatial
+    /// mode (two polarizations), S the ASE per mode and polarization at the receiver
+    /// (`eq:edfa-beat`), white noise without a receive filter; and the ASE power adds to the
+    /// detected power.
+    #[test]
+    fn e5_ase_beat_noise() {
+        let e = smf_link(
+            -20.0,
+            json!({ "pump_power": 0.1, "filter_bandwidth": 100e9 }),
+            false,
+        );
+        let r = data(&e, "amp");
+        let s = r["ase"][0]["groups"][0]["psd_per_mode"].as_f64().unwrap();
+        let p_sig = r["channels"][0]["output_power"].as_f64().unwrap();
+        let bo = 100e9;
+        let Some(Report::Receiver(m)) = e.report("rx") else {
+            panic!()
+        };
+        let fs = 53.125e9 * 8.0;
+        let var: f64 = m.sigma.iter().map(|x| x * x).sum::<f64>() / m.sigma.len() as f64;
+        let z = 1000.0;
+        let want = z * z * 0.5 * fs * (4.0 * s * p_sig + 2.0 * 2.0 * s * s * bo);
+        assert!((var / want - 1.0).abs() < 1e-6, "σ² {var:e} vs {want:e}");
+        let Some(Report::Detection(d)) = e.report("pin") else {
+            panic!()
+        };
+        let p_det = d.p_det.iter().sum::<f64>() / d.p_det.len() as f64;
+        let p_ase = 2.0 * s * bo;
+        assert!(
+            (p_det - p_sig - p_ase).abs() < 1e-9 * p_det,
+            "{p_det:e} vs {:e}",
+            p_sig + p_ase
+        );
+    }
+}

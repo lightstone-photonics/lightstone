@@ -45,7 +45,7 @@ Here $\Delta\nu$ is the frequency deviation from the laser frequency (Hz) and $\
 |---|---|---|---|---|
 | `p_avg_dbm` | $\bar P$ | dBm | 1 | −8 … 6 |
 | `er_db` | $ER$ | dB | 5 | 3 … 10 |
-| `eml.wavelength` | $\lambda$ | m | 1310 n | 1260 … 1360 n (CWDM4: 1271, 1291, 1311, 1331 n) |
+| `eml.wavelength` | $\lambda$ | m | 1310 n | 1260 … 1625 n (CWDM4: 1271, 1291, 1311, 1331 n; C-band 1530 … 1565 n) |
 | `eml.bandwidth` | $f_E$ | Hz | 40 G | 15 … 80 G |
 | `eml.chirp_alpha` | $\alpha$ | — | 0 | −2 … 3 |
 | `eml.rin_db_hz` | RIN | dB/Hz | −145 | −160 … −130 |

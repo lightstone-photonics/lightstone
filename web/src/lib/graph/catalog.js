@@ -5,9 +5,11 @@ import { CH_COLORS } from '../colormap.js';
 export const GROUPS = [
   { name: 'Sources', kinds: ['prbs13q'] },
   { name: 'Transmitter', kinds: ['driver', 'vcsel', 'eml'] },
-  { name: 'Fiber', kinds: ['mmf', 'smf', 'custom_fiber'] },
+  { name: 'Fiber', kinds: ['mmf', 'smf', 'fmf', 'custom_fiber'] },
   { name: 'Optical', kinds: ['connector', 'attenuator', 'splitter', 'combiner', 'probe'] },
   { name: 'WDM', kinds: ['wdm_mux', 'wdm_demux', 'bandpass_filter'] },
+  { name: 'Mode groups', kinds: ['mode_mux', 'mode_demux'] },
+  { name: 'Amplifier', kinds: ['edfa'] },
   { name: 'Polarization', kinds: ['polarizer', 'waveplate', 'polarization_controller', 'pbs', 'pbc'] },
   { name: 'Receiver', kinds: ['pin', 'tia', 'bessel_thomson', 'ffe', 'receiver_output'] },
   { name: 'Analysis', kinds: ['pam4_analyzer', 'eye_diagram', 'tdecq', 'power_meter', 'poincare_analyzer', 'optical_spectrum_analyzer', 'electrical_spectrum_analyzer'] },
@@ -38,6 +40,10 @@ export const LABEL = {
   power_meter: 'Power meter',
   bandpass_filter: 'Optical bandpass filter',
   wdm_mux: 'WDM multiplexer',
+  fmf: 'Few-mode fiber',
+  edfa: 'Erbium-doped fiber amplifier',
+  mode_mux: 'Mode-group multiplexer',
+  mode_demux: 'Mode-group demultiplexer',
   wdm_demux: 'WDM demultiplexer',
   optical_spectrum_analyzer: 'Optical spectrum analyzer',
   electrical_spectrum_analyzer: 'Electrical spectrum analyzer',
@@ -52,7 +58,7 @@ export const LABEL = {
 
 /** Shorter names in the palette, where the group heading already says what they are. */
 export const PALETTE_LABEL = {
-  mmf: 'Multimode', smf: 'Single-mode', custom_fiber: 'Custom', eml: 'EML', wdm_mux: 'Multiplexer', wdm_demux: 'Demultiplexer', bandpass_filter: 'Bandpass filter',
+  mmf: 'Multimode', smf: 'Single-mode', fmf: 'Few-mode', custom_fiber: 'Custom', mode_mux: 'Multiplexer (photonic lantern)', mode_demux: 'Demultiplexer', edfa: 'EDFA (single- or few-mode)', eml: 'EML', wdm_mux: 'Multiplexer', wdm_demux: 'Demultiplexer', bandpass_filter: 'Bandpass filter',
   optical_spectrum_analyzer: 'Optical spectrum', electrical_spectrum_analyzer: 'Electrical spectrum',
   rust_example: 'Rust example (gain & delay)',
   pbs: 'Beam splitter (PBS)', pbc: 'Beam combiner (PBC)', poincare_analyzer: 'Poincaré sphere',
@@ -63,7 +69,7 @@ export const PREFIX = {
   prbs13q: 'src', driver: 'drv', vcsel: 'vcsel', eml: 'eml', connector: 'con', mmf: 'fib', smf: 'fib', custom_fiber: 'fib', attenuator: 'att',
   splitter: 'spl', combiner: 'cmb', probe: 'prb', pin: 'pin', tia: 'tia', bessel_thomson: 'rxf',
   ffe: 'ffe', receiver_output: 'rx', pam4_analyzer: 'ana', eye_diagram: 'eye', tdecq: 'tq', power_meter: 'pm',
-  bandpass_filter: 'bpf', wdm_mux: 'mux', wdm_demux: 'dmx', optical_spectrum_analyzer: 'osa', electrical_spectrum_analyzer: 'esa',
+  bandpass_filter: 'bpf', wdm_mux: 'mux', wdm_demux: 'dmx', fmf: 'fmf', mode_mux: 'mgm', mode_demux: 'mgd', edfa: 'amp', optical_spectrum_analyzer: 'osa', electrical_spectrum_analyzer: 'esa',
   rust_example: 'ex',
   polarizer: 'pol', waveplate: 'wp', polarization_controller: 'fpc', pbs: 'pbs', pbc: 'pbc', poincare_analyzer: 'poi',
 };
@@ -74,7 +80,7 @@ export const DOC = {
   attenuator: 'attenuator', splitter: 'splitter', combiner: 'combiner', probe: 'probe', power_meter: 'power-meter',
   pin: 'pin', tia: 'tia', bessel_thomson: 'bessel-thomson', ffe: 'ffe', receiver_output: 'receiver-output',
   pam4_analyzer: 'pam4-analysis', eye_diagram: 'eye-diagram', tdecq: 'tdecq',
-  bandpass_filter: 'bandpass-filter', wdm_mux: 'wdm-mux', wdm_demux: 'wdm-demux',
+  bandpass_filter: 'bandpass-filter', wdm_mux: 'wdm-mux', wdm_demux: 'wdm-demux', fmf: 'fmf', mode_mux: 'mode-mux', mode_demux: 'mode-demux', edfa: 'edfa',
   optical_spectrum_analyzer: 'optical-spectrum-analyzer', electrical_spectrum_analyzer: 'electrical-spectrum-analyzer',
   rust_example: 'rust-example',
   polarizer: 'polarizer', waveplate: 'waveplate', polarization_controller: 'polarization-controller', pbs: 'pbs', pbc: 'pbc', poincare_analyzer: 'poincare-analyzer',
@@ -129,7 +135,7 @@ export const SPECS = {
     s('eml.bandwidth', 'Modulator bandwidth', 'GHz', 15, 80, 0.5, 1, 1e9),
     s('eml.chirp_alpha', 'Chirp α', '', -2, 3, 0.05, 2),
     s('eml.rin_db_hz', 'RIN', 'dB/Hz', -160, -130, 1, 0),
-    s('eml.wavelength', 'Wavelength', 'nm', 1260, 1360, 0.5, 1, 1e-9),
+    s('eml.wavelength', 'Wavelength', 'nm', 1260, 1625, 0.5, 1, 1e-9),
     s('eml.linewidth', 'Linewidth', 'MHz', 0, 20, 0.1, 1, 1e6),
     s('beam_radius', 'Beam waist w', 'µm', 2, 8, 0.1, 1, 1e-6),
   ],
@@ -214,6 +220,27 @@ export const SPECS = {
     s('insertion_loss_db', 'Insertion loss', 'dB', 0, 5, 0.05, 2),
     s('isolation_db', 'Isolation (crosstalk floor)', 'dB', 5, 60, 0.5, 1),
   ],
+  fmf: [
+    s('length', 'Span length', 'km', 0, 40, 0.01, 2, 1e3),
+    s('attenuation_db_per_km', 'Attenuation', 'dB/km', 0, 1, 0.01, 2),
+    s('extra_loss_db', 'Extra loss', 'dB', 0, 10, 0.1, 1),
+    s('crosstalk_db_per_km', 'Group coupling (per km, each neighbour)', 'dB/km', -60, -10, 0.5, 1, undefined, -60),
+  ],
+  edfa: [
+    s('pump_power', 'Pump power', 'mW', 0, 3000, 5, 0, 1e-3, 100),
+    s('pump_wavelength', 'Pump wavelength', 'nm', 965, 1495, 0.5, 1, 1e-9, 980),
+    s('pump_group', 'Pump mode group (1 = LP01)', '', 1, 4, 1, 0, undefined, 1),
+    s('length', 'Doped fiber length', 'm', 1, 40, 0.1, 1, undefined, 10),
+    s('er_density', 'Er³⁺ density', '10²⁴ m⁻³', 0.1, 10, 0.05, 2, 1e24, 3),
+    s('doping_radius', 'Doping radius (× core)', '', 0.1, 1.5, 0.01, 2, undefined, 1),
+    s('doping_inner_radius', 'Doping inner radius (× core, ring)', '', 0, 0.9, 0.01, 2, undefined, 0),
+    s('filter_bandwidth', 'Output filter bandwidth', 'GHz', 10, 1000, 5, 0, 1e9, 125),
+    s('insertion_loss_db', 'Insertion loss', 'dB', 0, 3, 0.05, 2, undefined, 1),
+  ],
+  mode_mux: [
+    s('insertion_loss_db', 'Insertion loss', 'dB', 0, 5, 0.05, 2, undefined, 1),
+    s('crosstalk_db', 'Crosstalk (each adjacent group)', 'dB', -40, -6, 0.5, 1, undefined, -20),
+  ],
   optical_spectrum_analyzer: [
     s('start', 'Start', 'nm', 780, 1400, 1, 0, 1e-9),
     s('stop', 'Stop', 'nm', 800, 1400, 1, 0, 1e-9),
@@ -225,6 +252,7 @@ export const SPECS = {
   ],
 };
 SPECS.wdm_demux = SPECS.wdm_mux;
+SPECS.mode_demux = SPECS.mode_mux;
 SPECS.pbc = SPECS.pbs;
 
 SPECS.mmf = SPECS.custom_fiber;
@@ -242,15 +270,16 @@ export function isFiberPhysics(path, value) {
   return !MMF_KEYS.includes(path.split('.')[0]);
 }
 
-/** Boolean switches per kind. */
+/** Boolean switches per kind: [parameter, label, default when the parameter is absent]. */
 export const SWITCHES = {
-  vcsel: [['rin_enabled', 'RIN noise']],
-  eml: [['rin_enabled', 'RIN noise']],
+  vcsel: [['rin_enabled', 'RIN noise', true]],
+  eml: [['rin_enabled', 'RIN noise', true]],
   probe: [['realistic', 'Realistic tap (ratio and insertion loss)']],
-  pin: [['shot_noise', 'Shot noise']],
-  tia: [['thermal_noise', 'Thermal noise']],
-  bessel_thomson: [['enabled', 'Filter enabled']],
-  ffe: [['noise_aware', 'Noise-aware adaptation']],
+  pin: [['shot_noise', 'Shot noise', true]],
+  tia: [['thermal_noise', 'Thermal noise', true]],
+  bessel_thomson: [['enabled', 'Filter enabled', true]],
+  ffe: [['noise_aware', 'Noise-aware adaptation', true]],
+  edfa: [['cladding_pump', 'Cladding pump (uniform over the cladding)', false], ['ase', 'ASE (spontaneous emission noise)', true]],
 };
 
 const fmt = (v, d = 2) => (v === null || v === undefined || !isFinite(v) ? '—' : Number(v).toFixed(d));
@@ -484,6 +513,20 @@ export function badge(kind, params, r) {
       const disp = !d ? 'D from fiber' : `λ₀ ${fmt(d.zero_dispersion_wavelength * 1e9, 0)} nm`;
       return `${fmt((params.length ?? 2000) / 1e3, 2)} km · G.652 · ${disp}`;
     }
+    case 'fmf': {
+      const x = params.crosstalk_db_per_km;
+      return `${fmt((params.length ?? 2000) / 1e3, 2)} km · FMF · ${x === undefined || x === null ? 'no group coupling' : `${fmt(x, 1)} dB/km`}`;
+    }
+    case 'edfa': {
+      const pump = `${fmt((params.pump_power ?? 0.1) * 1e3, 0)} mW ${params.cladding_pump ? 'cladding' : `LP g${params.pump_group ?? 1}`}`;
+      if (!r?.channels?.length) return pump;
+      const c = r.channels[0];
+      const dmg = (r.groups ?? []).length > 1 ? ` · DMG ${fmt(r.gain_spread_db, 1)} dB` : '';
+      return [`G ${fmt(c.gain_db, 1)} dB · NF ${fmt(c.nf_db, 1)} dB${dmg}`, pump];
+    }
+    case 'mode_mux':
+    case 'mode_demux':
+      return `groups ${(params.groups ?? [1, 2, 3]).join(' / ')} · ${fmt(params.crosstalk_db ?? -20, 1)} dB · ${fmt(params.insertion_loss_db ?? 1, 1)} dB IL`;
     case 'eml':
       return r
         ? `${dbm(r.average_power)} · ${fmt(r.vcsel_bandwidth / 1e9, 0)} GHz · α ${fmt(params.eml?.chirp_alpha ?? 0, 2)}`
@@ -650,5 +693,5 @@ export const ZONE_OF = {
   connector: 'Channel', mmf: 'Channel', smf: 'Channel', custom_fiber: 'Channel', attenuator: 'Channel', splitter: 'Channel', combiner: 'Channel', probe: 'Channel', power_meter: 'Channel',
   pin: 'Receiver front end', tia: 'Receiver front end', bessel_thomson: 'Receiver front end',
   ffe: 'Data recovery', receiver_output: 'Data recovery', pam4_analyzer: 'Data recovery', eye_diagram: 'Data recovery', tdecq: 'Data recovery',
-  bandpass_filter: 'Channel', wdm_mux: 'Channel', wdm_demux: 'Channel', polarizer: 'Channel', waveplate: 'Channel', polarization_controller: 'Channel', pbs: 'Channel', pbc: 'Channel', poincare_analyzer: 'Channel', optical_spectrum_analyzer: 'Channel', electrical_spectrum_analyzer: 'Data recovery',
+  bandpass_filter: 'Channel', wdm_mux: 'Channel', wdm_demux: 'Channel', fmf: 'Channel', mode_mux: 'Channel', mode_demux: 'Channel', edfa: 'Channel', polarizer: 'Channel', waveplate: 'Channel', polarization_controller: 'Channel', pbs: 'Channel', pbc: 'Channel', poincare_analyzer: 'Channel', optical_spectrum_analyzer: 'Channel', electrical_spectrum_analyzer: 'Data recovery',
 };

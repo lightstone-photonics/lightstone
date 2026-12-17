@@ -321,3 +321,57 @@
   checked: 2026-12-16
   used_by: [polarization-controller]
   note: "Bend birefringence of a coiled fiber, δ = a·ℓ·(r/R)², and the λ/4–λ/2–λ/4 three-loop controller; the same relation and example (80 µm fiber, R 0.85 cm, 663 nm) in US patent 4,389,090 (https://patents.google.com/patent/US4389090A/en)."
+
+- id: gloge-power-flow-1972
+  title: "D. Gloge, 'Optical power flow in multimode fibers', Bell System Technical Journal 51(8), 1767–1783, 1972"
+  type: paper
+  url: https://www.nokia.com/bell-labs/publications-and-media/publications/optical-power-flow-in-multimode-fibers/
+  access: open
+  checked: 2026-12-17
+  used_by: [fmf]
+  note: "Coupled-power equations for power exchange between the modes of a multimode fiber (with mode delays and loss)."
+
+- id: birks-photonic-lantern-2015
+  title: "T. A. Birks, I. Gris-Sánchez, S. Yerolatsitis, S. G. Leon-Saval, R. R. Thomson, 'The photonic lantern', Advances in Optics and Photonics 7(2), 107–167, 2015"
+  type: paper
+  url: https://doi.org/10.1364/AOP.7.000107
+  access: open
+  checked: 2026-12-17
+  used_by: [mode-mux, mode-demux]
+  note: "Review of photonic lanterns: adiabatic transitions between several single-mode cores and one multimode core, mode-selective lanterns."
+
+- id: benyahya-mgdm-2018
+  title: "K. Benyahya et al., 'Multiterabit transmission over OM2 multimode fiber with wavelength and mode group multiplexing and direct detection', Journal of Lightwave Technology 36(2), 355, 2018"
+  type: paper
+  url: https://opg.optica.org/jlt/abstract.cfm?uri=jlt-36-2-355
+  access: paywalled
+  checked: 2026-12-17
+  used_by: [fmf, mode-mux, mode-demux]
+  note: "Mode-group multiplexing with direct detection: four mode groups selectively excited by multi-plane light conversion, 2.2 km OM2; a candidate for a measurement comparison."
+
+- id: giles-desurvire-1991
+  title: "C. R. Giles, E. Desurvire, 'Modeling erbium-doped fiber amplifiers', Journal of Lightwave Technology 9(2), 271–283, 1991"
+  type: paper
+  url: https://ui.adsabs.harvard.edu/abs/1991JLwT....9..271G/abstract
+  access: paywalled
+  checked: 2026-12-17
+  used_by: [edfa]
+  note: "Two-level propagation and rate equations with mode overlap and erbium confinement; gain and ASE spectra."
+
+- id: saleh-edfa-1990
+  title: "A. A. M. Saleh, R. M. Jopson, J. D. Evankow, J. Aspell, 'Modeling of gain in erbium-doped fiber amplifiers', IEEE Photonics Technology Letters 2(10), 714–717, 1990"
+  type: paper
+  url: null
+  access: paywalled
+  checked: 2026-12-17
+  used_by: [edfa]
+  note: "Closed-form gain of a two-level amplifier with confined doping (implicit in the total output photon flux), used in V26 E3."
+
+- id: ip-fm-edfa-2012
+  title: "E. Ip, 'Gain equalization for few-mode fiber amplifiers beyond two propagating mode groups', IEEE Photonics Technology Letters, 2012"
+  type: paper
+  url: https://ieeexplore.ieee.org/document/6316074
+  access: paywalled
+  checked: 2026-12-17
+  used_by: [edfa]
+  note: "Mode-dependent gain of few-mode EDFAs controlled by the pump's mode content and the doping profile."

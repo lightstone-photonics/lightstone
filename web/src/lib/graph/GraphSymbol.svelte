@@ -47,6 +47,22 @@
   {:else if kind === 'connector'}
     <line x1="1" y1="14" x2="12" y2="14" class="o" /><line x1="32" y1="14" x2="43" y2="14" class="o" />
     <rect x="12" y="7" width="9" height="14" class="b" /><rect x="23" y="7" width="9" height="14" class="b" />
+  {:else if kind === 'fmf'}
+    {#each [8, 15, 22, 29, 36] as x}<ellipse cx={x} cy="14" rx="5" ry="10" class="coil" style="stroke: #5ce1ff" />{/each}
+  {:else if kind === 'mode_mux' || kind === 'mode_demux'}
+    <!-- Photonic lantern: several single-mode cores taper into one few-mode core. -->
+    {#if kind === 'mode_mux'}
+      <path d="M2,6 H12 L30,12 M2,14 H30 M2,22 H12 L30,16" class="o thin" /><line x1="30" y1="14" x2="43" y2="14" class="o" />
+      <path d="M10,3 L32,10 V18 L10,25 Z" class="b" />
+    {:else}
+      <path d="M42,6 H32 L14,12 M42,14 H14 M42,22 H32 L14,16" class="o thin" /><line x1="1" y1="14" x2="14" y2="14" class="o" />
+      <path d="M34,3 L12,10 V18 L34,25 Z" class="b" />
+    {/if}
+  {:else if kind === 'edfa'}
+    <!-- Amplifier triangle with a coil of doped fiber. -->
+    <line x1="1" y1="14" x2="9" y2="14" class="o" /><line x1="35" y1="14" x2="43" y2="14" class="o" />
+    <path d="M9,3 L35,14 L9,25 Z" class="b" />
+    <text x="13" y="17.5" class="t" style="font-size: 8px; fill: #f2d24b">Er</text>
   {:else if kind === 'smf'}
     {#each [8, 15, 22, 29, 36] as x}<ellipse cx={x} cy="14" rx="5" ry="10" class="coil" style="stroke: #f2d24b" />{/each}
   {:else if kind === 'mmf' || kind === 'custom_fiber'}

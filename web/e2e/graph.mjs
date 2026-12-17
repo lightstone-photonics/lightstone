@@ -720,6 +720,7 @@ check(full.test(await acqOf()), `whole pattern acquired after a run: ${await acq
 const tb = async () => (await page.textContent('.inspector .scope .scales')).replace(/\s+/g, ' ');
 check((await tb()).includes('0.2 UI/div') && (await tb()).includes('whole eye'), 'timebase 0.2 UI/div over the whole 2-UI eye');
 {
+  await page.locator('.inspector .scope canvas').scrollIntoViewIfNeeded();
   const b = await page.locator('.inspector .scope canvas').boundingBox();
   await page.mouse.move(b.x + b.width * 0.55, b.y + b.height * 0.45);
   await page.waitForFunction(() => /UI .*V \d+ hits$/.test(document.querySelector('.inspector .canvaswrap')?.dataset.hover ?? ''), null, { timeout: 5000 });
@@ -1005,6 +1006,40 @@ for (let k = 0; k < 15 && !/crosstalk < −60 dB/.test(xt0); k++) {
 }
 check(/crosstalk < −60 dB/.test(xt0), `turning paddle 2 to 0° aligns the channels to the PBS: “${xt0.trim()}”`);
 await p4.screenshot({ path: `${process.env.SCREENSHOT ?? 'graph'}-paddles.png` });
+// Mode-group multiplexing over few-mode fiber: badges of the new kinds, three receivers analyzed.
+await p4.goto('http://localhost:4175/?example=mgdm-3x100g-fmf');
+await p4.waitForFunction(() => /Opened the example “Mode-group multiplexing/.test(document.querySelector('.message')?.textContent ?? '')
+  && [0, 1, 2].every((i) => /SER/.test(document.querySelector(`.svelte-flow__node[data-id="ana${i}"] .lcd`)?.textContent ?? '')), null, { timeout: 90000 });
+const badge4 = async (id) => (await p4.locator(`.svelte-flow__node[data-id="${id}"] .badge`).first().textContent()).trim();
+const [muxB, fibB, demuxB] = [await badge4('mux'), await badge4('fib'), await badge4('demux')];
+check(muxB === 'groups 1 / 2 / 3 · -20.0 dB · 1.0 dB IL' && fibB === '2.00 km · FMF · -25.0 dB/km' && demuxB === muxB,
+  `?example=mgdm-3x100g-fmf: mux “${muxB}”, fiber “${fibB}”, three receivers analyzed`);
+check((await p4.locator('.palette').textContent()).includes('Multiplexer (photonic lantern)'), 'palette has the mode-group multiplexer');
+// Fiber view per source: channel 1 (eml1) is launched into group 2 (LP11), channel 0 into group 1.
+const groupShares = async () => p4.$$eval('.inspector figure.groups .bar', (bs) => bs.map((b) => Number(b.getAttribute('title').match(/: ([\d.]+) %/)[1])));
+await p4.locator('.svelte-flow__node[data-id="fib"]').click();
+await p4.waitForSelector('.inspector select.fibersrc', { timeout: 30000 });
+await p4.waitForFunction(() => document.querySelectorAll('.inspector figure.groups .bar').length >= 3, null, { timeout: 30000 });
+const g0 = await groupShares();
+await p4.selectOption('.inspector select.fibersrc', '1');
+await p4.waitForFunction(() => /light from eml1/.test(document.querySelector('.inspector figure.groups figcaption')?.textContent ?? ''), null, { timeout: 30000 });
+const g1 = await groupShares();
+check(g0[0] > 90 && g1[1] > 90 && g1[0] < 5 && (await p4.locator('.inspector input[name="gfacet"][value="0"]').isDisabled()),
+  `fiber view per source: eml0 ${g0[0].toFixed(1)} % in group 1, eml1 ${g1[1].toFixed(1)} % in group 2 (LP11); no launch beam for multiplexed light`);
+await p4.screenshot({ path: `${process.env.SCREENSHOT ?? 'graph'}-mgdm.png` });
+// Few-mode EDFA in the mode-group link: gain, NF and DMG on the node; turning off the cladding
+// pump (LP01 core pump) spreads the gains.
+await p4.goto('http://localhost:4175/?example=fm-edfa-mgdm');
+await p4.waitForFunction(() => /G \d+\.\d dB · NF \d\.\d dB · DMG \d\.\d dB/.test(document.querySelector('.svelte-flow__node[data-id="amp"]')?.textContent ?? ''), null, { timeout: 90000 });
+const ampText = (await p4.locator('.svelte-flow__node[data-id="amp"]').textContent()).replace(/\s+/g, ' ');
+const dmgClad = Number(ampText.match(/DMG (\d+\.\d) dB/)[1]);
+await p4.locator('.svelte-flow__node[data-id="amp"]').click();
+await p4.waitForSelector('.inspector input[type="checkbox"]', { timeout: 10000 });
+await p4.locator('.inspector label.check', { hasText: 'Cladding pump' }).locator('input').uncheck();
+await p4.waitForFunction((d) => { const m = (document.querySelector('.svelte-flow__node[data-id="amp"]')?.textContent ?? '').match(/DMG (\d+\.\d) dB/); return m && Number(m[1]) > 5 * d + 5; }, dmgClad, { timeout: 60000 });
+const dmgCore = Number((await p4.locator('.svelte-flow__node[data-id="amp"]').textContent()).match(/DMG (\d+\.\d) dB/)[1]);
+check(dmgClad < 1.5 && dmgCore > 10, `few-mode EDFA: DMG ${dmgClad} dB cladding-pumped, ${dmgCore} dB with the pump in LP01 (“${ampText.trim()}”)`);
+await p4.screenshot({ path: `${process.env.SCREENSHOT ?? 'graph'}-fm-edfa.png` });
 await p4.close();
 
 console.log('errors:', errors.length ? errors : 'none');

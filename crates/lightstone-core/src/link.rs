@@ -142,6 +142,16 @@ pub fn channel_spectrum(ch: &FiberChannel, n: usize, fs: f64) -> Vec<Complex64> 
     let total: f64 = ch.terms.iter().map(|t| t.weight).sum();
     const RESYNC: usize = 2048;
     for t in ch.terms.iter().filter(|t| t.weight > 1e-12 * total) {
+        if t.spread != 0.0 {
+            // Box-spread term (coupled between mode groups): direct evaluation.
+            for (k, p) in pos.iter_mut().enumerate() {
+                let f = k as f64 * df;
+                let g = (-2.0 * PI * PI * f * f * t.sigma * t.sigma).exp()
+                    * crate::fiber::box_spread(f, t.spread);
+                *p += Complex64::from_polar(t.weight * g, -2.0 * PI * f * t.delay);
+            }
+            continue;
+        }
         let a = 2.0 * PI * PI * df * df * t.sigma * t.sigma;
         let rot = Complex64::from_polar(1.0, -2.0 * PI * df * t.delay);
         let mut k = 0;
@@ -199,6 +209,7 @@ mod tests {
                     delay: -3.3e-12,
                     sigma: 2e-12,
                     dl: 0.0,
+                    spread: 0.0,
                 },
                 ChannelTerm {
                     l: 1,
@@ -207,6 +218,7 @@ mod tests {
                     delay: 7.1e-12,
                     sigma: 0.0,
                     dl: 0.0,
+                    spread: 0.0,
                 },
             ],
             mean_delay: 0.0,
@@ -238,6 +250,7 @@ mod tests {
                     delay: -0.5 * dt_per_m * l,
                     sigma: 0.0,
                     dl: 0.0,
+                    spread: 0.0,
                 },
                 ChannelTerm {
                     l: 1,
@@ -246,6 +259,7 @@ mod tests {
                     delay: 0.5 * dt_per_m * l,
                     sigma: 0.0,
                     dl: 0.0,
+                    spread: 0.0,
                 },
             ],
             mean_delay: 0.0,

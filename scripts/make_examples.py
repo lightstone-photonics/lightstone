@@ -294,6 +294,189 @@ The graph runs at the field level (⚙ Settings → Signal level); polarization 
 
 polmux()
 
+
+# Mode-group division multiplexing: three channels on mode groups 1–3 of a few-mode fiber
+# (docs/model/fmf.md, mode-mux.md, mode-demux.md; V25).
+def mgdm():
+    name = "mgdm-3x100g-fmf"
+    path = OUT / f"{name}.json"
+    length, xt_km = 2000.0, -25.0
+
+    def build(mux_xt=-20.0, xt=xt_km):
+        g = lightstone.Graph(settings={"sps": 8, "level": "field"})
+        for i, seed in enumerate((2731, 1234, 4321)):
+            g.add(f"src{i}", "prbs13q", seed=seed)
+            g.add(f"drv{i}", "driver")
+            g.add(f"eml{i}", "eml", eml={"wavelength": 1550e-9})
+            g.chain(f"src{i}", f"drv{i}", f"eml{i}")
+        g.add("mux", "mode_mux", groups=[1, 2, 3], insertion_loss_db=1.0, crosstalk_db=mux_xt)
+        for i in range(3):
+            g.wire(f"eml{i}", f"mux.in{i}")
+        g.add("fib", "fmf", length=length, crosstalk_db_per_km=xt)
+        g.add("demux", "mode_demux", groups=[1, 2, 3], insertion_loss_db=1.0, crosstalk_db=mux_xt)
+        g.chain("mux", "fib", "demux")
+        for i in range(3):
+            g.add(f"pin{i}", "pin", responsivity=0.8, responsivity_wavelength=1310e-9)
+            g.add(f"tia{i}", "tia").add(f"rxf{i}", "bessel_thomson").add(f"ffe{i}", "ffe", n_taps=5)
+            g.add(f"ana{i}", "pam4_analyzer")
+            g.wire(f"demux.out{i}", f"pin{i}").chain(f"pin{i}", f"tia{i}", f"rxf{i}", f"ffe{i}", f"ana{i}")
+            g.wire(f"src{i}", f"ffe{i}.ref").wire(f"src{i}", f"ana{i}.ref")
+        g.add("eye1", "eye_diagram", width=300, height=200).wire("ffe1", "eye1").wire("src1", "eye1.ref")
+        return g
+
+    cfg = build().config
+    r = lightstone.Graph(json.loads(json.dumps(cfg))).run()
+    ser = [r.report(f"ana{i}")["ser"] for i in range(3)]
+    worse = lightstone.Graph(json.loads(json.dumps(build(mux_xt=-12.0).config))).run()
+    ser12 = [worse.report(f"ana{i}")["ser"] for i in range(3)]
+    pos = {}
+    for i in range(3):
+        y = 190 * i
+        pos.update({f"src{i}": [0, y], f"drv{i}": [280, y], f"eml{i}": [560, y]})
+        for j, k in enumerate(("pin", "tia", "rxf", "ffe", "ana")):
+            pos[f"{k}{i}"] = [1980 + 280 * j, y]
+    pos.update({"mux": [860, 190], "fib": [1140, 190], "demux": [1420, 190], "eye1": [3380, 190]})
+    notes = [
+        note("note1", 0, -350, 2000, 290, f"""# Mode-group multiplexing: 3 × 100G on one wavelength
+
+Three EMLs at 1550 nm send independent 53 GBd PAM-4 streams through **one few-mode fiber**, each in its own **principal mode group**: a mode-group multiplexer (a photonic lantern) launches channel 0 into LP01 (group 1), channel 1 into LP11 (group 2) and channel 2 into LP21 + LP02 (group 3). After {length / 1000:.0f} km a demultiplexer sends each group to its own receiver.
+
+The modes *inside* a group mix within metres and are detected together; *between* groups the coupling is weak, so no MIMO processing is needed. What reaches the wrong receiver is crosstalk: here −20 dB per neighbouring group in the multiplexer and in the demultiplexer, and {xt_km:.0f} dB/km along the fiber (light that changes group on the way arrives spread out in time, between the two groups' delays). SER {", ".join(sci(x) for x in ser)}: the middle channel has two neighbours and is worst.
+
+The few-mode fiber is an illustrative graded-index design (a = 18 µm, 6 mode groups at 1550 nm), not a product. [What is validated]({DOCS}/examples.md)"""),
+        note("note2", 0, 620, 1500, 210, f"""### Try this
+
+- **Crosstalk:** set both (de)multiplexers' crosstalk to −12 dB: SER {", ".join(sci(x) for x in ser12)}.
+- **Fiber coupling:** raise the fiber's crosstalk to −15 dB/km, or make it 10 km long.
+- **Groups:** use groups 1, 2 and 4 on the multiplexer and the demultiplexer: group 4 has no common neighbour with group 2, but its delay differs more.
+- **Inspect:** select the fiber to see its modes and delays per group."""),
+    ]
+    cfg["layout"] = {
+        "positions": pos,
+        "frames": [
+            {"id": "frame1", "label": "Three transmitters at 1550 nm", "x": -20, "y": -40, "w": 860, "h": 600},
+            {"id": "frame2", "label": "Mode-group mux, few-mode fiber, demux", "x": 840, "y": 120, "w": 1120, "h": 260},
+            {"id": "frame3", "label": "Receivers for groups 1, 2, 3", "x": 1960, "y": -40, "w": 1720, "h": 600},
+        ],
+        "notes": notes,
+        "example": {
+            "label": "Mode-group multiplexing 3 × 100G (few-mode fiber)",
+            "note": "three EMLs on mode groups 1–3 of a few-mode fiber, photonic-lantern mux/demux, direct detection",
+            "describes": "Space-division multiplexing by mode groups with direct detection: three independent 53.125 GBd "
+                         "PAM-4 channels in the principal mode groups of one few-mode fiber at 1550 nm.",
+            "from_standard": ["symbol rate 53.125 GBd PAM-4 (as 100G-per-lane Ethernet); not an IEEE PMD"],
+            "lightstone_defaults": ["illustrative graded-index few-mode fiber (a = 18 um, NA 0.16, alpha 1.90), 0.25 dB/km",
+                                    "mux/demux: 1 dB insertion loss, -20 dB per adjacent group (photonic-lantern order of magnitude)",
+                                    f"fiber group coupling {xt_km:.0f} dB/km", "EML and receiver defaults"],
+            "validated": "The lumped and distributed crosstalk are validated against closed forms and the exact coupled-power "
+                         "equations (V25); the fiber design and the link are illustrations, not compared with measurements.",
+        },
+    }
+    path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
+    print(f"{name}: SER {', '.join(f'{x:.2e}' for x in ser)}; at -12 dB mux crosstalk {', '.join(f'{x:.2e}' for x in ser12)}")
+
+
+mgdm()
+
+
+# Few-mode EDFA in a mode-group multiplexed link (docs/model/edfa.md; V26).
+def mgdm_edfa():
+    name = "fm-edfa-mgdm"
+    path = OUT / f"{name}.json"
+    loss = 15.0
+
+    def build(amp):
+        g = lightstone.Graph(settings={"sps": 8, "level": "field"})
+        for i, seed in enumerate((2731, 1234, 4321)):
+            g.add(f"src{i}", "prbs13q", seed=seed).add(f"drv{i}", "driver")
+            g.add(f"eml{i}", "eml", p_avg_dbm=3.0, eml={"wavelength": 1550e-9})
+            g.chain(f"src{i}", f"drv{i}", f"eml{i}")
+        g.add("mux", "mode_mux", groups=[1, 2, 3])
+        for i in range(3):
+            g.wire(f"eml{i}", f"mux.in{i}")
+        g.add("fib", "fmf", length=2000.0, crosstalk_db_per_km=-25.0)
+        g.add("att", "attenuator", loss_db=loss)
+        g.chain("mux", "fib", "att")
+        last = "att"
+        if amp is not None:
+            g.add("amp", "edfa", **amp).chain("att", "amp")
+            last = "amp"
+        g.add("demux", "mode_demux", groups=[1, 2, 3]).chain(last, "demux")
+        for i in range(3):
+            g.add(f"pin{i}", "pin", responsivity=0.8, responsivity_wavelength=1310e-9)
+            g.add(f"tia{i}", "tia").add(f"rxf{i}", "bessel_thomson").add(f"ffe{i}", "ffe", n_taps=5)
+            g.add(f"ana{i}", "pam4_analyzer")
+            g.wire(f"demux.out{i}", f"pin{i}").chain(f"pin{i}", f"tia{i}", f"rxf{i}", f"ffe{i}", f"ana{i}")
+            g.wire(f"src{i}", f"ffe{i}.ref").wire(f"src{i}", f"ana{i}.ref")
+        return g
+
+    def run(amp):
+        r = lightstone.Graph(json.loads(json.dumps(build(amp).config))).run()
+        return r, [r.report(f"ana{i}")["ser"] for i in range(3)]
+
+    clad = {"cladding_pump": True, "pump_power": 2.0}
+    cfg = build(clad).config
+    r, ser = run(clad)
+    a = r.report("amp")
+    gains = [x["gain_db"] for x in a["groups"]]
+    nf = a["channels"][0]["nf_db"]
+    _, ser_none = run(None)
+    r01, ser01 = run({"pump_power": 0.3})
+    g01 = [x["gain_db"] for x in r01.report("amp")["groups"]]
+    pos = {}
+    for i in range(3):
+        y = 190 * i
+        pos.update({f"src{i}": [0, y], f"drv{i}": [280, y], f"eml{i}": [560, y]})
+        for j, k in enumerate(("pin", "tia", "rxf", "ffe", "ana")):
+            pos[f"{k}{i}"] = [2540 + 280 * j, y]
+    pos.update({"mux": [860, 190], "fib": [1140, 190], "att": [1420, 190], "amp": [1700, 190], "demux": [1980, 190]})
+    gtxt = " / ".join(f"{x:.1f}" for x in gains)
+    notes = [
+        note("note1", 0, -380, 2400, 320, f"""# A few-mode EDFA for mode-group multiplexing
+
+The three-channel mode-group link of `mgdm-3x100g-fmf`, now with **{loss:.0f} dB more loss** (a passive split or a longer span) and a **few-mode erbium-doped fiber amplifier** before the demultiplexer. Without the amplifier every channel fails: SER {", ".join(sci(x) for x in ser_none)}.
+
+Each mode group gains as much as its light overlaps the inverted erbium ions: the **overlap integrals** of the signal's and the pump's mode intensity with the doped core. Here the pump runs in the inner cladding (**2 W, cladding-pumped**): it fills the core evenly, so all groups gain alike, {gtxt} dB for groups 1, 2, 3 (noise figure {nf:.1f} dB). SER {", ".join(sci(x) for x in ser)}.
+
+Pumping in the core's LP01 mode instead (0.3 W) inverts mostly the core's centre, where LP01 lives: the groups gain {" / ".join(f"{x:.1f}" for x in g01)} dB, a differential modal gain of {max(g01[:3]) - min(g01[:3]):.0f} dB over the three channels, and SER {", ".join(sci(x) for x in ser01)}.
+
+The erbium cross sections and the fiber are illustrative (docs/model/edfa.md). [What is validated]({DOCS}/examples.md)"""),
+        note("note2", 0, 620, 1700, 220, """### Try this
+
+- **Pump mode:** untick *Cladding pump* and set the pump power to 300 mW (LP01), then the pump mode group to 2 (LP11): the gain moves between the groups.
+- **Ring doping:** set the doping inner radius to 0.5: LP01 has little light in the ring, the higher groups more.
+- **Noise:** lower the pump power until the noise figure grows; untick *ASE* to see the amplifier without noise.
+- **Inspect:** select the amplifier; the node shows the gain, noise figure and DMG, its report lists them per channel and group."""),
+    ]
+    cfg["layout"] = {
+        "positions": pos,
+        "frames": [
+            {"id": "frame1", "label": "Three transmitters at 1550 nm", "x": -20, "y": -40, "w": 860, "h": 600},
+            {"id": "frame2", "label": "Mode groups, few-mode fiber, loss, few-mode EDFA", "x": 840, "y": 120, "w": 1400, "h": 260},
+            {"id": "frame3", "label": "Receivers for groups 1, 2, 3", "x": 2520, "y": -40, "w": 1440, "h": 600},
+        ],
+        "notes": notes,
+        "example": {
+            "label": "Few-mode EDFA in a mode-group link",
+            "note": "3 × 53 GBd PAM-4 in mode groups 1–3, 15 dB loss, cladding-pumped few-mode EDFA; differential modal gain",
+            "describes": "Mode-group multiplexing with a few-mode erbium-doped fiber amplifier as preamplifier: per-group gain "
+                         "from the overlap of signal and pump modes with the doped core, ASE beat noise at the receivers.",
+            "from_standard": ["symbol rate 53.125 GBd PAM-4 (as 100G-per-lane Ethernet); not an IEEE PMD"],
+            "lightstone_defaults": ["illustrative graded-index few-mode fiber and mode-group (de)multiplexers as in mgdm-3x100g-fmf",
+                                    "15 dB extra loss", "EDFA: 10 m, 3e24 m^-3 Er, whole-core doping, 2 W cladding pump, "
+                                    "125 GHz output filter, 1 dB insertion loss, illustrative cross sections"],
+            "validated": "The amplifier model is validated against closed forms (unpumped and fully inverted gain, quantum-limit "
+                         "noise figure, the saturated two-level solution, overlap integrals, beat noise; V26); the cross sections "
+                         "and the link are illustrations, not compared with a measured amplifier.",
+        },
+    }
+    path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
+    print(f"{name}: SER {', '.join(f'{x:.2e}' for x in ser)} (no amp {', '.join(f'{x:.1e}' for x in ser_none)}; "
+          f"LP01 pump {', '.join(f'{x:.1e}' for x in ser01)}), gains {gtxt} dB, NF {nf:.2f} dB")
+
+
+mgdm_edfa()
+
 # SWDM4 (hand-made layout, examples/graphs/links/swdm4-wdm-link.json): only its notes are generated.
 path = OUT / "swdm4-wdm-link.json"
 cfg = json.loads(path.read_text())

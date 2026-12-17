@@ -6,7 +6,8 @@
 //! | `prbs13q` | → `out` (data) |
 //! | `driver` | `in` (data) → `out` (electrical, normalized drive 0…1) |
 //! | `vcsel` | `in` (drive) → `out` (optical) |
-//! | `connector`, `attenuator`, `fiber` | `in` → `out` (optical) |
+//! | `connector`, `attenuator`, `fiber` (`mmf`, `smf`, `fmf`, `custom_fiber`) | `in` → `out` (optical) |
+//! | `mode_mux`, `mode_demux` | `in0` … → `out` / `in` → `out0` … (mode groups, `sdm`) |
 //! | `splitter` | `in` → `out0` … `outN−1` (optical) |
 //! | `combiner` | `in0` … `inN−1` → `out` (optical) |
 //! | `bandpass_filter` | `in` → `out` (optical, wavelength-selective) |
@@ -26,6 +27,7 @@ use crate::config::{
     DispersionSpec, EmlConfig, FiberConfig, JitterConfig, LaunchConfig, MmfType, SmfType, TxConfig,
     VcselConfig, MMF_MAX_ATTENUATION_DB_PER_KM, SMF_MAX_ATTENUATION_DB_PER_KM,
 };
+use crate::coupling::{Coupling, ModeCoupling};
 use crate::dsp::{freq, BesselThomson4};
 use crate::graph::{NodeInfo, Registry};
 use crate::modes::{ModeSet, SolverParams};
@@ -50,6 +52,8 @@ pub const RX_SEED_XOR: u64 = 0x5258_0000_0000_0002;
 /// Random-stream order of receiver noise terms sharing one seed.
 const THERMAL_ORDER: u32 = 0;
 const SHOT_ORDER: u32 = 1;
+const SIG_ASE_ORDER: u32 = 2;
+const ASE_ASE_ORDER: u32 = 3;
 
 fn fnv(s: &str) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -98,6 +102,11 @@ pub fn default_params(kind: &str) -> Option<serde_json::Value> {
         "custom_fiber" => v(serde_json::to_value(FiberConfig::default())),
         "mmf" => v(serde_json::to_value(MmfParams::default())),
         "smf" => v(serde_json::to_value(SmfParams::default())),
+        "fmf" => v(serde_json::to_value(crate::sdm::FmfParams::default())),
+        "edfa" => v(serde_json::to_value(crate::edfa::EdfaParams::default())),
+        "mode_mux" | "mode_demux" => v(serde_json::to_value(
+            crate::sdm::ModeGroupMuxParams::default(),
+        )),
         "splitter" => v(serde_json::to_value(SplitterParams::default())),
         "combiner" => v(serde_json::to_value(CombinerParams::default())),
         "probe" => v(serde_json::to_value(ProbeParams::default())),
@@ -132,6 +141,7 @@ pub fn fiber_config(kind: &str, params: &serde_json::Value) -> Option<FiberConfi
     match crate::graph::canonical_kind(kind) {
         "mmf" => MmfParams::fiber(params).ok(),
         "smf" => SmfParams::fiber(params).ok(),
+        "fmf" => crate::sdm::FmfParams::fiber(params).ok(),
         "custom_fiber" => serde_json::from_value(params.clone()).ok(),
         _ => None,
     }
@@ -148,6 +158,24 @@ pub fn register_builtins(r: &mut Registry) {
     r.register_builtin("custom_fiber", |p, _| Ok(Box::new(Fiber(parse(p)?))));
     r.register_builtin("mmf", |p, _| Ok(Box::new(Fiber(MmfParams::fiber(p)?))));
     r.register_builtin("smf", |p, _| Ok(Box::new(Fiber(SmfParams::fiber(p)?))));
+    r.register_builtin("fmf", |p, _| {
+        Ok(Box::new(Fiber(crate::sdm::FmfParams::fiber(p)?)))
+    });
+    r.register_builtin("edfa", |p, _| {
+        let p: crate::edfa::EdfaParams = parse(p)?;
+        p.check()?;
+        Ok(Box::new(crate::edfa::Edfa(p)))
+    });
+    r.register_builtin("mode_mux", |p, _| {
+        let p: crate::sdm::ModeGroupMuxParams = parse(p)?;
+        p.check()?;
+        Ok(Box::new(crate::sdm::ModeGroupMux(p)))
+    });
+    r.register_builtin("mode_demux", |p, _| {
+        let p: crate::sdm::ModeGroupMuxParams = parse(p)?;
+        p.check()?;
+        Ok(Box::new(crate::sdm::ModeGroupDemux(p)))
+    });
     r.register_builtin("splitter", |p, _| Ok(Box::new(Splitter::new(p)?)));
     r.register_builtin("combiner", |p, _| Ok(Box::new(Combiner::new(p)?)));
     r.register_builtin("probe", |p, _| Ok(Box::new(Probe(parse(p)?))));
@@ -797,6 +825,7 @@ fn emit(ctx: &mut ProcessCtx, drive: &ElectricalSignal, e: &Emitter) -> Result<O
         beam_radius: e.beam_radius,
         vcsel_mode_groups: e.mode_groups,
         stokes: [1.0, e.stokes[1] / s0, e.stokes[2] / s0, e.stokes[3] / s0],
+        ase: None,
         tx_noise,
         chirp: e.chirp,
     });
@@ -809,6 +838,7 @@ fn emit(ctx: &mut ProcessCtx, drive: &ElectricalSignal, e: &Emitter) -> Result<O
                 offset: 0.0,
                 tilt: 0.0,
                 factor: 1.0,
+                launch_groups: None,
             },
             h_extra: None,
             jones: None,
@@ -954,6 +984,7 @@ impl Component for Connector {
                     offset,
                     tilt,
                     factor,
+                    ..
                 } => {
                     // The last connector before the fiber defines the launch.
                     *offset = c.offset;
@@ -1031,6 +1062,8 @@ fn launch_bins(
                 state: BinState::new(level, p * factor, stokes),
                 delay: 0.0,
                 slope: 0.0,
+                spread: 0.0,
+                coupled: false,
             })
             .collect(),
         Resolution::ModeGroup => {
@@ -1057,6 +1090,8 @@ fn launch_bins(
                         state: BinState::new(level, total * factor, stokes),
                         delay: 0.0,
                         slope: 0.0,
+                        spread: 0.0,
+                        coupled: false,
                     }
                 })
                 .collect()
@@ -1064,14 +1099,16 @@ fn launch_bins(
     }
 }
 
-/// Add one span's delay, chromatic slope and loss to every mode bin (`eq:system-modal-path`).
+/// Add one span's delay, chromatic slope and loss to every mode bin (`eq:system-modal-path`),
+/// and the first-order coupling between adjacent mode groups if the fiber has
+/// `mode_coupling` (`eq:fmf-coupling`).
 fn propagate_span(
-    mode_bins: &mut [ModeBin],
+    mode_bins: &mut Vec<ModeBin>,
     set: &ModeSet,
     f: &FiberConfig,
     wavelength: f64,
     reference_delay: &mut f64,
-) {
+) -> Result<(), String> {
     let index: HashMap<(u32, u32), usize> = set
         .modes
         .iter()
@@ -1083,33 +1120,122 @@ fn propagate_span(
     let formula = f.dispersion.map(|d| d.at(wavelength) * f.length);
     let t = attenuation_transmission(f.attenuation_at(wavelength), f.length)
         * db_to_lin(-f.extra_loss_db);
-    for b in mode_bins.iter_mut() {
-        let (mut d, mut s, mut lost) = (0.0, 0.0, 0.0);
-        for mm in &b.members {
-            match index.get(&(mm.l, mm.m)) {
-                Some(&j) => {
-                    let md = &set.modes[j];
-                    d += mm.frac * ((md.group_delay - tref) * f.length);
-                    s += mm.frac * formula.unwrap_or(md.chromatic_slope * f.length);
-                }
-                // Not guided in this span: the member's power is lost.
-                None => lost += mm.frac,
+    // Per group: its modes with power fractions by orientation (light coupled into a group
+    // spreads over its modes), and the group's span delay and D·L.
+    let mut groups: BTreeMap<u32, Vec<Member>> = BTreeMap::new();
+    for m in &set.modes {
+        groups.entry(m.group).or_default().push(Member {
+            l: m.l,
+            m: m.m,
+            frac: m.orientations() as f64,
+        });
+    }
+    let span = |members: &[Member]| -> (f64, f64) {
+        let mut d = 0.0;
+        let mut s = 0.0;
+        for mm in members {
+            if let Some(&j) = index.get(&(mm.l, mm.m)) {
+                let md = &set.modes[j];
+                d += mm.frac * ((md.group_delay - tref) * f.length);
+                s += mm.frac * formula.unwrap_or(md.chromatic_slope * f.length);
             }
+        }
+        (d, s)
+    };
+    for ms in groups.values_mut() {
+        let tot: f64 = ms.iter().map(|m| m.frac).sum();
+        ms.iter_mut().for_each(|m| m.frac /= tot);
+    }
+    let kappa_l = f.mode_coupling.map_or(0.0, |c| c.kappa() * f.length);
+    let mut coupled_bins = Vec::new();
+    for b in mode_bins.iter_mut() {
+        let lost: f64 = b
+            .members
+            .iter()
+            .filter(|mm| !index.contains_key(&(mm.l, mm.m)))
+            .map(|mm| mm.frac)
+            .sum();
+        let (d, s) = span(&b.members);
+        let keep = 1.0 - lost;
+        // First-order coupling into the adjacent guided groups (direct bins only).
+        let neighbours: Vec<u32> = if kappa_l > 0.0 && !b.coupled && keep > 0.0 {
+            [b.group.wrapping_sub(1), b.group + 1]
+                .into_iter()
+                .filter(|h| *h >= 1 && groups.contains_key(h))
+                .collect()
+        } else {
+            vec![]
+        };
+        let out_frac = kappa_l * neighbours.len() as f64;
+        if out_frac > 0.2 {
+            return Err(format!(
+                "Mode-group coupling of {:.1} % in one span exceeds the first-order model \
+                 (≤ 20 %): reduce crosstalk_db_per_km or the length.",
+                100.0 * out_frac
+            ));
+        }
+        for h in neighbours {
+            let hm = &groups[&h];
+            let (dh, sh) = span(hm);
+            let mut state = b.state.clone();
+            state.scale(t * keep * kappa_l);
+            coupled_bins.push(ModeBin {
+                group: h,
+                members: hm.clone(),
+                state,
+                // Light coupled at z travels τ_a·z + τ_h·(L − z): a box between the two.
+                delay: b.delay + 0.5 * (d + dh),
+                slope: b.slope + 0.5 * (s + sh),
+                spread: (d - dh).abs(),
+                coupled: true,
+            });
         }
         b.delay += d;
         b.slope += s;
+        b.state.scale(t * keep * (1.0 - out_frac));
         if lost > 0.0 {
-            let keep = 1.0 - lost;
-            b.state.scale(t * keep);
             b.members.retain(|mm| index.contains_key(&(mm.l, mm.m)));
             if keep > 0.0 {
                 b.members.iter_mut().for_each(|mm| mm.frac /= keep);
             }
-        } else {
-            b.state.scale(t);
         }
     }
+    mode_bins.extend(coupled_bins);
     *reference_delay += tref * f.length;
+    Ok(())
+}
+
+/// Launch by mode group (a mode-group multiplexer before the first fiber): each group's power
+/// fraction spread over its modes by their orientations. Returns the coupling (in `set.modes`
+/// order) and the fraction aimed at groups the fiber does not guide.
+fn group_launch(set: &ModeSet, groups: &[(u32, f64)]) -> (Coupling, f64) {
+    let mut orient: HashMap<u32, f64> = HashMap::new();
+    for m in &set.modes {
+        *orient.entry(m.group).or_default() += m.orientations() as f64;
+    }
+    let share = |g: u32| groups.iter().filter(|x| x.0 == g).map(|x| x.1).sum::<f64>();
+    let nan = Complex64::new(f64::NAN, f64::NAN);
+    let modes: Vec<ModeCoupling> = set
+        .modes
+        .iter()
+        .map(|m| ModeCoupling {
+            l: m.l,
+            m: m.m,
+            c_cos: nan,
+            c_sin: nan,
+            power: share(m.group) * m.orientations() as f64 / orient[&m.group],
+        })
+        .collect();
+    let guided: f64 = modes.iter().map(|m| m.power).sum();
+    let total: f64 = groups.iter().map(|x| x.1).sum();
+    (
+        Coupling {
+            modes,
+            guided_fraction: guided,
+            domain_fraction: 1.0,
+        },
+        (total - guided).max(0.0),
+    )
 }
 
 /// Standard multimode fiber (node kind `mmf`): a preset type plus length and losses. The
@@ -1253,6 +1379,7 @@ impl Component for Fiber {
         let mut s = forward_of(&inputs[0])?.clone();
         let (level, resolution) = (s.level, s.resolution);
         let mut report: Option<Report> = None;
+        let mut warnings: Vec<String> = Vec::new();
         for (ci, c) in s.contributions.iter_mut().enumerate() {
             let sp = SolverParams::from_fiber(f, c.source.wavelength);
             let set = ctx.shared.modes(&sp);
@@ -1262,6 +1389,7 @@ impl Component for Fiber {
                     offset,
                     tilt,
                     factor,
+                    launch_groups,
                 } => {
                     let launch = LaunchConfig {
                         beam_radius: c.source.beam_radius,
@@ -1269,7 +1397,22 @@ impl Component for Fiber {
                         offset: *offset,
                         tilt: *tilt,
                     };
-                    let (cpl, emb) = ctx.shared.coupling(&set, &sp, &launch);
+                    let (cpl, emb) = match launch_groups {
+                        // Mode-group multiplexer: power by group, split over the group's modes.
+                        Some(lg) => {
+                            let (cpl, missing) = group_launch(&set, lg);
+                            if missing > 1e-9 && warnings.is_empty() {
+                                warnings.push(format!(
+                                    "{:.1} % of the multiplexed light is launched into mode \
+                                     groups this fiber does not guide at {:.0} nm; it is lost.",
+                                    100.0 * missing,
+                                    c.source.wavelength * 1e9
+                                ));
+                            }
+                            (Arc::new(cpl), None)
+                        }
+                        None => ctx.shared.coupling(&set, &sp, &launch),
+                    };
                     let ofl = ctx.shared.ofl(&set, &sp);
                     let powers: Vec<f64> = cpl.modes.iter().map(|m| m.power).collect();
                     // Polarization elements before the fiber are folded into the launched state.
@@ -1282,6 +1425,7 @@ impl Component for Fiber {
                         coupling: cpl,
                         emb_length: emb,
                         ofl_bandwidth_length: ofl,
+                        by_group: launch_groups.is_some(),
                     }));
                     (mode_bins, 0.0)
                 }
@@ -1305,7 +1449,7 @@ impl Component for Fiber {
                 f,
                 c.source.wavelength,
                 &mut reference_delay,
-            );
+            )?;
             if matches!(c.prop, Propagation::FreeSpace { .. }) {
                 c.jones = None;
             }
@@ -1328,6 +1472,7 @@ impl Component for Fiber {
         }
         let mut out = one_optical(s);
         out.report = report;
+        out.warnings = warnings;
         Ok(out)
     }
 }
@@ -1609,6 +1754,105 @@ impl Pin {
 
 /// Minimum relative mode-bin power for the partial-coherence validity check.
 const COHERENCE_CHECK_REL: f64 = 0.01;
+
+/// Beat noise of ASE at a photodiode (`eq:edfa-beat`, docs/model/edfa.md). For an ASE
+/// contribution with power w_j in bin j (N_j = 2·spatial modes, flat over B_o) the density per
+/// mode and polarization is S_j = w_j/(N_j B_o). Signal–ASE: S(t) = 4 R_s R_a Σ_b P_b(t)·S_{g(b)}
+/// for signals within ±B_o/2 of the ASE (a signal beats with the ASE in its own modes);
+/// ASE–ASE: Σ_j N_j·2 R_a² S_j² B_o (white for f ≪ B_o). Both white current noise.
+fn ase_beat_noise(
+    s: &OpticalSignal,
+    rd: Option<f64>,
+    r: f64,
+    pp: &PinParams,
+    grid: &TimeGrid,
+    sp: &crate::dsp::Spectral,
+    seed: u64,
+) -> Vec<NoiseTerm> {
+    let resp = |lam: f64| {
+        r * pp.responsivity_spectrum.relative_to(
+            lam,
+            pp.responsivity_wavelength
+                .unwrap_or(crate::config::REFERENCE_WAVELENGTH),
+        )
+    };
+    let n = grid.n();
+    let mut sig = vec![Complex64::new(0.0, 0.0); n];
+    let mut any_sig = false;
+    let mut aa = 0.0;
+    for a in s.contributions.iter() {
+        let Some(info) = a.source.ase else { continue };
+        let Propagation::Guided { mode_bins, .. } = &a.prop else {
+            continue;
+        };
+        let ra = resp(a.source.wavelength);
+        let bo = info.bandwidth;
+        // ASE density per mode and polarization per group, and the ASE–ASE term.
+        let mut dens: HashMap<u32, f64> = HashMap::new();
+        for b in mode_bins {
+            let w = a.bin_power(b);
+            let m: u32 = b
+                .members
+                .iter()
+                .map(|mm| if mm.l == 0 { 1 } else { 2 })
+                .sum();
+            let nj = 2.0 * m.max(1) as f64;
+            let sj = w / (nj * bo);
+            *dens.entry(b.group).or_default() += sj;
+            aa += nj * 2.0 * ra * ra * sj * sj * bo;
+        }
+        let nu_a = crate::units::C0 / a.source.wavelength;
+        for c in s.contributions.iter().filter(|c| c.source.ase.is_none()) {
+            let nu = crate::units::C0 / c.source.wavelength;
+            if (nu - nu_a).abs() > 0.5 * bo {
+                continue;
+            }
+            let ch = c.channel_weighted(rd, |b| dens.get(&b.group).copied().unwrap_or(0.0));
+            if ch.terms.is_empty() {
+                continue;
+            }
+            let mut h = c.channel_transfer(&ch, grid);
+            if let Some(x) = &c.h_extra {
+                h.iter_mut().zip(x.iter()).for_each(|(a, b)| *a *= b);
+            }
+            let k = 4.0 * resp(c.source.wavelength) * ra;
+            for ((o, p), hh) in sig.iter_mut().zip(c.source.power_spec.iter()).zip(&h) {
+                *o += p * hh * k;
+            }
+            any_sig = true;
+        }
+    }
+    let mut out = Vec::new();
+    if any_sig {
+        let wave = sp.inverse_real(sig.clone());
+        out.push(NoiseTerm {
+            kind: NoiseKind::Ase,
+            strength: Strength::Varying {
+                spectrum: Arc::new(sig),
+                waveform: Some(Arc::new(wave)),
+            },
+            filter: None,
+            gain: 1.0,
+            realization: Realization::Generate {
+                seed,
+                order: SIG_ASE_ORDER,
+            },
+        });
+    }
+    if aa > 0.0 {
+        out.push(NoiseTerm {
+            kind: NoiseKind::Ase,
+            strength: Strength::Constant(aa),
+            filter: None,
+            gain: 1.0,
+            realization: Realization::Generate {
+                seed,
+                order: ASE_ASE_ORDER,
+            },
+        });
+    }
+    out
+}
 /// γ above which interference between mode bins is considered non-negligible.
 const COHERENCE_CHECK_GAMMA: f64 = 0.1;
 
@@ -1750,6 +1994,7 @@ impl Component for Pin {
                 },
             });
         }
+        noise.extend(ase_beat_noise(s, rd, r, &self.p, &grid, sp, self.seed));
         let path = match s.contributions.first().map(|c| &c.prop) {
             Some(Propagation::Guided { mode_bins, .. }) => mode_bins
                 .iter()

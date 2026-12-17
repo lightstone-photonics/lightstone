@@ -48,9 +48,9 @@ self.onmessage = async (ev) => {
       let fiber = null;
       if (summary.ok && msg.fiber) {
         const f = msg.fiber;
-        fiber = JSON.parse(graph.fiber_view(f.node));
+        fiber = JSON.parse(graph.fiber_view(f.node, f.source ?? 0));
         if (fiber) {
-          fiber.image = graph.facet(f.node, f.kind, f.n, f.extent, f.mode ?? 0);
+          fiber.image = graph.facet(f.node, f.kind, f.n, f.extent, f.mode ?? 0, fiber.source);
           Object.assign(fiber, { kind: f.kind, n: f.n, node: f.node });
           transfer.push(fiber.image.buffer);
         }

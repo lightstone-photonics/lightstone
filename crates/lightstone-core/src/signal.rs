@@ -179,6 +179,8 @@ pub enum NoiseKind {
     Rin,
     /// Transmitter random jitter as equivalent slope noise (`eq:tx-jitter`).
     Jitter,
+    /// Beat noise of amplified spontaneous emission at a photodiode (`eq:edfa-beat`).
+    Ase,
     Custom,
     /// Noise that has passed a nonlinear block: an explicit realization only. Its
     /// distribution is unknown, so it does not contribute to σ(t).
@@ -634,6 +636,17 @@ pub struct SourceInfo {
     /// (`eq:smf-chirp-dispersion`). `None` for broad incoherent sources (VCSEL), where
     /// dispersion broadens with the source spectrum (`eq:fiber-power-propagation`).
     pub chirp: Option<f64>,
+    /// Amplified spontaneous emission of an optical amplifier (`edfa.md`) instead of a laser:
+    /// constant power, flat over `bandwidth`, unpolarized, in every mode of its bins' groups.
+    pub ase: Option<AseInfo>,
+}
+
+/// ASE carried as an optical contribution (`eq:edfa-beat`): the detector adds its power and the
+/// beat noise with the signals near its wavelength.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AseInfo {
+    /// Optical bandwidth of the ASE slice (the amplifier's output filter) \[Hz\].
+    pub bandwidth: f64,
 }
 
 /// A drive noise term converted to optical power at the source: the PIN emits it like RIN,
@@ -711,13 +724,25 @@ pub struct ModeBin {
     pub delay: f64,
     /// Accumulated chromatic delay slope \[s/m\].
     pub slope: f64,
+    /// Box-shaped delay spread around `delay` \[s\]: light coupled into this bin's group from
+    /// another group along a fiber (`eq:fmf-coupling`); 0 for light launched into the group.
+    pub spread: f64,
+    /// Created by coupling between groups (first-order model: it does not couple again).
+    pub coupled: bool,
 }
 
 /// Where a contribution currently is.
 #[derive(Clone, Debug)]
 pub enum Propagation {
     /// Before the first fiber: launch offset/tilt (last connector wins) and lumped power factor.
-    FreeSpace { offset: f64, tilt: f64, factor: f64 },
+    /// `launch_groups`: a mode-group multiplexer's launch, power fractions per principal mode
+    /// group (it replaces the beam overlap at the first fiber).
+    FreeSpace {
+        offset: f64,
+        tilt: f64,
+        factor: f64,
+        launch_groups: Option<Vec<(u32, f64)>>,
+    },
     /// Guided in a fiber; `basis` is the current span's mode set.
     Guided {
         basis: Arc<ModeSet>,
@@ -805,7 +830,7 @@ impl Contribution {
     }
 
     /// Power of mode bin `b` after the pending polarization elements.
-    fn bin_power(&self, b: &ModeBin) -> f64 {
+    pub fn bin_power(&self, b: &ModeBin) -> f64 {
         match &self.jones {
             None => b.state.power(),
             Some(j) => b.state.through(j).power(),
@@ -913,6 +938,12 @@ impl Contribution {
     /// Power-domain channel from the source to a detector of radius `rd` (`None` = all light),
     /// in the incoherent limit (signal-spec 9.4).
     pub fn channel(&self, rd: Option<f64>) -> FiberChannel {
+        self.channel_weighted(rd, |_| 1.0)
+    }
+
+    /// [`Self::channel`] with every mode bin's weight multiplied by `f(bin)` (e.g. the ASE
+    /// density it beats with, `eq:edfa-beat`).
+    pub fn channel_weighted(&self, rd: Option<f64>, f: impl Fn(&ModeBin) -> f64) -> FiberChannel {
         match &self.prop {
             Propagation::FreeSpace { factor, .. } => FiberChannel {
                 terms: vec![ChannelTerm {
@@ -922,6 +953,7 @@ impl Contribution {
                     delay: 0.0,
                     sigma: 0.0,
                     dl: 0.0,
+                    spread: 0.0,
                 }],
                 mean_delay: 0.0,
                 rms_delay_spread: 0.0,
@@ -938,9 +970,9 @@ impl Contribution {
                     .zip(&eta)
                     .map(|(b, e)| {
                         if rd.is_some() {
-                            self.bin_power(b) * e
+                            self.bin_power(b) * e * f(b)
                         } else {
-                            self.bin_power(b)
+                            self.bin_power(b) * f(b)
                         }
                     })
                     .collect();
@@ -975,6 +1007,7 @@ impl Contribution {
                         delay: b.delay - mean,
                         sigma: b.slope.abs() * sw,
                         dl: b.slope,
+                        spread: b.spread,
                     })
                     .collect();
                 FiberChannel {
@@ -1016,7 +1049,8 @@ impl Contribution {
                     .iter()
                     .map(|t| {
                         let th = PI * lam * lam * f * f * t.dl / C0;
-                        let g = (-2.0 * PI * PI * f * f * t.sigma * t.sigma).exp();
+                        let g = (-2.0 * PI * PI * f * f * t.sigma * t.sigma).exp()
+                            * crate::fiber::box_spread(f, t.spread);
                         Complex64::from_polar(t.weight * g, -2.0 * PI * f * t.delay)
                             * (th.cos() - alpha * th.sin())
                     })
@@ -1094,7 +1128,8 @@ impl Contribution {
             let spec = sp.forward(&pw);
             for (k, (o, s)) in out.iter_mut().zip(&spec).enumerate() {
                 let f = crate::dsp::freq(k, n, fs);
-                let g = (-2.0 * PI * PI * f * f * t.sigma * t.sigma).exp();
+                let g = (-2.0 * PI * PI * f * f * t.sigma * t.sigma).exp()
+                    * crate::fiber::box_spread(f, t.spread);
                 *o += s * Complex64::from_polar(t.weight * g, -2.0 * PI * f * t.delay);
             }
         }
@@ -1205,6 +1240,7 @@ mod tests {
             beam_radius: 4e-6,
             vcsel_mode_groups: 4,
             stokes: [1.0, 0.0, 0.0, 0.0],
+            ase: None,
             chirp: None,
             tx_noise: vec![],
         };

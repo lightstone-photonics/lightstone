@@ -121,6 +121,8 @@ pub struct LaunchReport {
     pub emb_length: Option<f64>,
     /// Overfilled-launch bandwidth·length of the span's fiber \[Hz·m\].
     pub ofl_bandwidth_length: Option<f64>,
+    /// Launched by a mode-group multiplexer (power by group, no beam overlap).
+    pub by_group: bool,
 }
 
 /// Accumulated delay of one mode at the detector (for mode reports).

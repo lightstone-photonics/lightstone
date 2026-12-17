@@ -1,0 +1,531 @@
+{
+  "settings": {
+    "baud": 53125000000.0,
+    "sps": 8,
+    "pattern_periods": 1,
+    "pattern_length": 8191,
+    "resolution": "mode_group",
+    "level": "field",
+    "seed": 0,
+    "backward_waves": false
+  },
+  "nodes": [
+    {
+      "id": "src0",
+      "kind": "prbs13q",
+      "params": {
+        "seed": 2731
+      }
+    },
+    {
+      "id": "drv0",
+      "kind": "driver",
+      "params": {}
+    },
+    {
+      "id": "eml0",
+      "kind": "eml",
+      "params": {
+        "p_avg_dbm": 3.0,
+        "eml": {
+          "wavelength": 1.55e-06
+        }
+      }
+    },
+    {
+      "id": "src1",
+      "kind": "prbs13q",
+      "params": {
+        "seed": 1234
+      }
+    },
+    {
+      "id": "drv1",
+      "kind": "driver",
+      "params": {}
+    },
+    {
+      "id": "eml1",
+      "kind": "eml",
+      "params": {
+        "p_avg_dbm": 3.0,
+        "eml": {
+          "wavelength": 1.55e-06
+        }
+      }
+    },
+    {
+      "id": "src2",
+      "kind": "prbs13q",
+      "params": {
+        "seed": 4321
+      }
+    },
+    {
+      "id": "drv2",
+      "kind": "driver",
+      "params": {}
+    },
+    {
+      "id": "eml2",
+      "kind": "eml",
+      "params": {
+        "p_avg_dbm": 3.0,
+        "eml": {
+          "wavelength": 1.55e-06
+        }
+      }
+    },
+    {
+      "id": "mux",
+      "kind": "mode_mux",
+      "params": {
+        "groups": [
+          1,
+          2,
+          3
+        ]
+      }
+    },
+    {
+      "id": "fib",
+      "kind": "fmf",
+      "params": {
+        "length": 2000.0,
+        "crosstalk_db_per_km": -25.0
+      }
+    },
+    {
+      "id": "att",
+      "kind": "attenuator",
+      "params": {
+        "loss_db": 15.0
+      }
+    },
+    {
+      "id": "amp",
+      "kind": "edfa",
+      "params": {
+        "cladding_pump": true,
+        "pump_power": 2.0
+      }
+    },
+    {
+      "id": "demux",
+      "kind": "mode_demux",
+      "params": {
+        "groups": [
+          1,
+          2,
+          3
+        ]
+      }
+    },
+    {
+      "id": "pin0",
+      "kind": "pin",
+      "params": {
+        "responsivity": 0.8,
+        "responsivity_wavelength": 1.31e-06
+      }
+    },
+    {
+      "id": "tia0",
+      "kind": "tia",
+      "params": {}
+    },
+    {
+      "id": "rxf0",
+      "kind": "bessel_thomson",
+      "params": {}
+    },
+    {
+      "id": "ffe0",
+      "kind": "ffe",
+      "params": {
+        "n_taps": 5
+      }
+    },
+    {
+      "id": "ana0",
+      "kind": "pam4_analyzer",
+      "params": {}
+    },
+    {
+      "id": "pin1",
+      "kind": "pin",
+      "params": {
+        "responsivity": 0.8,
+        "responsivity_wavelength": 1.31e-06
+      }
+    },
+    {
+      "id": "tia1",
+      "kind": "tia",
+      "params": {}
+    },
+    {
+      "id": "rxf1",
+      "kind": "bessel_thomson",
+      "params": {}
+    },
+    {
+      "id": "ffe1",
+      "kind": "ffe",
+      "params": {
+        "n_taps": 5
+      }
+    },
+    {
+      "id": "ana1",
+      "kind": "pam4_analyzer",
+      "params": {}
+    },
+    {
+      "id": "pin2",
+      "kind": "pin",
+      "params": {
+        "responsivity": 0.8,
+        "responsivity_wavelength": 1.31e-06
+      }
+    },
+    {
+      "id": "tia2",
+      "kind": "tia",
+      "params": {}
+    },
+    {
+      "id": "rxf2",
+      "kind": "bessel_thomson",
+      "params": {}
+    },
+    {
+      "id": "ffe2",
+      "kind": "ffe",
+      "params": {
+        "n_taps": 5
+      }
+    },
+    {
+      "id": "ana2",
+      "kind": "pam4_analyzer",
+      "params": {}
+    }
+  ],
+  "wires": [
+    {
+      "from": "src0.out",
+      "to": "drv0.in"
+    },
+    {
+      "from": "drv0.out",
+      "to": "eml0.in"
+    },
+    {
+      "from": "src1.out",
+      "to": "drv1.in"
+    },
+    {
+      "from": "drv1.out",
+      "to": "eml1.in"
+    },
+    {
+      "from": "src2.out",
+      "to": "drv2.in"
+    },
+    {
+      "from": "drv2.out",
+      "to": "eml2.in"
+    },
+    {
+      "from": "eml0.out",
+      "to": "mux.in0"
+    },
+    {
+      "from": "eml1.out",
+      "to": "mux.in1"
+    },
+    {
+      "from": "eml2.out",
+      "to": "mux.in2"
+    },
+    {
+      "from": "mux.out",
+      "to": "fib.in"
+    },
+    {
+      "from": "fib.out",
+      "to": "att.in"
+    },
+    {
+      "from": "att.out",
+      "to": "amp.in"
+    },
+    {
+      "from": "amp.out",
+      "to": "demux.in"
+    },
+    {
+      "from": "demux.out0",
+      "to": "pin0.in"
+    },
+    {
+      "from": "pin0.out",
+      "to": "tia0.in"
+    },
+    {
+      "from": "tia0.out",
+      "to": "rxf0.in"
+    },
+    {
+      "from": "rxf0.out",
+      "to": "ffe0.in"
+    },
+    {
+      "from": "ffe0.out",
+      "to": "ana0.in"
+    },
+    {
+      "from": "src0.out",
+      "to": "ffe0.ref"
+    },
+    {
+      "from": "src0.out",
+      "to": "ana0.ref"
+    },
+    {
+      "from": "demux.out1",
+      "to": "pin1.in"
+    },
+    {
+      "from": "pin1.out",
+      "to": "tia1.in"
+    },
+    {
+      "from": "tia1.out",
+      "to": "rxf1.in"
+    },
+    {
+      "from": "rxf1.out",
+      "to": "ffe1.in"
+    },
+    {
+      "from": "ffe1.out",
+      "to": "ana1.in"
+    },
+    {
+      "from": "src1.out",
+      "to": "ffe1.ref"
+    },
+    {
+      "from": "src1.out",
+      "to": "ana1.ref"
+    },
+    {
+      "from": "demux.out2",
+      "to": "pin2.in"
+    },
+    {
+      "from": "pin2.out",
+      "to": "tia2.in"
+    },
+    {
+      "from": "tia2.out",
+      "to": "rxf2.in"
+    },
+    {
+      "from": "rxf2.out",
+      "to": "ffe2.in"
+    },
+    {
+      "from": "ffe2.out",
+      "to": "ana2.in"
+    },
+    {
+      "from": "src2.out",
+      "to": "ffe2.ref"
+    },
+    {
+      "from": "src2.out",
+      "to": "ana2.ref"
+    }
+  ],
+  "layout": {
+    "positions": {
+      "src0": [
+        0,
+        0
+      ],
+      "drv0": [
+        280,
+        0
+      ],
+      "eml0": [
+        560,
+        0
+      ],
+      "pin0": [
+        2540,
+        0
+      ],
+      "tia0": [
+        2820,
+        0
+      ],
+      "rxf0": [
+        3100,
+        0
+      ],
+      "ffe0": [
+        3380,
+        0
+      ],
+      "ana0": [
+        3660,
+        0
+      ],
+      "src1": [
+        0,
+        190
+      ],
+      "drv1": [
+        280,
+        190
+      ],
+      "eml1": [
+        560,
+        190
+      ],
+      "pin1": [
+        2540,
+        190
+      ],
+      "tia1": [
+        2820,
+        190
+      ],
+      "rxf1": [
+        3100,
+        190
+      ],
+      "ffe1": [
+        3380,
+        190
+      ],
+      "ana1": [
+        3660,
+        190
+      ],
+      "src2": [
+        0,
+        380
+      ],
+      "drv2": [
+        280,
+        380
+      ],
+      "eml2": [
+        560,
+        380
+      ],
+      "pin2": [
+        2540,
+        380
+      ],
+      "tia2": [
+        2820,
+        380
+      ],
+      "rxf2": [
+        3100,
+        380
+      ],
+      "ffe2": [
+        3380,
+        380
+      ],
+      "ana2": [
+        3660,
+        380
+      ],
+      "mux": [
+        860,
+        190
+      ],
+      "fib": [
+        1140,
+        190
+      ],
+      "att": [
+        1420,
+        190
+      ],
+      "amp": [
+        1700,
+        190
+      ],
+      "demux": [
+        1980,
+        190
+      ]
+    },
+    "frames": [
+      {
+        "id": "frame1",
+        "label": "Three transmitters at 1550 nm",
+        "x": -20,
+        "y": -40,
+        "w": 860,
+        "h": 600
+      },
+      {
+        "id": "frame2",
+        "label": "Mode groups, few-mode fiber, loss, few-mode EDFA",
+        "x": 840,
+        "y": 120,
+        "w": 1400,
+        "h": 260
+      },
+      {
+        "id": "frame3",
+        "label": "Receivers for groups 1, 2, 3",
+        "x": 2520,
+        "y": -40,
+        "w": 1440,
+        "h": 600
+      }
+    ],
+    "notes": [
+      {
+        "id": "note1",
+        "x": 0,
+        "y": -380,
+        "w": 2400,
+        "h": 320,
+        "text": "# A few-mode EDFA for mode-group multiplexing\n\nThe three-channel mode-group link of `mgdm-3x100g-fmf`, now with **15 dB more loss** (a passive split or a longer span) and a **few-mode erbium-doped fiber amplifier** before the demultiplexer. Without the amplifier every channel fails: SER 6.3e-2, 7.2e-2, 7.1e-2.\n\nEach mode group gains as much as its light overlaps the inverted erbium ions: the **overlap integrals** of the signal's and the pump's mode intensity with the doped core. Here the pump runs in the inner cladding (**2 W, cladding-pumped**): it fills the core evenly, so all groups gain alike, 15.1 / 15.4 / 15.6 dB for groups 1, 2, 3 (noise figure 5.5 dB). SER 2.7e-6, 5.8e-6, 4.4e-6.\n\nPumping in the core's LP01 mode instead (0.3 W) inverts mostly the core's centre, where LP01 lives: the groups gain 27.6 / 13.5 / -0.8 dB, a differential modal gain of 28 dB over the three channels, and SER 1.2e-7, 6.5e-2, 2.5e-1.\n\nThe erbium cross sections and the fiber are illustrative (docs/model/edfa.md). [What is validated](https://github.com/lightstone-photonics/lightstone/blob/main/docs/examples.md)"
+      },
+      {
+        "id": "note2",
+        "x": 0,
+        "y": 620,
+        "w": 1700,
+        "h": 220,
+        "text": "### Try this\n\n- **Pump mode:** untick *Cladding pump* and set the pump power to 300 mW (LP01), then the pump mode group to 2 (LP11): the gain moves between the groups.\n- **Ring doping:** set the doping inner radius to 0.5: LP01 has little light in the ring, the higher groups more.\n- **Noise:** lower the pump power until the noise figure grows; untick *ASE* to see the amplifier without noise.\n- **Inspect:** select the amplifier; the node shows the gain, noise figure and DMG, its report lists them per channel and group."
+      }
+    ],
+    "example": {
+      "label": "Few-mode EDFA in a mode-group link",
+      "note": "3 × 53 GBd PAM-4 in mode groups 1–3, 15 dB loss, cladding-pumped few-mode EDFA; differential modal gain",
+      "describes": "Mode-group multiplexing with a few-mode erbium-doped fiber amplifier as preamplifier: per-group gain from the overlap of signal and pump modes with the doped core, ASE beat noise at the receivers.",
+      "from_standard": [
+        "symbol rate 53.125 GBd PAM-4 (as 100G-per-lane Ethernet); not an IEEE PMD"
+      ],
+      "lightstone_defaults": [
+        "illustrative graded-index few-mode fiber and mode-group (de)multiplexers as in mgdm-3x100g-fmf",
+        "15 dB extra loss",
+        "EDFA: 10 m, 3e24 m^-3 Er, whole-core doping, 2 W cladding pump, 125 GHz output filter, 1 dB insertion loss, illustrative cross sections"
+      ],
+      "validated": "The amplifier model is validated against closed forms (unpumped and fully inverted gain, quantum-limit noise figure, the saturated two-level solution, overlap integrals, beat noise; V26); the cross sections and the link are illustrations, not compared with a measured amplifier."
+    }
+  }
+}

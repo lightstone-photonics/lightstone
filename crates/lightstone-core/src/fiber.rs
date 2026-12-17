@@ -19,6 +19,17 @@ use crate::units::{attenuation_transmission, db_to_lin};
 use num_complex::Complex64;
 use std::f64::consts::PI;
 
+/// Transfer of a box-shaped delay spread of width `w` \[s\] (normalized impulse response, zero
+/// mean): sinc(π f w) (`eq:fmf-coupling`); 1 for w = 0.
+pub fn box_spread(f: f64, w: f64) -> f64 {
+    let x = PI * f * w;
+    if x.abs() < 1e-8 {
+        1.0 - x * x / 6.0
+    } else {
+        x.sin() / x
+    }
+}
+
 /// Per-mode channel term.
 #[derive(Clone, Debug)]
 pub struct ChannelTerm {
@@ -33,6 +44,9 @@ pub struct ChannelTerm {
     /// Accumulated chromatic dispersion D·L of the term \[s/m\] (signed; for the
     /// chirp–dispersion transfer of narrow-linewidth sources, `eq:smf-chirp-dispersion`).
     pub dl: f64,
+    /// Width of a box-shaped delay spread around `delay` \[s\] (light coupled between mode
+    /// groups along the fiber, `eq:fmf-coupling`); transfer sinc(π f·spread). 0 = an impulse.
+    pub spread: f64,
 }
 
 /// Linear power-domain channel of a fiber link.
@@ -51,7 +65,7 @@ impl FiberChannel {
     pub fn response(&self, f: f64) -> Complex64 {
         let mut h = Complex64::new(0.0, 0.0);
         for t in &self.terms {
-            let g = (-2.0 * PI * PI * f * f * t.sigma * t.sigma).exp();
+            let g = (-2.0 * PI * PI * f * f * t.sigma * t.sigma).exp() * box_spread(f, t.spread);
             h += Complex64::from_polar(t.weight * g, -2.0 * PI * f * t.delay);
         }
         h
@@ -62,7 +76,7 @@ impl FiberChannel {
         let max_spread = self
             .terms
             .iter()
-            .map(|t| t.delay.abs() + 3.0 * t.sigma)
+            .map(|t| t.delay.abs() + 3.0 * t.sigma + 0.5 * t.spread)
             .fold(0.0, f64::max);
         let fmax = if max_spread > 0.0 {
             50.0 / max_spread
@@ -118,6 +132,7 @@ pub fn channel(inp: &ChannelInputs) -> FiberChannel {
             delay: (m.group_delay - mean_tau) * l,
             sigma: m.chromatic_slope.abs() * l * inp.spectral_width_rms,
             dl: m.chromatic_slope * l,
+            spread: 0.0,
         })
         .collect();
     FiberChannel {
@@ -179,6 +194,7 @@ mod tests {
                     delay: -dt / 2.0,
                     sigma: 0.0,
                     dl: 0.0,
+                    spread: 0.0,
                 },
                 ChannelTerm {
                     l: 1,
@@ -187,6 +203,7 @@ mod tests {
                     delay: dt / 2.0,
                     sigma: 0.0,
                     dl: 0.0,
+                    spread: 0.0,
                 },
             ],
             mean_delay: 0.0,

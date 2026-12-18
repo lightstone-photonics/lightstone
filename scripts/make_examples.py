@@ -569,6 +569,101 @@ Lane 0: gain {g[0]:.1f} dB, NF {nf[0]:.1f} dB. Lane 1 (forward + backward): gain
 
 edfa_parts()
 
+
+# PMD made visible: the same transmitter over 10 km without and with strong PMD
+# (docs/model/smf.md, "PMD"; V27).
+def pmd_link():
+    name = "pmd-10km"
+    path = OUT / f"{name}.json"
+    coef, length = 5.0, 10000.0
+    disp = {"zero_dispersion_wavelength": 1310e-9, "dispersion_slope": 92.0}
+
+    def build(seed, coef=coef):
+        g = lightstone.Graph(settings={"sps": 8, "level": "field"})
+        g.add("src", "prbs13q").add("drv", "driver")
+        g.add("eml", "eml", stokes=[1.0, 0.0, 1.0, 0.0], eml={"wavelength": 1310e-9})
+        g.add("split", "splitter").chain("src", "drv", "eml", "split")
+        for i, lab in enumerate(("a", "b")):
+            fib = {"length": length, "dispersion": disp}
+            if lab == "b":
+                fib["pmd"] = {"ps_per_sqrt_km": coef, "sections": 100, "seed": seed}
+            g.add(f"fib_{lab}", "smf", **fib).wire(f"split.out{i}", f"fib_{lab}")
+            g.add(f"poi_{lab}", "poincare_analyzer").wire(f"fib_{lab}", f"poi_{lab}")
+            g.add(f"pin_{lab}", "pin", responsivity=0.8, responsivity_wavelength=1310e-9)
+            g.add(f"tia_{lab}", "tia").add(f"rxf_{lab}", "bessel_thomson").add(f"ffe_{lab}", "ffe", n_taps=5)
+            g.add(f"ana_{lab}", "pam4_analyzer")
+            g.chain(f"fib_{lab}", f"pin_{lab}", f"tia_{lab}", f"rxf_{lab}", f"ffe_{lab}", f"ana_{lab}")
+            g.wire("src", f"ffe_{lab}.ref").wire("src", f"ana_{lab}.ref")
+            g.add(f"eye_{lab}", "eye_diagram", width=300, height=200).wire(f"rxf_{lab}", f"eye_{lab}").wire("src", f"eye_{lab}.ref")
+        return g
+
+    def run(seed, **kw):
+        return lightstone.Graph(json.loads(json.dumps(build(seed, **kw).config))).run()
+
+    # One fiber realization with a large DGD and the launch split close to 50/50 that the
+    # 5-tap equalizer still recovers (BER below the KP4 limit by a margin).
+    best = None
+    for seed in range(1, 41):
+        rr = run(seed)
+        c = rr.report("poi_b")["contributions"][0]
+        gam = 0.5 * (1 + sum(a * b for a, b in zip(c["stokes"], c["psp"])))
+        score = c["dgd"] * gam * (1 - gam)
+        if rr.report("ana_b")["ber"] < 1e-6 and (best is None or score > best[0]):
+            best = (score, seed, c["dgd"], gam)
+    _, seed, dgd, gam = best
+    cfg = build(seed).config
+    r = run(seed)
+    ser = [r.report(f"ana_{x}")["ser"] for x in "ab"]
+    ui = 1 / 53.125e9
+    eq_text = "The 5-tap equalizer after the eye removes much of it (the two copies are linear ISI):"
+    pos = {"src": [0, 190], "drv": [280, 190], "eml": [560, 190], "split": [840, 190]}
+    for lab, y in (("a", 0), ("b", 380)):
+        for j, k in enumerate(("fib", "pin", "tia", "rxf", "ffe", "ana")):
+            pos[f"{k}_{lab}"] = [1120 + 280 * j, y]
+        pos[f"poi_{lab}"] = [1120, y + 170]
+        pos[f"eye_{lab}"] = [1960, y + 170]
+    sizes = {"poi_a": [300, 300], "poi_b": [300, 300]}
+    notes = [
+        note("note1", 0, -420, 2600, 360, f"""# Polarization-mode dispersion, made visible
+
+One EML at 1310 nm, split into two 10 km fibers with zero chromatic dispersion at 1310 nm, so that only polarization matters. Fiber **a** has no PMD. Fiber **b** is old fiber with **{coef:.0f} ps/√km** of PMD: a chain of randomly oriented birefringent sections, mean differential group delay {coef * (length / 1000) ** 0.5:.1f} ps over the span. This particular fiber (seed {seed}) has a DGD of **{dgd * 1e12:.1f} ps = {dgd / ui:.2f} symbols**.
+
+**On the Poincaré sphere of fiber b** the coloured arc is the output polarization across the signal's spectrum (blue to red: −26 … +26 GHz around the carrier). Without PMD all frequencies leave in the same state, a point (fiber a). With PMD the state turns with frequency around the **principal states of polarization**, the green dashed axis. The launch here splits {100 * gam:.0f} % / {100 * (1 - gam):.0f} % between the two principal states, so the receiver sees two copies of the signal {dgd * 1e12:.1f} ps apart.
+
+**The eyes** (before the equalizer) show it: fiber a's eye is open, fiber b's is smeared by the second copy. {eq_text} SER {sci(ser[0])} (a) and {sci(ser[1])} (b). [What is validated]({DOCS}/examples.md)"""),
+        note("note2", 0, 980, 1800, 230, """### Try this
+
+- **Launch on a principal state:** set the EML's polarization to the PSP shown in fiber b's analyzer (or rotate it with a polarization controller): the arc shrinks to a point and the eye opens.
+- **Another fiber:** change the PMD seed of fiber b: each seed is another fiber with another DGD (Maxwell distributed around the mean). Seed 35, for example, has 23.7 ps (1.26 symbols): too much for the equalizer.
+- **Less PMD:** 0.1 ps/√km (modern fiber): DGD below 1 ps, nothing to see at 53 GBd.
+- **Fullscreen:** open fiber b's analyzer with ↗ Scope for the large sphere and the explanation."""),
+    ]
+    cfg["layout"] = {
+        "positions": pos,
+        "sizes": sizes,
+        "frames": [
+            {"id": "frame1", "label": "Fiber a: no PMD", "x": 1100, "y": -40, "w": 1720, "h": 400},
+            {"id": "frame2", "label": "Fiber b: 5 ps/√km PMD", "x": 1100, "y": 340, "w": 1720, "h": 400},
+        ],
+        "notes": notes,
+        "example": {
+            "label": "PMD made visible (10 km, old fiber)",
+            "note": "one EML, two 10 km fibers without and with strong PMD; Poincaré arc, principal states, eyes",
+            "describes": "Polarization-mode dispersion at 53.125 GBd PAM-4: the frequency-dependent output polarization on the "
+                         "Poincaré sphere, the principal states and the DGD, and the eye with and without PMD.",
+            "from_standard": ["symbol rate 53.125 GBd PAM-4 (as 100G-per-lane Ethernet); not an IEEE PMD"],
+            "lightstone_defaults": [f"PMD {coef:.0f} ps/√km (old installed fiber; modern fiber 0.02-0.1), 100 sections, seed {seed}",
+                                    "zero chromatic dispersion at 1310 nm", "launch at +45° (s2 = 1)", "EML and receiver defaults"],
+            "validated": "The PMD model is validated (V27: one section exact, Maxwell statistics, field model vs first order); "
+                         "the fiber realization and the link are illustrations.",
+        },
+    }
+    path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
+    print(f"{name}: seed {seed}, DGD {dgd * 1e12:.2f} ps ({dgd / ui:.2f} UI), split {gam:.2f}, SER {ser[0]:.1e} / {ser[1]:.1e}")
+
+
+pmd_link()
+
 # SWDM4 (hand-made layout, examples/graphs/links/swdm4-wdm-link.json): only its notes are generated.
 path = OUT / "swdm4-wdm-link.json"
 cfg = json.loads(path.read_text())

@@ -1,0 +1,404 @@
+{
+  "settings": {
+    "baud": 53125000000.0,
+    "sps": 8,
+    "pattern_periods": 1,
+    "pattern_length": 8191,
+    "resolution": "mode_group",
+    "level": "field",
+    "seed": 0,
+    "backward_waves": false
+  },
+  "nodes": [
+    {
+      "id": "src",
+      "kind": "prbs13q",
+      "params": {}
+    },
+    {
+      "id": "drv",
+      "kind": "driver",
+      "params": {}
+    },
+    {
+      "id": "eml",
+      "kind": "eml",
+      "params": {
+        "stokes": [
+          1.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        "eml": {
+          "wavelength": 1.31e-06
+        }
+      }
+    },
+    {
+      "id": "split",
+      "kind": "splitter",
+      "params": {}
+    },
+    {
+      "id": "fib_a",
+      "kind": "smf",
+      "params": {
+        "length": 10000.0,
+        "dispersion": {
+          "zero_dispersion_wavelength": 1.31e-06,
+          "dispersion_slope": 92.0
+        }
+      }
+    },
+    {
+      "id": "poi_a",
+      "kind": "poincare_analyzer",
+      "params": {}
+    },
+    {
+      "id": "pin_a",
+      "kind": "pin",
+      "params": {
+        "responsivity": 0.8,
+        "responsivity_wavelength": 1.31e-06
+      }
+    },
+    {
+      "id": "tia_a",
+      "kind": "tia",
+      "params": {}
+    },
+    {
+      "id": "rxf_a",
+      "kind": "bessel_thomson",
+      "params": {}
+    },
+    {
+      "id": "ffe_a",
+      "kind": "ffe",
+      "params": {
+        "n_taps": 5
+      }
+    },
+    {
+      "id": "ana_a",
+      "kind": "pam4_analyzer",
+      "params": {}
+    },
+    {
+      "id": "eye_a",
+      "kind": "eye_diagram",
+      "params": {
+        "width": 300,
+        "height": 200
+      }
+    },
+    {
+      "id": "fib_b",
+      "kind": "smf",
+      "params": {
+        "length": 10000.0,
+        "dispersion": {
+          "zero_dispersion_wavelength": 1.31e-06,
+          "dispersion_slope": 92.0
+        },
+        "pmd": {
+          "ps_per_sqrt_km": 5.0,
+          "sections": 100,
+          "seed": 23
+        }
+      }
+    },
+    {
+      "id": "poi_b",
+      "kind": "poincare_analyzer",
+      "params": {}
+    },
+    {
+      "id": "pin_b",
+      "kind": "pin",
+      "params": {
+        "responsivity": 0.8,
+        "responsivity_wavelength": 1.31e-06
+      }
+    },
+    {
+      "id": "tia_b",
+      "kind": "tia",
+      "params": {}
+    },
+    {
+      "id": "rxf_b",
+      "kind": "bessel_thomson",
+      "params": {}
+    },
+    {
+      "id": "ffe_b",
+      "kind": "ffe",
+      "params": {
+        "n_taps": 5
+      }
+    },
+    {
+      "id": "ana_b",
+      "kind": "pam4_analyzer",
+      "params": {}
+    },
+    {
+      "id": "eye_b",
+      "kind": "eye_diagram",
+      "params": {
+        "width": 300,
+        "height": 200
+      }
+    }
+  ],
+  "wires": [
+    {
+      "from": "src.out",
+      "to": "drv.in"
+    },
+    {
+      "from": "drv.out",
+      "to": "eml.in"
+    },
+    {
+      "from": "eml.out",
+      "to": "split.in"
+    },
+    {
+      "from": "split.out0",
+      "to": "fib_a.in"
+    },
+    {
+      "from": "fib_a.out",
+      "to": "poi_a.in"
+    },
+    {
+      "from": "fib_a.out",
+      "to": "pin_a.in"
+    },
+    {
+      "from": "pin_a.out",
+      "to": "tia_a.in"
+    },
+    {
+      "from": "tia_a.out",
+      "to": "rxf_a.in"
+    },
+    {
+      "from": "rxf_a.out",
+      "to": "ffe_a.in"
+    },
+    {
+      "from": "ffe_a.out",
+      "to": "ana_a.in"
+    },
+    {
+      "from": "src.out",
+      "to": "ffe_a.ref"
+    },
+    {
+      "from": "src.out",
+      "to": "ana_a.ref"
+    },
+    {
+      "from": "rxf_a.out",
+      "to": "eye_a.in"
+    },
+    {
+      "from": "src.out",
+      "to": "eye_a.ref"
+    },
+    {
+      "from": "split.out1",
+      "to": "fib_b.in"
+    },
+    {
+      "from": "fib_b.out",
+      "to": "poi_b.in"
+    },
+    {
+      "from": "fib_b.out",
+      "to": "pin_b.in"
+    },
+    {
+      "from": "pin_b.out",
+      "to": "tia_b.in"
+    },
+    {
+      "from": "tia_b.out",
+      "to": "rxf_b.in"
+    },
+    {
+      "from": "rxf_b.out",
+      "to": "ffe_b.in"
+    },
+    {
+      "from": "ffe_b.out",
+      "to": "ana_b.in"
+    },
+    {
+      "from": "src.out",
+      "to": "ffe_b.ref"
+    },
+    {
+      "from": "src.out",
+      "to": "ana_b.ref"
+    },
+    {
+      "from": "rxf_b.out",
+      "to": "eye_b.in"
+    },
+    {
+      "from": "src.out",
+      "to": "eye_b.ref"
+    }
+  ],
+  "layout": {
+    "positions": {
+      "src": [
+        0,
+        190
+      ],
+      "drv": [
+        280,
+        190
+      ],
+      "eml": [
+        560,
+        190
+      ],
+      "split": [
+        840,
+        190
+      ],
+      "fib_a": [
+        1120,
+        0
+      ],
+      "pin_a": [
+        1400,
+        0
+      ],
+      "tia_a": [
+        1680,
+        0
+      ],
+      "rxf_a": [
+        1960,
+        0
+      ],
+      "ffe_a": [
+        2240,
+        0
+      ],
+      "ana_a": [
+        2520,
+        0
+      ],
+      "poi_a": [
+        1120,
+        170
+      ],
+      "eye_a": [
+        1960,
+        170
+      ],
+      "fib_b": [
+        1120,
+        380
+      ],
+      "pin_b": [
+        1400,
+        380
+      ],
+      "tia_b": [
+        1680,
+        380
+      ],
+      "rxf_b": [
+        1960,
+        380
+      ],
+      "ffe_b": [
+        2240,
+        380
+      ],
+      "ana_b": [
+        2520,
+        380
+      ],
+      "poi_b": [
+        1120,
+        550
+      ],
+      "eye_b": [
+        1960,
+        550
+      ]
+    },
+    "sizes": {
+      "poi_a": [
+        300,
+        300
+      ],
+      "poi_b": [
+        300,
+        300
+      ]
+    },
+    "frames": [
+      {
+        "id": "frame1",
+        "label": "Fiber a: no PMD",
+        "x": 1100,
+        "y": -40,
+        "w": 1720,
+        "h": 400
+      },
+      {
+        "id": "frame2",
+        "label": "Fiber b: 5 ps/√km PMD",
+        "x": 1100,
+        "y": 340,
+        "w": 1720,
+        "h": 400
+      }
+    ],
+    "notes": [
+      {
+        "id": "note1",
+        "x": 0,
+        "y": -420,
+        "w": 2600,
+        "h": 360,
+        "text": "# Polarization-mode dispersion, made visible\n\nOne EML at 1310 nm, split into two 10 km fibers with zero chromatic dispersion at 1310 nm, so that only polarization matters. Fiber **a** has no PMD. Fiber **b** is old fiber with **5 ps/√km** of PMD: a chain of randomly oriented birefringent sections, mean differential group delay 15.8 ps over the span. This particular fiber (seed 23) has a DGD of **29.6 ps = 1.57 symbols**.\n\n**On the Poincaré sphere of fiber b** the coloured arc is the output polarization across the signal's spectrum (blue to red: −26 … +26 GHz around the carrier). Without PMD all frequencies leave in the same state, a point (fiber a). With PMD the state turns with frequency around the **principal states of polarization**, the green dashed axis. The launch here splits 18 % / 82 % between the two principal states, so the receiver sees two copies of the signal 29.6 ps apart.\n\n**The eyes** (before the equalizer) show it: fiber a's eye is open, fiber b's is smeared by the second copy. The 5-tap equalizer after the eye removes much of it (the two copies are linear ISI): SER 2.4e-15 (a) and 4.3e-7 (b). [What is validated](https://github.com/lightstone-photonics/lightstone/blob/main/docs/examples.md)"
+      },
+      {
+        "id": "note2",
+        "x": 0,
+        "y": 980,
+        "w": 1800,
+        "h": 230,
+        "text": "### Try this\n\n- **Launch on a principal state:** set the EML's polarization to the PSP shown in fiber b's analyzer (or rotate it with a polarization controller): the arc shrinks to a point and the eye opens.\n- **Another fiber:** change the PMD seed of fiber b: each seed is another fiber with another DGD (Maxwell distributed around the mean). Seed 35, for example, has 23.7 ps (1.26 symbols): too much for the equalizer.\n- **Less PMD:** 0.1 ps/√km (modern fiber): DGD below 1 ps, nothing to see at 53 GBd.\n- **Fullscreen:** open fiber b's analyzer with ↗ Scope for the large sphere and the explanation."
+      }
+    ],
+    "example": {
+      "label": "PMD made visible (10 km, old fiber)",
+      "note": "one EML, two 10 km fibers without and with strong PMD; Poincaré arc, principal states, eyes",
+      "describes": "Polarization-mode dispersion at 53.125 GBd PAM-4: the frequency-dependent output polarization on the Poincaré sphere, the principal states and the DGD, and the eye with and without PMD.",
+      "from_standard": [
+        "symbol rate 53.125 GBd PAM-4 (as 100G-per-lane Ethernet); not an IEEE PMD"
+      ],
+      "lightstone_defaults": [
+        "PMD 5 ps/√km (old installed fiber; modern fiber 0.02-0.1), 100 sections, seed 23",
+        "zero chromatic dispersion at 1310 nm",
+        "launch at +45° (s2 = 1)",
+        "EML and receiver defaults"
+      ],
+      "validated": "The PMD model is validated (V27: one section exact, Maxwell statistics, field model vs first order); the fiber realization and the link are illustrations."
+    }
+  }
+}

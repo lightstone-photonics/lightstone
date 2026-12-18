@@ -1059,6 +1059,33 @@ await p4.screenshot({ path: `${process.env.SCREENSHOT ?? 'graph'}-osa-full.png` 
 await p4.keyboard.press('Escape');
 check(osaW > 350 && osaFull.width > 1200 && osaFull.height > 700 && /pump: 980\.0 nm/.test(osaSrc) && /eml0: 1550\.0 nm/.test(osaSrc),
   `OSA 900–1600 nm: signal and leftover pump in the table, inspector plot ${Math.round(osaW)} px, fullscreen ${Math.round(osaFull.width)} × ${Math.round(osaFull.height)} px`);
+// PMD example: the sphere of fiber b draws the frequency arc (coloured pixels), fiber a does not.
+await p4.goto('http://localhost:4175/?example=pmd-10km');
+await p4.waitForFunction(() => ['poi_a', 'poi_b'].every((id) => /DOP/.test(document.querySelector(`.svelte-flow__node[data-id="${id}"] .lcd`)?.textContent ?? '')), null, { timeout: 90000 });
+await p4.waitForTimeout(500);
+const arcPixels = (id) => p4.$eval(`.svelte-flow__node[data-id="${id}"] canvas.sphere`, (c) => {
+  const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+  let n = 0;
+  // Strongly coloured pixels (the arc runs through all hues; fiber a has only its source ring
+  // and a one-point trace).
+  for (let i = 0; i < d.length; i += 4) if (Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]) > 120) n++;
+  return n;
+});
+const [arcA, arcB] = [await arcPixels('poi_a'), await arcPixels('poi_b')];
+check(arcB > 2 * arcA + 200, `PMD example: frequency arc on fiber b's sphere (${arcB} px) and none on fiber a's (${arcA} px)`);
+await p4.screenshot({ path: `${process.env.SCREENSHOT ?? 'graph'}-pmd.png` });
+await p4.locator('.svelte-flow__node[data-id="poi_b"] button.open').click();
+await p4.waitForSelector('.scope.full canvas.sphere', { timeout: 10000 });
+await p4.locator('.scope.full button.runstop').click();
+const states = new Set();
+for (let k = 0; k < 8; k++) {
+  await p4.waitForTimeout(250);
+  states.add((await p4.locator('.scope.full .legend .now').textContent()).replace(/^symbol [\d.]+: /, '').trim());
+}
+await p4.screenshot({ path: `${process.env.SCREENSHOT ?? 'graph'}-pmd-full.png` });
+await p4.locator('.scope.full button.runstop').click();
+await p4.keyboard.press('Escape');
+check(states.size >= 4, `PMD: ▶ Play moves the polarization in time (${states.size} different states, e.g. ${[...states][0]})`);
 // Mode-group multiplexing over few-mode fiber: badges of the new kinds, three receivers analyzed.
 await p4.goto('http://localhost:4175/?example=mgdm-3x100g-fmf');
 await p4.waitForFunction(() => /Opened the example “Mode-group multiplexing/.test(document.querySelector('.message')?.textContent ?? '')

@@ -32,7 +32,9 @@ sampled at every sample of the first `symbols` symbols of the record (contiguous
 |---|---|---|---|---|
 | `symbols` | — | — | 64 | 1 … symbols per record |
 
-Report: per contribution `source`, `average_power`, `stokes` $(s_1, s_2, s_3)$, `dop`; total `average_power`, `stokes`, `dop`; `trajectory` with `sps`, `baud`, `s1`, `s2`, `s3`, `s0`.
+**Trajectory with PMD** (`smf.md`): after a fiber with PMD the state of one source changes in time too, because the two principal states carry copies of the signal that arrive DGD apart. The analyzer then uses the source's Stokes waveform instead of P_c(t)·ŝ_c: at the `field` level exactly, from the field E(t) through the frequency-dependent transfer, and at the `power` and `stokes` levels from the two first-order copies.
+
+Report: per contribution `source`, `average_power`, `stokes` $(s_1, s_2, s_3)$, `dop`, and after PMD (`smf.md`) `dgd`, `psp` (slow output principal state) and `pmd_sweep` (the output state at 121 frequencies over ±baud/2 around the carrier, drawn as a coloured arc with the principal-state axis); total `average_power`, `stokes`, `dop`; `trajectory` with `sps`, `baud`, `s1`, `s2`, `s3`, `s0`.
 
 Editor scope view (fullscreen), computed in the editor from this report (`web/src/lib/graph/polar.js`):
 

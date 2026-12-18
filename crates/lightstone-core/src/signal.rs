@@ -1144,6 +1144,105 @@ impl Contribution {
             .collect()
     }
 
+    /// Stokes waveform \[S₀, S₁, S₂, S₃\](t) \[W\] of this contribution after PMD (all light
+    /// collected), or `None` without PMD (then the state is constant in time). At the `Field`
+    /// level for a laser: exact, from E(t) = IFFT[T(ω)·v·Ẽ(ω)] per Jones vector; otherwise
+    /// first order (`eq:pmd-first-order`): the two principal-state copies, each with its delay.
+    pub fn stokes_waveform(
+        &self,
+        grid: &TimeGrid,
+        sp: &Spectral,
+        level: Level,
+    ) -> Option<[Vec<f64>; 4]> {
+        let p = self.pmd.as_ref()?;
+        let Propagation::Guided { mode_bins, .. } = &self.prop else {
+            return None;
+        };
+        let (n, fs) = (grid.n(), grid.fs());
+        let ch = self.channel(None);
+        let mean = ch.mean_delay
+            - match &self.prop {
+                Propagation::Guided {
+                    reference_delay, ..
+                } => *reference_delay,
+                _ => 0.0,
+            };
+        let mut out = [vec![0.0; n], vec![0.0; n], vec![0.0; n], vec![0.0; n]];
+        let lam = self.source.wavelength;
+        if level == Level::Field && self.source.chirp.is_some() {
+            let alpha = self.source.chirp.unwrap_or(0.0);
+            let pw = &self.source.tx.power;
+            let floor = 1e-9 * pw.iter().fold(0.0f64, |a, &b| a.max(b)).max(1e-300);
+            let mut e0: Vec<Complex64> = pw
+                .iter()
+                .map(|&x| Complex64::from_polar(x.max(0.0).sqrt(), 0.5 * alpha * x.max(floor).ln()))
+                .collect();
+            sp.forward_complex(&mut e0);
+            let tr: Vec<Jones> = (0..n)
+                .map(|k| {
+                    self.pol_transfer(2.0 * PI * crate::dsp::freq(k, n, fs))
+                        .unwrap()
+                })
+                .collect();
+            for b in mode_bins {
+                for v in self.bin_vectors(b) {
+                    let mut ex = vec![Complex64::new(0.0, 0.0); n];
+                    let mut ey = vec![Complex64::new(0.0, 0.0); n];
+                    for k in 0..n {
+                        let f = crate::dsp::freq(k, n, fs);
+                        let ph =
+                            PI * lam * lam * f * f * b.slope / C0 - 2.0 * PI * f * (b.delay - mean);
+                        let x = e0[k] * Complex64::from_polar(1.0, ph);
+                        let o = jones_apply(&tr[k], &v);
+                        ex[k] = o[0] * x;
+                        ey[k] = o[1] * x;
+                    }
+                    sp.inverse_complex(&mut ex);
+                    sp.inverse_complex(&mut ey);
+                    for i in 0..n {
+                        let s = jones_to_stokes(&[ex[i], ey[i]]);
+                        for q in 0..4 {
+                            out[q][i] += s[q];
+                        }
+                    }
+                }
+            }
+            return Some(out);
+        }
+        // First order: power copies in the two principal states with their delays.
+        let t = |x: f64| self.pol_transfer(x).unwrap();
+        let states = crate::pmd::principal_states(t, p.total_tau());
+        let t0 = t(0.0);
+        let g = crate::pmd::power_metric(&t0);
+        for b in mode_bins {
+            let parts = crate::pmd::split(&states, &g, &self.bin_vectors(b));
+            for ((u, _), (pw, l)) in states.iter().zip(parts) {
+                if pw <= 0.0 {
+                    continue;
+                }
+                let s = jones_to_stokes(&jones_apply(&t0, u));
+                let d = b.delay - mean + l;
+                let spec: Vec<Complex64> = self
+                    .source
+                    .power_spec
+                    .iter()
+                    .enumerate()
+                    .map(|(k, x)| {
+                        x * Complex64::from_polar(pw, -2.0 * PI * crate::dsp::freq(k, n, fs) * d)
+                    })
+                    .collect();
+                let pt = sp.inverse_real(spec);
+                let s0 = s[0].max(1e-300);
+                for i in 0..n {
+                    for q in 0..4 {
+                        out[q][i] += pt[i] * s[q] / s0;
+                    }
+                }
+            }
+        }
+        Some(out)
+    }
+
     /// Explicit power waveform of every mode bin (all light collected).
     pub fn materialize(&self, grid: &TimeGrid, sp: &Spectral, level: Level) -> MaterializedOptical {
         let ch = self.channel(None);

@@ -242,6 +242,41 @@
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
 
+    // PMD: the output state across the signal band (blue = −baud/2 … red = +baud/2 around the
+    // carrier) and the principal-state axis it turns around.
+    (report.contributions ?? []).forEach((c, i) => {
+      const sw = c.pmd_sweep;
+      if (!sw?.stokes?.length) return;
+      if (c.psp) {
+        const a = project(c.psp, r, cx, cy), b = project(c.psp.map((v) => -v), r, cx, cy);
+        g.save();
+        g.strokeStyle = 'rgba(155, 217, 74, 0.85)';
+        g.lineWidth = 1.4 * lw;
+        g.setLineDash([5 * lw, 3 * lw]);
+        g.beginPath();
+        g.moveTo(b[0], b[1]);
+        g.lineTo(a[0], a[1]);
+        g.stroke();
+        g.restore();
+        if (!compact) {
+          g.fillStyle = '#9bd94a';
+          g.textAlign = 'center';
+          g.fillText(i === 0 ? 'PSP' : `PSP ${c.source}`, a[0] + 14 * Math.sign(a[0] - cx || 1), a[1] - 10);
+        }
+      }
+      const n = sw.stokes.length;
+      for (let k = 1; k < n; k++) {
+        const p0 = project(sw.stokes[k - 1], r, cx, cy), p1 = project(sw.stokes[k], r, cx, cy);
+        const u = k / (n - 1);
+        g.strokeStyle = `hsla(${240 - 240 * u}, 90%, 60%, ${p0[2] + p1[2] > 0 ? 1 : 0.45})`;
+        g.lineWidth = (compact ? 1.6 : 2.6) * lw;
+        g.beginPath();
+        g.moveTo(p0[0], p0[1]);
+        g.lineTo(p1[0], p1[1]);
+        g.stroke();
+      }
+    });
+
     // Time cursor: the state now (white dot) and the last symbol (fading comet tail).
     if (cursor !== null && nT > 1) {
       const tail = Math.min(nT - 1, sps);
@@ -446,6 +481,7 @@
           <div class="box"><span class="k">s₁</span>{f3(report?.stokes?.[0])}</div>
           <div class="box"><span class="k">s₂</span>{f3(report?.stokes?.[1])}</div>
           <div class="box"><span class="k">s₃</span>{f3(report?.stokes?.[2])}</div>
+          {#if hasDgd}{@const d = report.contributions.find((c) => typeof c.dgd === 'number')}<div class="box dgdbox"><span class="k">DGD (PMD)</span>{(d.dgd * 1e12).toFixed(2)} ps</div>{/if}
         </div>
         <table class="results">
           <thead><tr><th>Source</th><th>Power</th><th>s₁</th><th>s₂</th><th>s₃</th><th>DOP</th>{#if hasDgd}<th>DGD</th>{/if}</tr></thead>
@@ -461,6 +497,7 @@
           <p><b>What the trace means.</b> Each point is the polarization of <i>all</i> light at one instant. With several sources it is their power-weighted mix: two lasers on H and V give s₁ = (P<sub>H</sub> − P<sub>V</sub>)/(P<sub>H</sub> + P<sub>V</sub>), so the state slides along the line between them as the two PAM-4 streams change level (bright spots: the level combinations; faint lines: the transitions). A slow polarimeter averages this to the × (here the centre: DOP 0). ▶ Play runs a dot along it; move over the time strip to see a moment.</p>
           <p><b>Sphere:</b> rings = the sources, × = the average of all light. Linear states lie on the equator (H/V, ±45°), circular ones at the poles (R/L); partially polarized light inside, at the distance DOP.</p>
           {#if full}<p><b>Ellipse</b> (bottom left): the path of the field in the plane across the fiber — a line for linear, a circle for circular light. <b>Angle sweep:</b> how much of each source an ideal PBS placed here passes with its axis at θ; the gap between the curves is the crosstalk, the orange line the best angle. <b>Random fiber rotation:</b> the same crosstalk when the fiber turns the polarization at random and the demux does not follow — why polmux receivers need polarization tracking.</p>{/if}
+          {#if hasDgd}<p><b>PMD</b> (polarization-mode dispersion): the coloured arc is the output polarization across the signal's spectrum, from blue (−½ symbol rate) to red (+½ symbol rate). It turns around the green dashed axis, the principal states of polarization (PSP), by DGD × 2π × frequency: the longer the arc, the larger the DGD. Light launched on a PSP does not move and sees no PMD; light halfway between them splits into two copies that arrive DGD apart.</p>{/if}
         </div>
       </div>
     </div>
@@ -499,8 +536,10 @@
   .box .k { font-style: italic; font-weight: 600; color: #8a93a8; }
   .hint { font-size: 0.74rem; color: #8a93a8; margin: 0; }
   .results { border-collapse: collapse; font-size: 0.8rem; width: 100%; background: #10131c; border: 1px solid #262c3d; border-radius: 4px; }
-  .results th { text-align: left; color: #8a93a8; font-weight: 600; padding: 0.25rem 0.5rem; border-bottom: 1px solid #262c3d; }
-  .results td { padding: 0.18rem 0.5rem; border-bottom: 1px solid #1a1f2c; color: #d6dceb; }
+  .results th { text-align: left; color: #8a93a8; font-weight: 600; padding: 0.25rem 0.35rem; border-bottom: 1px solid #262c3d; }
+  .results td { padding: 0.18rem 0.35rem; border-bottom: 1px solid #1a1f2c; color: #d6dceb; }
+  .results td.num { white-space: nowrap; }
+  .side { min-width: 0; overflow-x: auto; }
   .results td.num { text-align: right; color: #8cc8ff; font-variant-numeric: tabular-nums; }
   .results tr.tot td { font-weight: 600; }
   .strip { background: #05070a; border: 1px solid #3a4256; border-radius: 4px; padding: 2px; }

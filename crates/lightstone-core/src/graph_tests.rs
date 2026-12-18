@@ -2756,6 +2756,50 @@ mod pmd {
         }
     }
 
+    /// Q4 the polarization changes in time with PMD: the analyzer's trajectory moves (one section,
+    /// launch between the principal states), its total power equals the detected power sample by
+    /// sample, at the `field` (exact) and `stokes` (first order) levels; without PMD it is fixed.
+    #[test]
+    fn q4_time_varying_state() {
+        let len = 2000.0;
+        let spec = one_section(6.0, len);
+        for level in ["field", "stokes"] {
+            let (p, r) = run(level, Some(spec), false, len);
+            let t = &r["trajectory"];
+            let v = |k: &str| -> Vec<f64> {
+                t[k].as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|x| x.as_f64().unwrap())
+                    .collect()
+            };
+            let (s1, s2, s3, s0) = (v("s1"), v("s2"), v("s3"), v("s0"));
+            let pmax = p.iter().cloned().fold(0.0, f64::max);
+            let worst = s0
+                .iter()
+                .zip(&p)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0, f64::max)
+                / pmax;
+            assert!(worst < 1e-9, "{level}: S0 vs detected {worst:e}");
+            let spread = (0..s1.len())
+                .map(|i| {
+                    ((s1[i] - s1[0]).powi(2) + (s2[i] - s2[0]).powi(2) + (s3[i] - s3[0]).powi(2))
+                        .sqrt()
+                })
+                .fold(0.0, f64::max);
+            assert!(spread > 0.05, "{level}: the state does not move ({spread})");
+        }
+        let (_, r) = run("field", None, false, len);
+        let s1: Vec<f64> = r["trajectory"]["s1"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_f64().unwrap())
+            .collect();
+        assert!(s1.iter().all(|x| (x - s1[0]).abs() < 1e-9));
+    }
+
     /// Q2 statistics of the section model: over 2000 fibers (100 sections) the mean DGD is
     /// D·√L within 3 % and ⟨Δτ²⟩/⟨Δτ⟩² = 3π/8 (Maxwell) within 3 %; J(ω) unitary.
     #[test]

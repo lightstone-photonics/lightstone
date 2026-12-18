@@ -421,9 +421,21 @@ impl Component for PoincareAnalyzer {
             }
             let p = ctx.spectral.inverse_real(spec);
             let avg = p.iter().sum::<f64>() / n as f64;
-            for (t, &i) in traj.iter_mut().zip(&idx) {
-                for (q, x) in t.iter_mut().enumerate() {
-                    *x += p[i] * norm[q];
+            // With PMD the state changes in time (`eq:pmd-first-order`): the Stokes waveform.
+            match c.stokes_waveform(&grid, &ctx.spectral, s.level) {
+                Some(sw) => {
+                    for (t, &i) in traj.iter_mut().zip(&idx) {
+                        for (q, x) in t.iter_mut().enumerate() {
+                            *x += sw[q][i];
+                        }
+                    }
+                }
+                None => {
+                    for (t, &i) in traj.iter_mut().zip(&idx) {
+                        for (q, x) in t.iter_mut().enumerate() {
+                            *x += p[i] * norm[q];
+                        }
+                    }
                 }
             }
             for (q, x) in total.iter_mut().enumerate() {
@@ -439,6 +451,32 @@ impl Component for PoincareAnalyzer {
                 }
                 None => (None, None),
             };
+            // Output state across the signal band (±baud/2 around the carrier): with PMD it
+            // traces an arc around the principal-state axis (frequency-resolved polarimetry).
+            let sweep = c.pmd.as_ref().and_then(|_| {
+                let Propagation::Guided { mode_bins, .. } = &c.prop else {
+                    return None;
+                };
+                let vs: Vec<_> = mode_bins.iter().flat_map(|b| c.bin_vectors(b)).collect();
+                let n = 121;
+                let offsets: Vec<f64> = (0..n)
+                    .map(|i| grid.baud * (i as f64 / (n - 1) as f64 - 0.5))
+                    .collect();
+                let st: Vec<[f64; 3]> = offsets
+                    .iter()
+                    .map(|&f| {
+                        let t = c.pol_transfer(2.0 * std::f64::consts::PI * f).unwrap();
+                        let s = vs.iter().fold([0.0; 4], |a, v| {
+                            let x =
+                                crate::signal::jones_to_stokes(&crate::signal::jones_apply(&t, v));
+                            [a[0] + x[0], a[1] + x[1], a[2] + x[2], a[3] + x[3]]
+                        });
+                        let s0 = s[0].max(1e-300);
+                        [s[1] / s0, s[2] / s0, s[3] / s0]
+                    })
+                    .collect();
+                Some(serde_json::json!({ "offsets": offsets, "stokes": st }))
+            });
             contribs.push(serde_json::json!({
                 "source": c.source.node,
                 "average_power": avg,
@@ -447,6 +485,7 @@ impl Component for PoincareAnalyzer {
                 "guided": matches!(c.prop, Propagation::Guided { .. }),
                 "dgd": dgd,
                 "psp": psp,
+                "pmd_sweep": sweep,
             }));
         }
         let unit = |v: &[f64; 4]| -> [f64; 3] {

@@ -263,6 +263,7 @@ Not compared with a measured amplifier: the cross sections are a typical shape, 
 - **Q1**, one section (first-order PMD exact): DGD as set (< 10⁻⁶ of a sample); detected power γ·P(t − Δτ/2) + (1 − γ)·P(t + Δτ/2) sample by sample (< 10⁻⁸ of the peak) at the `stokes` and the `field` level, γ from the analyzer's principal state.
 - **Q2**, statistics: 2000 fibers of 100 sections, 80 km at 0.5 ps/√km: mean DGD within 3 % of D_PMD·√L, ⟨Δτ²⟩/⟨Δτ⟩² = 3π/8 (Maxwell) within 3 %; J(ω) unitary.
 - **Q3**, higher order: 50 sections, mean DGD ≈ 1 ps over 10 km (zero chromatic dispersion): the exact field model and the first-order terms agree within 2 × 10⁻³ of the peak power; mean power conserved; a PBS after the fiber passes ½(1 + s₁) of the light; `power` and `stokes` levels identical.
+- **Q4**, time-varying state: with one section (DGD 0.375 symbols, launch between the principal states) the analyzer's trajectory moves, and its total power equals the detected power sample by sample (< 10⁻⁹) at the `field` and `stokes` levels; without PMD it stays at one point.
 - **Link** (Python): 10 km, 53.125 GBd PAM-4 at 1310 nm with a 5-tap FFE: one fiber realization with DGD 4.0 / 11.9 / 19.9 ps (0.21 / 0.63 / 1.06 UI) gives SER 0 / 3.6 × 10⁻²² / 9.6 × 10⁻¹⁵ (the FFE removes much of the two-path ISI); with one section the SER depends on the launch polarization by more than a factor 10.
 
 Not compared with a measured fiber. The section model and its Maxwell statistics are standard (Gordon & Kogelnik 2000); time drift of PMD is not modeled.

@@ -44,7 +44,7 @@ The integrals run over the doped region (the overlap integrals). The second term
 - **Steady state.** The gain follows the average input powers ($\tau$ ≈ 10 ms ≫ the symbol time), so the amplifier is linear on the waveform. No transients, no gain dynamics.
 - **Two-level model.** No excited-state absorption, no ion clustering or pair-induced quenching, no 1480 nm pump with level-dependent cross sections beyond McCumber.
 - **Illustrative cross sections**, the same for all fibers. Real Er fibers differ (host glass, Al co-doping); use the model for trends and design comparisons until a fiber's measured spectra can be loaded.
-- **Pumping and ASE.** Co-propagating pump only (no backward pump). ASE for the saturation in `ase_bins` bands with the mode fields at 1550 nm.
+- **Pumping and ASE.** The `edfa` has one co-propagating pump. For backward, bidirectional, shared or remote pumping build the amplifier from `pump_laser` and `erbium_fiber` (same model, `erbium-fiber.md`). ASE for the saturation in `ase_bins` bands with the mode fields at 1550 nm.
 - **Transverse model.** The azimuthal structure is averaged: populations depend on $r$ only, each mode group is filled evenly, and no mode coupling inside the doped fiber. The doped region is a disc or a ring of uniform density, sampled with 32 rings.
 - **ASE and beat noise.** The ASE slice keeps its group label but not its spectrum shape: flat over $B_o$. Polarization optics and WDM filters act on it as on light at its centre wavelength. Detector-radius limits (`detector_radius`) do not apply to ASE.
 - **Input.** The light at the input must be guided (put at least a patch cord before a booster).

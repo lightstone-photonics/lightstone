@@ -268,6 +268,7 @@ The graph runs at the field level (⚙ Settings → Signal level); polarization 
 
 - **Align:** set the half-wave plate's slow axis to 0°: the crosstalk vanishes. At 22.5° (45° rotation) each receiver gets half of each channel and the eye closes.
 - **Real fiber:** tick *Polarization rotation* on the fiber: the states move to random points of the sphere, and the receivers get a mix of both channels. One waveplate is not enough now: replace it with a *Polarization controller (paddles)* from the palette (three fiber paddles, about λ/4 · λ/2 · λ/4) and turn the paddles until the receiver-side sphere shows the sources back on s₁ = ±1; the scope view's angle sweep shows the remaining crosstalk. Note: both lasers carry the same PRBS13Q, shifted by thousands of symbols (as from one pattern generator and a delay line), so an analyzer that synchronizes to the pattern may lock onto the *other* channel and still show a clean eye: the sphere tells which one arrives.
+- **PMD:** tick *Polarization-mode dispersion* on the fiber and set 5 ps/√km (old fiber): the polarization now changes with frequency, so no setting of the controller removes the crosstalk completely; the receiver-side Poincaré analyzer lists the DGD.
 - **Why products don't do this:** the fiber's rotation drifts with temperature and handling, so a real IM/DD receiver would need fast polarization tracking. Coherent receivers separate the polarizations in DSP instead."""),
     ]
     cfg["layout"] = {
@@ -476,6 +477,97 @@ The erbium cross sections and the fiber are illustrative (docs/model/edfa.md). [
 
 
 mgdm_edfa()
+
+
+# EDFA from parts: one shared forward pump, a backward pump (docs/model/pump-laser.md,
+# erbium-fiber.md; V26).
+def edfa_parts():
+    name = "edfa-pumps"
+    path = OUT / f"{name}.json"
+    loss = 12.0
+
+    def build(shared=0.2, bwd=0.1, split_loss=loss, bwd_lambda=980e-9):
+        g = lightstone.Graph(settings={"sps": 8, "level": "field"})
+        g.add("pump", "pump_laser", power=shared, wavelength=980e-9).add("split", "splitter").wire("pump", "split")
+        g.add("pump_b", "pump_laser", power=bwd, wavelength=bwd_lambda)
+        for i, seed in enumerate((2731, 1234)):
+            g.add(f"src{i}", "prbs13q", seed=seed).add(f"drv{i}", "driver")
+            g.add(f"eml{i}", "eml", p_avg_dbm=0.0, eml={"wavelength": 1550e-9})
+            g.add(f"fib{i}", "smf", length=2000.0, attenuation_db_per_km=0.25)
+            g.add(f"loss{i}", "attenuator", loss_db=split_loss)
+            g.add(f"edf{i}", "erbium_fiber", backward_pump=(i == 1))
+            g.add(f"bpf{i}", "bandpass_filter", center=1550e-9, width=1.6e-9)
+            g.add(f"pin{i}", "pin", responsivity=0.9, responsivity_wavelength=1550e-9)
+            g.add(f"tia{i}", "tia").add(f"rxf{i}", "bessel_thomson").add(f"ffe{i}", "ffe", n_taps=5)
+            g.add(f"ana{i}", "pam4_analyzer")
+            g.chain(f"src{i}", f"drv{i}", f"eml{i}", f"fib{i}", f"loss{i}", f"edf{i}", f"bpf{i}",
+                    f"pin{i}", f"tia{i}", f"rxf{i}", f"ffe{i}", f"ana{i}")
+            g.wire(f"split.out{i}", f"edf{i}.pump_fwd")
+            g.wire(f"src{i}", f"ffe{i}.ref").wire(f"src{i}", f"ana{i}.ref")
+        g.wire("pump_b", "edf1.pump_bwd")
+        return g
+
+    def run(**kw):
+        r = lightstone.Graph(json.loads(json.dumps(build(**kw).config))).run()
+        return r, [r.report(f"ana{i}")["ser"] for i in range(2)]
+
+    cfg = build().config
+    r, ser = run()
+    a = [r.report(f"edf{i}") for i in range(2)]
+    g = [x["channels"][0]["gain_db"] for x in a]
+    nf = [x["channels"][0]["nf_db"] for x in a]
+    _, ser_off = run(shared=0.0, bwd=0.0)
+    r_nb, ser_nb = run(bwd=0.0)
+    g_nb = r_nb.report("edf1")["channels"][0]["gain_db"]
+    r_14, _ = run(bwd_lambda=1480e-9)
+    g_14 = r_14.report("edf1")["channels"][0]["gain_db"]
+    pos = {"pump": [1120, -330], "split": [1400, -330], "pump_b": [1960, 250]}
+    for i, y in ((0, 0), (1, 380)):
+        for j, k in enumerate(("src", "drv", "eml", "fib", "loss", "edf", "bpf", "pin", "tia", "rxf", "ffe", "ana")):
+            pos[f"{k}{i}"] = [280 * j, y]
+    notes = [
+        note("note1", 0, -720, 2300, 330, f"""# An EDFA from its parts: shared and backward pumping
+
+Two 53 GBd PAM-4 lanes at 1550 nm, each 2 km of fiber and {loss:.0f} dB of loss (a passive 1:16 split), each with its own **erbium-doped fiber** (10 m) as a preamplifier. The pumps are separate components:
+
+- One **980 nm pump laser** (200 mW) is **split 1:2** and feeds both doped fibers through their **forward pump port** (`pump_fwd`): pump and signal enter together.
+- Lane 1 also gets a second **980 nm pump** (100 mW) on its **backward pump port** (`pump_bwd`): it enters at the doped fiber's far end and travels against the signal.
+
+Lane 0: gain {g[0]:.1f} dB, NF {nf[0]:.1f} dB. Lane 1 (forward + backward): gain {g[1]:.1f} dB, NF {nf[1]:.1f} dB. SER {", ".join(sci(x) for x in ser)}; without pumps {", ".join(sci(x) for x in ser_off)}. A bandpass filter after each amplifier removes the leftover pump light (the photodiode warns without it)."""),
+        note("note2", 0, 800, 1700, 230, f"""### Try this
+
+- **Backward pump off:** set the backward pump to 0 mW: lane 1 drops to {g_nb:.1f} dB gain, the same as lane 0.
+- **1480 nm backward pump:** set its wavelength to 1480 nm: lane 1 falls to {g_14:.1f} dB. Light at 1480 nm also stimulates emission, so it can excite at most about 75 % of the ions; on top of the 980 nm pump it lowers the inversion.
+- **Remove a filter:** delete a bandpass filter and wire the doped fiber straight to the photodiode: most of the detected light is now pump light.
+- **Pump power:** lower the shared pump; both lanes lose gain together.
+- **Remote pump:** put a long fiber between the backward pump and the doped fiber: the pump arrives with the fiber's loss at its wavelength."""),
+    ]
+    cfg["layout"] = {
+        "positions": pos,
+        "frames": [
+            {"id": "frame1", "label": "Pumps", "x": 1100, "y": -380, "w": 1160, "h": 240},
+            {"id": "frame2", "label": "Lane 0: forward pump", "x": -20, "y": -40, "w": 3360, "h": 260},
+            {"id": "frame3", "label": "Lane 1: forward and backward pump", "x": -20, "y": 340, "w": 3360, "h": 260},
+        ],
+        "notes": notes,
+        "example": {
+            "label": "EDFA from parts: shared and backward pumps",
+            "note": "pump lasers, erbium-doped fibers with forward and backward pump ports, a shared 980 nm pump",
+            "describes": "Two amplified 53.125 GBd PAM-4 lanes at 1550 nm: erbium-doped fiber preamplifiers built from "
+                         "separate pump lasers and doped fibers, one 980 nm pump shared by both, a backward pump on one.",
+            "from_standard": ["symbol rate 53.125 GBd PAM-4 (as 100G-per-lane Ethernet); not an IEEE PMD"],
+            "lightstone_defaults": ["12 dB passive loss per lane", "doped fiber: 10 m, 3e24 m^-3 Er, illustrative cross sections",
+                                    "pumps 200 mW at 980 nm (split 1:2) and 100 mW at 980 nm backward", "1.6 nm bandpass after each amplifier"],
+            "validated": "The amplifier model and the pump parts are validated against closed forms and against the all-in-one "
+                         "EDFA (V26 E1-E9); the link is an illustration.",
+        },
+    }
+    path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
+    print(f"{name}: SER {', '.join(f'{x:.2e}' for x in ser)} (no pumps {', '.join(f'{x:.1e}' for x in ser_off)}), "
+          f"gain {g[0]:.2f} / {g[1]:.2f} dB, NF {nf[0]:.2f} / {nf[1]:.2f} dB, lane 1 without bwd {g_nb:.2f} dB, 1480 bwd {g_14:.2f} dB")
+
+
+edfa_parts()
 
 # SWDM4 (hand-made layout, examples/graphs/links/swdm4-wdm-link.json): only its notes are generated.
 path = OUT / "swdm4-wdm-link.json"

@@ -9,7 +9,7 @@ references: [gloge-power-flow-1972, benyahya-mgdm-2018]
 
 A few-mode fiber (node kind `fmf`) guides a handful of principal mode groups. Mode-group division multiplexing uses each group as its own channel (`mode-mux.md`, `mode-demux.md`). The modes inside a group have almost the same propagation constant and mix within metres, so a group is detected as a whole. Groups couple only weakly; that coupling is crosstalk between channels.
 
-The fiber uses the same LP mode solver as `mmf` and `smf` (`custom-fiber.md`): mode groups, group delays, chromatic dispersion and radial fields come from the index profile at each source's wavelength. On top of that, the fiber can couple power between **adjacent** mode groups along its length.
+The same coupling is available on the multimode presets (`mmf`, `crosstalk_db_per_km`) and on `custom_fiber` (`mode_coupling`), for mode-group multiplexing over standard multimode fiber. The fiber uses the same LP mode solver as `mmf` and `smf` (`custom-fiber.md`): mode groups, group delays, chromatic dispersion and radial fields come from the index profile at each source's wavelength. On top of that, the fiber can couple power between **adjacent** mode groups along its length.
 
 Preset `graded` (an illustrative design, not a product): germania-doped graded-index core, radius 18 µm, NA 0.16 (at 850 nm), profile α = 1.90. At 1550 nm (V = 11.6) it guides six principal mode groups. Groups 1–3 lie within about 30 ps/km of each other: LP11 +21, LP02 +8, LP21 +27 ps/km relative to LP01. Groups 4–6 have larger delay differences (LP12 −210 ps/km, groups 5 and 6 near cutoff). Use groups 1–3 for channels; light that couples into the unused groups is lost to the receivers.
 

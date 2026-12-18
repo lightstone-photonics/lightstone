@@ -31,6 +31,7 @@ pub mod graph;
 pub mod link;
 pub mod material;
 pub mod modes;
+pub mod pmd;
 pub mod polarization;
 pub mod prbs;
 pub mod rng;

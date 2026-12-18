@@ -47,16 +47,17 @@
   const sx = (x) => M.l + ((x - xd[0]) / (xd[1] - xd[0])) * pw;
   const sy = (y) => M.t + (1 - (y - yd[0]) / (yd[1] - yd[0])) * ph;
   const clampY = (y) => Math.max(yd[0], Math.min(yd[1], y));
-  const fmt = (v) => (Math.abs(v) >= 1000 || (Math.abs(v) < 0.01 && v !== 0) ? v.toExponential(0) : +v.toPrecision(3));
+  // Plain numbers up to 10⁶ (e.g. wavelengths in nm), exponents for very large or small values.
+  const fmt = (v) => (Math.abs(v) >= 1e6 || (Math.abs(v) < 0.01 && v !== 0) ? v.toExponential(0) : +v.toPrecision(Math.abs(v) >= 1000 ? 6 : 3));
 </script>
 
 <svg viewBox="0 0 {width} {height}" role="img" aria-label={label}>
   <rect x={M.l} y={M.t} width={pw} height={ph} class="frame" />
-  {#each niceTicks(xd[0], xd[1]) as t}
+  {#each niceTicks(xd[0], xd[1], Math.max(5, Math.round(pw / 110))) as t}
     <line x1={sx(t)} x2={sx(t)} y1={M.t} y2={M.t + ph} class="grid" />
     <text x={sx(t)} y={M.t + ph + 13} class="tick" text-anchor="middle">{fmt(t)}</text>
   {/each}
-  {#each niceTicks(yd[0], yd[1], 4) as t}
+  {#each niceTicks(yd[0], yd[1], Math.max(4, Math.round(ph / 140))) as t}
     <line x1={M.l} x2={M.l + pw} y1={sy(t)} y2={sy(t)} class="grid" />
     <text x={M.l - 5} y={sy(t) + 3} class="tick" text-anchor="end">{fmt(t)}</text>
   {/each}

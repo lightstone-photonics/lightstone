@@ -467,8 +467,31 @@ impl Component for Edfa {
         Linearity::Linear
     }
     fn process(&self, ctx: &mut ProcessCtx, inputs: &[Signal]) -> Result<Output, String> {
-        let p = &self.0;
-        let s = forward_of(&inputs[0])?;
+        amplify(ctx, &self.0, forward_of(&inputs[0])?, None, true)
+    }
+}
+
+/// One pump light entering the doped fiber: where it is (`psi`), its power, direction and the
+/// output bin that carries its remainder (`None`: internal pump or backward pump).
+struct PumpIn {
+    psi: Vec<f64>,
+    lambda: f64,
+    power: f64,
+    forward: bool,
+    out: Option<(usize, Option<usize>)>,
+}
+
+/// The doped fiber with its signals, ASE and pumps (`eq:edfa-rate`, `eq:edfa-gain`). `internal`:
+/// the pump of `p` (an `edfa`); pump light in `s` is a forward pump, pump light in `bwd` a
+/// backward pump (an `erbium_fiber`). External pumps pass the input half of the insertion loss.
+fn amplify(
+    ctx: &mut ProcessCtx,
+    p: &EdfaParams,
+    s: &OpticalSignal,
+    bwd: Option<&OpticalSignal>,
+    internal: bool,
+) -> Result<Output, String> {
+    {
         let mut out = s.clone();
         // Basis of the light: the fiber before the amplifier.
         let solver0 = match s.contributions.iter().find_map(|c| match &c.prop {
@@ -507,6 +530,9 @@ impl Component for Edfa {
         let mut lights = Vec::new();
         let mut p0 = Vec::new();
         for (ci, c) in s.contributions.iter().enumerate() {
+            if c.source.pump.is_some() {
+                continue;
+            }
             let Propagation::Guided { mode_bins, .. } = &c.prop else {
                 return Err("Every light at the EDFA input must be guided in a fiber.".into());
             };
@@ -534,30 +560,100 @@ impl Component for Edfa {
             }
         }
         let n_ch = lights.len();
-        // Pump.
-        let pump_set = modes_at(ctx, p.pump_wavelength);
-        let pump_psi = if p.cladding_pump {
-            vec![1.0 / (std::f64::consts::PI * p.cladding_radius.powi(2)); rings.r.len()]
-        } else {
-            if !pump_set.modes.iter().any(|m| m.group == p.pump_group) {
+        // Pumps.
+        let clad = vec![1.0 / (std::f64::consts::PI * p.cladding_radius.powi(2)); rings.r.len()];
+        let mut pumps: Vec<PumpIn> = Vec::new();
+        let group_psi = |ctx: &mut ProcessCtx, lam: f64, g: u32| -> Result<Vec<f64>, String> {
+            let set = modes_at(ctx, lam);
+            if !set.modes.iter().any(|m| m.group == g) {
                 return Err(format!(
-                    "The doped fiber does not guide mode group {} at the pump wavelength {:.0} nm.",
-                    p.pump_group,
-                    p.pump_wavelength * 1e9
+                    "The doped fiber does not guide mode group {g} at the pump wavelength {:.0} nm.",
+                    lam * 1e9
                 ));
             }
-            group_intensity(&pump_set, p.pump_group, &rings).0
+            Ok(group_intensity(&set, g, &rings).0)
         };
-        let (psa, pse) = cross_sections(p.pump_wavelength);
-        lights.push(Light {
-            psi: pump_psi,
-            sa: psa,
-            se: pse,
-            hv: H_PLANCK * C0 / p.pump_wavelength,
-            spont: 0.0,
-            forward: true,
-        });
-        p0.push(p.pump_power);
+        if internal {
+            let psi = if p.cladding_pump {
+                clad.clone()
+            } else {
+                group_psi(ctx, p.pump_wavelength, p.pump_group)?
+            };
+            pumps.push(PumpIn {
+                psi,
+                lambda: p.pump_wavelength,
+                power: p.pump_power,
+                forward: true,
+                out: None,
+            });
+        }
+        for (sig, forward) in [(Some(s), true), (bwd, false)] {
+            let Some(sig) = sig else { continue };
+            for (ci, c) in sig.contributions.iter().enumerate() {
+                let Some(info) = c.source.pump else {
+                    if !forward {
+                        return Err(
+                            "Only pump light (a pump laser) may enter the backward pump \
+                                    port."
+                                .into(),
+                        );
+                    }
+                    continue;
+                };
+                let lam = c.source.wavelength;
+                let p_src = c.source.power_spec[0].re / c.source.power_spec.len() as f64;
+                let tl = t_half;
+                let at = |bi: Option<usize>| if forward { Some((ci, bi)) } else { None };
+                match &c.prop {
+                    _ if info.cladding => pumps.push(PumpIn {
+                        psi: clad.clone(),
+                        lambda: lam,
+                        power: p_src * c.transmission() * tl,
+                        forward,
+                        out: at(None),
+                    }),
+                    Propagation::Guided { mode_bins, .. } => {
+                        let set = modes_at(ctx, lam);
+                        for (bi, b) in mode_bins.iter().enumerate() {
+                            pumps.push(PumpIn {
+                                psi: members_intensity(&set, &b.members, b.group, &rings),
+                                lambda: lam,
+                                power: p_src * c.bin_power(b) * tl,
+                                forward,
+                                out: at(Some(bi)),
+                            });
+                        }
+                    }
+                    Propagation::FreeSpace { launch_groups, .. } => {
+                        let lg = launch_groups.clone().unwrap_or_else(|| vec![(1, 1.0)]);
+                        let t = p_src * c.transmission() * tl;
+                        let tot: f64 = lg.iter().map(|x| x.1).sum::<f64>().max(1e-300);
+                        for (g, f) in lg {
+                            pumps.push(PumpIn {
+                                psi: group_psi(ctx, lam, g)?,
+                                lambda: lam,
+                                power: t * f / tot,
+                                forward,
+                                out: at(None),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        let n_pump = pumps.len();
+        for pm in &pumps {
+            let (psa, pse) = cross_sections(pm.lambda);
+            lights.push(Light {
+                psi: pm.psi.clone(),
+                sa: psa,
+                se: pse,
+                hv: H_PLANCK * C0 / pm.lambda,
+                spont: 0.0,
+                forward: pm.forward,
+            });
+            p0.push(pm.power);
+        }
         // ASE bins (both directions) for the saturation, per group guided at 1550 nm.
         let ref_set = modes_at(ctx, 1550e-9);
         let mut groups: Vec<u32> = ref_set.modes.iter().map(|m| m.group).collect();
@@ -607,6 +703,42 @@ impl Component for Edfa {
             if let Propagation::Guided { mode_bins, .. } = &mut out.contributions[ch.ci].prop {
                 mode_bins[ch.bi].state.scale(g * t_half * t_half);
             }
+        }
+        // Remaining forward pump light leaves at the output (per bin, or per free-space
+        // contribution); backward pump light leaves at the input and is only reported.
+        let mut pump_out = 0.0;
+        let mut pump_back = 0.0;
+        let mut per_contrib: BTreeMap<usize, (f64, f64)> = BTreeMap::new();
+        for (k, pm) in pumps.iter().enumerate() {
+            let l = n_ch + k;
+            let (p_end, p_start) = if pm.forward {
+                (sol.p[l][steps], p0[l])
+            } else {
+                (sol.p[l][0], p0[l])
+            };
+            if pm.forward {
+                pump_out += p_end * t_half;
+            } else {
+                pump_back += p_end;
+            }
+            let ratio = if p_start > 0.0 { p_end / p_start } else { 0.0 };
+            match pm.out {
+                Some((ci, Some(bi))) => {
+                    if let Propagation::Guided { mode_bins, .. } = &mut out.contributions[ci].prop {
+                        mode_bins[bi].state.scale(ratio * t_half * t_half);
+                    }
+                }
+                Some((ci, None)) => {
+                    let e = per_contrib.entry(ci).or_default();
+                    e.0 += p_end;
+                    e.1 += p_start;
+                }
+                None => {}
+            }
+        }
+        for (ci, (a, b)) in per_contrib {
+            let r = if b > 0.0 { a / b } else { 0.0 };
+            out.contributions[ci].scale(r * t_half * t_half);
         }
 
         // ASE at each signal wavelength, per group: forward PSD per mode and polarization
@@ -725,8 +857,10 @@ impl Component for Edfa {
             "channels": rows,
             "groups": per_group.iter().map(|(g, d)| serde_json::json!({ "group": g, "gain_db": d })).collect::<Vec<_>>(),
             "gain_spread_db": dmg,
-            "pump_power": p.pump_power,
-            "pump_remaining": sol.p[n_ch][steps],
+            "pump_power": pumps.iter().map(|x| x.power).sum::<f64>(),
+            "pump_remaining": pump_out,
+            "pump_backward_remaining": pump_back,
+            "pumps": n_pump,
             "inversion": mean_inv.iter().step_by((steps / 50).max(1)).collect::<Vec<_>>(),
             "ase": ase_report,
             "iterations": sol.iterations,
@@ -886,11 +1020,229 @@ fn add_ase(
         tx_noise: vec![],
         chirp: None,
         ase: Some(AseInfo { bandwidth: bw }),
+        pump: None,
     });
     out.contributions.push(Contribution {
         source,
         prop,
         h_extra: None,
         jones: None,
+        pmd: None,
     });
+}
+
+/// Parameters of a bare doped fiber (`erbium_fiber`): the doped-fiber part of [`EdfaParams`]
+/// (its pump fields are ignored) and the backward pump port.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ErbiumFiberParams {
+    #[serde(flatten)]
+    pub fiber: EdfaParams,
+    /// Input `pump_fwd`: pump light entering at the fiber's input end with the signals (a
+    /// built-in WDM coupler). Pump light on `in` is a forward pump too.
+    pub forward_pump: bool,
+    /// Input `pump_bwd`: pump light entering at the fiber's output end (backward pump).
+    pub backward_pump: bool,
+}
+
+impl Default for ErbiumFiberParams {
+    fn default() -> Self {
+        Self {
+            fiber: EdfaParams {
+                insertion_loss_db: 0.0,
+                ..EdfaParams::default()
+            },
+            forward_pump: true,
+            backward_pump: false,
+        }
+    }
+}
+
+impl ErbiumFiberParams {
+    /// Default parameters as JSON without the pump fields of `edfa`.
+    pub fn default_json() -> serde_json::Value {
+        let mut v = serde_json::to_value(Self::default()).expect("serializable");
+        if let Some(o) = v.as_object_mut() {
+            for k in [
+                "pump_power",
+                "pump_wavelength",
+                "pump_group",
+                "cladding_pump",
+            ] {
+                o.remove(k);
+            }
+        }
+        v
+    }
+}
+
+/// Er³⁺-doped fiber (`erbium_fiber`): the doped fiber of an EDFA without its own pump. Pump light
+/// (`pump_laser`) arriving on `in` with the signals is a forward pump, on `pump_bwd` a backward
+/// pump. Remaining forward pump light leaves at `out`.
+pub struct ErbiumFiber(pub ErbiumFiberParams);
+
+impl Component for ErbiumFiber {
+    fn inputs(&self) -> Vec<PortSpec> {
+        let mut v = vec![PortSpec::new("in", optical())];
+        if self.0.forward_pump {
+            v.push(PortSpec::new("pump_fwd", optical()));
+        }
+        if self.0.backward_pump {
+            v.push(PortSpec::new("pump_bwd", optical()));
+        }
+        v
+    }
+    fn outputs(&self) -> Vec<PortSpec> {
+        vec![PortSpec::new("out", optical())]
+    }
+    fn linearity(&self) -> Linearity {
+        Linearity::Linear
+    }
+    fn process(&self, ctx: &mut ProcessCtx, inputs: &[Signal]) -> Result<Output, String> {
+        let mut k = 1;
+        let fwd = if self.0.forward_pump {
+            k += 1;
+            Some(forward_of(&inputs[1])?)
+        } else {
+            None
+        };
+        let bwd = match self.0.backward_pump {
+            true => Some(forward_of(&inputs[k])?),
+            false => None,
+        };
+        // Forward pump port: its light joins the signals at the input (pump light only).
+        let mut joined;
+        let s = match fwd {
+            Some(f) => {
+                if f.contributions.iter().any(|c| c.source.pump.is_none()) {
+                    return Err(
+                        "Only pump light (a pump laser) may enter the forward pump port; \
+                                signals go to `in`."
+                            .into(),
+                    );
+                }
+                joined = forward_of(&inputs[0])?.clone();
+                joined.contributions.extend(f.contributions.iter().cloned());
+                &joined
+            }
+            None => forward_of(&inputs[0])?,
+        };
+        let has_pump = s.contributions.iter().any(|c| c.source.pump.is_some())
+            || bwd.is_some_and(|b| b.contributions.iter().any(|c| c.source.pump.is_some()));
+        let mut o = amplify(ctx, &self.0.fiber, s, bwd, false)?;
+        if !has_pump {
+            o.warnings.push(
+                "No pump light reaches the doped fiber: it only absorbs. Connect a pump laser \
+                 to its forward or backward pump port."
+                    .into(),
+            );
+        }
+        Ok(o)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PumpLaserParams {
+    /// Output power \[W\].
+    pub power: f64,
+    pub wavelength: f64,
+    /// Mode group the pump is launched into at the first fiber (1 = LP01).
+    pub group: u32,
+    /// Multimode pump diode into the inner cladding of a double-clad fiber.
+    pub cladding: bool,
+}
+
+impl Default for PumpLaserParams {
+    fn default() -> Self {
+        Self {
+            power: 0.1,
+            wavelength: 980e-9,
+            group: 1,
+            cladding: false,
+        }
+    }
+}
+
+impl PumpLaserParams {
+    pub fn check(&self) -> Result<(), String> {
+        if self.power < 0.0 || self.group == 0 {
+            return Err("Pump power ≥ 0 W and mode group ≥ 1.".into());
+        }
+        if cross_sections(self.wavelength).0 <= 0.0 {
+            return Err(
+                "The pump wavelength must lie in an Er³⁺ absorption band: 960–1000 nm \
+                        or 1450–1500 nm."
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+}
+
+/// Pump laser (`pump_laser`): continuous light at the pump wavelength, launched into a core mode
+/// group or the inner cladding. It travels through fibers, splitters and couplers like any light.
+pub struct PumpLaser(pub PumpLaserParams);
+
+impl Component for PumpLaser {
+    fn inputs(&self) -> Vec<PortSpec> {
+        vec![]
+    }
+    fn outputs(&self) -> Vec<PortSpec> {
+        vec![PortSpec::new("out", optical())]
+    }
+    fn linearity(&self) -> Linearity {
+        Linearity::Linear
+    }
+    fn process(&self, ctx: &mut ProcessCtx, _: &[Signal]) -> Result<Output, String> {
+        let p = &self.0;
+        let n = ctx.grid.n();
+        let power = vec![p.power; n];
+        let spec = Arc::new(ctx.spectral.forward(&power));
+        let sq: Vec<f64> = power.iter().map(|x| x * x).collect();
+        let unpol = [1.0, 0.0, 0.0, 0.0];
+        let source = Arc::new(SourceInfo {
+            node: ctx.node.to_string(),
+            tx: Arc::new(TxOutput {
+                symbols: vec![],
+                levels: vec![p.power],
+                sample_rate: ctx.grid.fs(),
+                power,
+                rin: vec![0.0; n],
+                vcsel_bandwidth: 0.0,
+            }),
+            power_spec: spec,
+            rin_spec: Arc::new(vec![num_complex::Complex64::new(0.0, 0.0); n]),
+            power_sq_spec: Arc::new(ctx.spectral.forward(&sq)),
+            rin_lin: 0.0,
+            wavelength: p.wavelength,
+            spectral_width_rms: 0.5e-9,
+            spectrum_shape: SpectrumShape::Gaussian,
+            beam_radius: 3e-6,
+            vcsel_mode_groups: 1,
+            stokes: unpol,
+            tx_noise: vec![],
+            chirp: None,
+            ase: None,
+            pump: Some(crate::signal::PumpInfo {
+                cladding: p.cladding,
+            }),
+        });
+        Ok(one_optical(OpticalSignal {
+            level: ctx.settings.level,
+            resolution: ctx.settings.resolution,
+            contributions: vec![Contribution {
+                source,
+                prop: Propagation::FreeSpace {
+                    offset: 0.0,
+                    tilt: 0.0,
+                    factor: 1.0,
+                    launch_groups: (!p.cladding).then(|| vec![(p.group, 1.0)]),
+                },
+                h_extra: None,
+                jones: None,
+                pmd: None,
+            }],
+        }))
+    }
 }

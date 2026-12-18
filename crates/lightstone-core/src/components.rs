@@ -104,6 +104,8 @@ pub fn default_params(kind: &str) -> Option<serde_json::Value> {
         "smf" => v(serde_json::to_value(SmfParams::default())),
         "fmf" => v(serde_json::to_value(crate::sdm::FmfParams::default())),
         "edfa" => v(serde_json::to_value(crate::edfa::EdfaParams::default())),
+        "erbium_fiber" => crate::edfa::ErbiumFiberParams::default_json(),
+        "pump_laser" => v(serde_json::to_value(crate::edfa::PumpLaserParams::default())),
         "mode_mux" | "mode_demux" => v(serde_json::to_value(
             crate::sdm::ModeGroupMuxParams::default(),
         )),
@@ -165,6 +167,20 @@ pub fn register_builtins(r: &mut Registry) {
         let p: crate::edfa::EdfaParams = parse(p)?;
         p.check()?;
         Ok(Box::new(crate::edfa::Edfa(p)))
+    });
+    r.register_builtin("erbium_fiber", |json, _| {
+        let mut p: crate::edfa::ErbiumFiberParams = parse(json)?;
+        // A bare doped fiber has no insertion loss unless given (the `edfa` default is 1 dB).
+        if json.get("insertion_loss_db").is_none() {
+            p.fiber.insertion_loss_db = 0.0;
+        }
+        p.fiber.check()?;
+        Ok(Box::new(crate::edfa::ErbiumFiber(p)))
+    });
+    r.register_builtin("pump_laser", |p, _| {
+        let p: crate::edfa::PumpLaserParams = parse(p)?;
+        p.check()?;
+        Ok(Box::new(crate::edfa::PumpLaser(p)))
     });
     r.register_builtin("mode_mux", |p, _| {
         let p: crate::sdm::ModeGroupMuxParams = parse(p)?;
@@ -826,6 +842,7 @@ fn emit(ctx: &mut ProcessCtx, drive: &ElectricalSignal, e: &Emitter) -> Result<O
         vcsel_mode_groups: e.mode_groups,
         stokes: [1.0, e.stokes[1] / s0, e.stokes[2] / s0, e.stokes[3] / s0],
         ase: None,
+        pump: None,
         tx_noise,
         chirp: e.chirp,
     });
@@ -842,6 +859,7 @@ fn emit(ctx: &mut ProcessCtx, drive: &ElectricalSignal, e: &Emitter) -> Result<O
             },
             h_extra: None,
             jones: None,
+            pmd: None,
         }],
     });
     out.report = Some(Report::Transmitter { tx });
@@ -1249,6 +1267,10 @@ pub struct MmfParams {
     pub length: f64,
     pub attenuation_db_per_km: f64,
     pub extra_loss_db: f64,
+    /// Power moved into each adjacent mode group per km \[dB\] (`eq:fmf-coupling`); `None` =
+    /// no coupling (the calibrated presets).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub crosstalk_db_per_km: Option<f64>,
 }
 
 impl Default for MmfParams {
@@ -1259,6 +1281,7 @@ impl Default for MmfParams {
             length: c.length,
             attenuation_db_per_km: c.attenuation_db_per_km,
             extra_loss_db: c.extra_loss_db,
+            crosstalk_db_per_km: None,
         }
     }
 }
@@ -1268,8 +1291,8 @@ impl MmfParams {
     pub fn fiber(p: &serde_json::Value) -> Result<FiberConfig, String> {
         let m: MmfParams = serde_json::from_value(p.clone()).map_err(|e| {
             format!(
-                "{e}. A multimode fiber (mmf) only takes type, length, attenuation_db_per_km \
-                 and extra_loss_db; use a custom_fiber to change its physics"
+                "{e}. A multimode fiber (mmf) only takes type, length, attenuation_db_per_km, \
+                 extra_loss_db and crosstalk_db_per_km; use a custom_fiber to change its physics"
             )
         })?;
         if !(0.0..=MMF_MAX_ATTENUATION_DB_PER_KM).contains(&m.attenuation_db_per_km) {
@@ -1279,10 +1302,20 @@ impl MmfParams {
                 m.fiber_type.name()
             ));
         }
+        if let Some(x) = m.crosstalk_db_per_km {
+            if !(-80.0..=-5.0).contains(&x) {
+                return Err("crosstalk_db_per_km must be −80 … −5 dB/km.".into());
+            }
+        }
         Ok(FiberConfig {
             length: m.length,
             attenuation_db_per_km: m.attenuation_db_per_km,
             extra_loss_db: m.extra_loss_db,
+            mode_coupling: m
+                .crosstalk_db_per_km
+                .map(|x| crate::config::ModeCouplingSpec {
+                    crosstalk_db_per_km: x,
+                }),
             ..m.fiber_type.config()
         })
     }
@@ -1304,6 +1337,9 @@ pub struct SmfParams {
     /// Fixed random polarization rotation of the span (`eq:pol-fiber`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rotation: Option<crate::config::RotationSpec>,
+    /// Polarization-mode dispersion (`eq:pmd-sections`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pmd: Option<crate::pmd::PmdSpec>,
 }
 
 impl Default for SmfParams {
@@ -1316,6 +1352,7 @@ impl Default for SmfParams {
             extra_loss_db: c.extra_loss_db,
             dispersion: None,
             rotation: None,
+            pmd: None,
         }
     }
 }
@@ -1353,6 +1390,7 @@ impl SmfParams {
             extra_loss_db: m.extra_loss_db,
             dispersion: m.dispersion,
             rotation: m.rotation,
+            pmd: m.pmd,
             ..m.fiber_type.config()
         })
     }
@@ -1381,6 +1419,14 @@ impl Component for Fiber {
         let mut report: Option<Report> = None;
         let mut warnings: Vec<String> = Vec::new();
         for (ci, c) in s.contributions.iter_mut().enumerate() {
+            // Cladding pump light (double-clad fiber): not in a core mode; only the span loss.
+            if c.source.pump.is_some_and(|p| p.cladding) {
+                c.scale(
+                    attenuation_transmission(f.attenuation_at(c.source.wavelength), f.length)
+                        * db_to_lin(-f.extra_loss_db),
+                );
+                continue;
+            }
             let sp = SolverParams::from_fiber(f, c.source.wavelength);
             let set = ctx.shared.modes(&sp);
             let mut launch_report = None;
@@ -1452,6 +1498,7 @@ impl Component for Fiber {
             )?;
             if matches!(c.prop, Propagation::FreeSpace { .. }) {
                 c.jones = None;
+                c.pmd = None;
             }
             c.prop = Propagation::Guided {
                 basis: set.clone(),
@@ -1459,6 +1506,21 @@ impl Component for Fiber {
                 mode_bins,
                 reference_delay,
             };
+            // Polarization-mode dispersion: random birefringent sections (`eq:pmd-sections`).
+            if let Some(p) = &f.pmd {
+                p.check()?;
+                if set.modes.len() > 1 || set.modes[0].l != 0 {
+                    return Err(format!(
+                        "PMD is modeled for single-mode fiber; this fiber guides {} modes at \
+                         {:.0} nm.",
+                        set.modes.len(),
+                        c.source.wavelength * 1e9
+                    ));
+                }
+                if p.mean_dgd(f.length) > 0.0 {
+                    c.apply_pmd(p.sections(f.length));
+                }
+            }
             // Fiber birefringence: a fixed random rotation of the polarization (`smf`).
             if let Some(j) = f.rotation_jones() {
                 c.apply_jones(&j);
@@ -1995,6 +2057,21 @@ impl Component for Pin {
             });
         }
         noise.extend(ase_beat_noise(s, rd, r, &self.p, &grid, sp, self.seed));
+        // Remaining pump light on the detector (no pump filter after an amplifier).
+        let pump_w: f64 = s
+            .contributions
+            .iter()
+            .filter(|c| c.source.pump.is_some())
+            .map(|c| c.source.power_spec[0].re / n as f64 * c.transmission())
+            .sum();
+        let all_w = s.average_power();
+        if pump_w > 0.01 * all_w && all_w > 0.0 {
+            warnings.push(format!(
+                "{:.0} % of the light on the detector is pump light ({:.2} mW): add a WDM or a filter after the amplifier.",
+                100.0 * pump_w / all_w,
+                pump_w * 1e3
+            ));
+        }
         let path = match s.contributions.first().map(|c| &c.prop) {
             Some(Propagation::Guided { mode_bins, .. }) => mode_bins
                 .iter()

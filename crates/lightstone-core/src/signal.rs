@@ -639,6 +639,16 @@ pub struct SourceInfo {
     /// Amplified spontaneous emission of an optical amplifier (`edfa.md`) instead of a laser:
     /// constant power, flat over `bandwidth`, unpolarized, in every mode of its bins' groups.
     pub ase: Option<AseInfo>,
+    /// Pump light of an optical amplifier (`pump_laser`): continuous, no data; absorbed in an
+    /// `erbium_fiber`, detected like any light elsewhere.
+    pub pump: Option<PumpInfo>,
+}
+
+/// Pump light (`pump-laser.md`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PumpInfo {
+    /// In the inner cladding (multimode pump diode) instead of a core mode.
+    pub cladding: bool,
 }
 
 /// ASE carried as an optical contribution (`eq:edfa-beat`): the detector adds its power and the
@@ -763,6 +773,9 @@ pub struct Contribution {
     /// Polarization elements passed since the source or the last launch, as one Jones matrix
     /// (`eq:pol-jones`), applied to every mode bin's polarization state. `None` = identity.
     pub jones: Option<Jones>,
+    /// Polarization-mode dispersion passed in fibers (`eq:pmd-sections`): the frequency-dependent
+    /// part of the polarization transfer, acting before `jones`. `None` = no PMD.
+    pub pmd: Option<Arc<crate::pmd::PmdChain>>,
 }
 
 /// 2×2 Jones matrix \[[j_xx, j_xy\], \[j_yx, j_yy\]\].
@@ -822,6 +835,43 @@ pub struct MaterializedOptical {
 
 impl Contribution {
     /// Pass a polarization element `j` (left-multiplied onto `jones`).
+    /// Polarization transfer T(ω) = jones·J_PMD(ω) since the launch (ω relative to the
+    /// carrier, rad/s); `None` = identity.
+    pub fn pol_transfer(&self, w: f64) -> Option<Jones> {
+        match (&self.pmd, &self.jones) {
+            (None, j) => *j,
+            (Some(p), None) => Some(p.at(w)),
+            (Some(p), Some(j)) => Some(jones_mul(j, &p.at(w))),
+        }
+    }
+
+    /// Pass a fiber span with PMD sections (`eq:pmd-sections`): the pending fixed elements are
+    /// folded into the first section, which then acts after them.
+    pub fn apply_pmd(&mut self, sections: Vec<(Jones, f64)>) {
+        let mut sections = sections;
+        if let (Some(j), Some(first)) = (self.jones.take(), sections.first_mut()) {
+            first.0 = jones_mul(&first.0, &j);
+        }
+        let mut chain = self.pmd.as_deref().cloned().unwrap_or_default();
+        chain.sections.extend(sections);
+        self.pmd = Some(Arc::new(chain));
+    }
+
+    /// Jones vectors (incoherent, relative power) of mode bin `b` at the launch; at the `Power`
+    /// level with the source's emitted state.
+    pub fn bin_vectors(&self, b: &ModeBin) -> Vec<[Complex64; 2]> {
+        match &b.state {
+            BinState::Field(c) => c.clone(),
+            BinState::Stokes(s) => {
+                if s[0] <= 0.0 {
+                    return vec![];
+                }
+                jones_decomposition(s[0], &[1.0, s[1] / s[0], s[2] / s[0], s[3] / s[0]])
+            }
+            BinState::Power(p) => jones_decomposition(*p, &self.source.stokes),
+        }
+    }
+
     pub fn apply_jones(&mut self, j: &Jones) {
         self.jones = Some(match &self.jones {
             None => *j,
@@ -831,9 +881,17 @@ impl Contribution {
 
     /// Power of mode bin `b` after the pending polarization elements.
     pub fn bin_power(&self, b: &ModeBin) -> f64 {
-        match &self.jones {
+        match self.pol_transfer(0.0) {
             None => b.state.power(),
-            Some(j) => b.state.through(j).power(),
+            Some(j) if self.pmd.is_some() => self
+                .bin_vectors(b)
+                .iter()
+                .map(|v| {
+                    let o = jones_apply(&j, v);
+                    o[0].norm_sqr() + o[1].norm_sqr()
+                })
+                .sum(),
+            Some(j) => b.state.through(&j).power(),
         }
     }
 
@@ -864,9 +922,15 @@ impl Contribution {
             }
             Propagation::Guided { mode_bins, .. } => mode_bins
                 .iter()
-                .map(|b| match &self.jones {
+                .map(|b| match self.pol_transfer(0.0) {
                     None => b.state.stokes(),
-                    Some(j) => b.state.through(j).stokes(),
+                    Some(j) if self.pmd.is_some() => {
+                        self.bin_vectors(b).iter().fold([0.0; 4], |a, v| {
+                            let s = jones_to_stokes(&jones_apply(&j, v));
+                            [a[0] + s[0], a[1] + s[1], a[2] + s[2], a[3] + s[3]]
+                        })
+                    }
+                    Some(j) => b.state.through(&j).stokes(),
                 })
                 .collect(),
         }
@@ -996,20 +1060,41 @@ impl Contribution {
                     0.0
                 };
                 let sw = self.source.spectral_width_rms;
-                let terms = mode_bins
-                    .iter()
-                    .zip(&w)
-                    .filter(|(_, &w)| w > 0.0)
-                    .map(|(b, &w)| ChannelTerm {
-                        l: b.members.first().map_or(0, |m| m.l),
-                        m: b.members.first().map_or(0, |m| m.m),
-                        weight: w,
-                        delay: b.delay - mean,
-                        sigma: b.slope.abs() * sw,
-                        dl: b.slope,
-                        spread: b.spread,
-                    })
-                    .collect();
+                let term = |b: &ModeBin, w: f64, extra: f64| ChannelTerm {
+                    l: b.members.first().map_or(0, |m| m.l),
+                    m: b.members.first().map_or(0, |m| m.m),
+                    weight: w,
+                    delay: b.delay - mean + extra,
+                    sigma: b.slope.abs() * sw,
+                    dl: b.slope,
+                    spread: b.spread,
+                };
+                let terms = match &self.pmd {
+                    None => mode_bins
+                        .iter()
+                        .zip(&w)
+                        .filter(|(_, &w)| w > 0.0)
+                        .map(|(b, &w)| term(b, w, 0.0))
+                        .collect(),
+                    // First-order PMD (`eq:pmd-first-order`): each bin splits over the two
+                    // principal states with their delays.
+                    Some(p) => {
+                        let t = |x: f64| self.pol_transfer(x).unwrap();
+                        let states = crate::pmd::principal_states(t, p.total_tau());
+                        let g = crate::pmd::power_metric(&t(0.0));
+                        let mut out = Vec::new();
+                        for (b, &w) in mode_bins.iter().zip(&w).filter(|(_, &w)| w > 0.0) {
+                            let parts = crate::pmd::split(&states, &g, &self.bin_vectors(b));
+                            let tot: f64 = parts.iter().map(|x| x.0).sum();
+                            for (pw, l) in parts {
+                                if tot > 0.0 && pw > 0.0 {
+                                    out.push(term(b, w * pw / tot, l));
+                                }
+                            }
+                        }
+                        out
+                    }
+                };
                 FiberChannel {
                     terms,
                     mean_delay: reference_delay + mean,
@@ -1083,7 +1168,9 @@ impl Contribution {
     /// True if the noiseless detected power of this contribution is computed from the field
     /// (`eq:smf-field`): `Field` level, a chirped narrow-linewidth source, and dispersion.
     pub fn field_detection(&self, ch: &FiberChannel, level: Level) -> bool {
-        level == Level::Field && self.source.chirp.is_some() && ch.terms.iter().any(|t| t.dl != 0.0)
+        level == Level::Field
+            && self.source.chirp.is_some()
+            && (self.pmd.is_some() || ch.terms.iter().any(|t| t.dl != 0.0))
     }
 
     /// Spectrum of the noiseless detected power through channel `ch` (without `h_extra`).
@@ -1114,6 +1201,55 @@ impl Contribution {
             .collect();
         sp.forward_complex(&mut e0);
         let mut out = vec![Complex64::new(0.0, 0.0); n];
+        // PMD (`eq:pmd-sections`): exact at the field level, per mode bin and Jones vector:
+        // E_out(f) = T(2πf)·v·Ẽ(f)·e^{jθ(f)}, detected |E_x|² + |E_y|² (all light collected).
+        if let (
+            Some(_),
+            Propagation::Guided {
+                mode_bins,
+                reference_delay,
+                ..
+            },
+        ) = (&self.pmd, &self.prop)
+        {
+            let mean = ch.mean_delay - reference_delay;
+            let tr: Vec<Jones> = (0..n)
+                .map(|k| {
+                    let w = 2.0 * PI * crate::dsp::freq(k, n, fs);
+                    self.pol_transfer(w).unwrap()
+                })
+                .collect();
+            let sw = self.source.spectral_width_rms;
+            for b in mode_bins {
+                let mut pw = vec![0.0; n];
+                for v in self.bin_vectors(b) {
+                    let mut ex = vec![Complex64::new(0.0, 0.0); n];
+                    let mut ey = vec![Complex64::new(0.0, 0.0); n];
+                    for k in 0..n {
+                        let f = crate::dsp::freq(k, n, fs);
+                        let x = e0[k]
+                            * Complex64::from_polar(1.0, PI * lam * lam * f * f * b.slope / C0);
+                        let o = jones_apply(&tr[k], &v);
+                        ex[k] = o[0] * x;
+                        ey[k] = o[1] * x;
+                    }
+                    sp.inverse_complex(&mut ex);
+                    sp.inverse_complex(&mut ey);
+                    for (p, (a, c)) in pw.iter_mut().zip(ex.iter().zip(&ey)) {
+                        *p += a.norm_sqr() + c.norm_sqr();
+                    }
+                }
+                let spec = sp.forward(&pw);
+                let sigma = b.slope.abs() * sw;
+                for (k, (o, s)) in out.iter_mut().zip(&spec).enumerate() {
+                    let f = crate::dsp::freq(k, n, fs);
+                    let g = (-2.0 * PI * PI * f * f * sigma * sigma).exp()
+                        * crate::fiber::box_spread(f, b.spread);
+                    *o += s * Complex64::from_polar(g, -2.0 * PI * f * (b.delay - mean));
+                }
+            }
+            return out;
+        }
         for t in &ch.terms {
             let mut e: Vec<Complex64> = e0
                 .iter()
@@ -1241,6 +1377,7 @@ mod tests {
             vcsel_mode_groups: 4,
             stokes: [1.0, 0.0, 0.0, 0.0],
             ase: None,
+            pump: None,
             chirp: None,
             tx_noise: vec![],
         };

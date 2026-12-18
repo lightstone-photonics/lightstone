@@ -9,7 +9,7 @@ export const GROUPS = [
   { name: 'Optical', kinds: ['connector', 'attenuator', 'splitter', 'combiner', 'probe'] },
   { name: 'WDM', kinds: ['wdm_mux', 'wdm_demux', 'bandpass_filter'] },
   { name: 'Mode groups', kinds: ['mode_mux', 'mode_demux'] },
-  { name: 'Amplifier', kinds: ['edfa'] },
+  { name: 'Amplifier', kinds: ['edfa', 'erbium_fiber', 'pump_laser'] },
   { name: 'Polarization', kinds: ['polarizer', 'waveplate', 'polarization_controller', 'pbs', 'pbc'] },
   { name: 'Receiver', kinds: ['pin', 'tia', 'bessel_thomson', 'ffe', 'receiver_output'] },
   { name: 'Analysis', kinds: ['pam4_analyzer', 'eye_diagram', 'tdecq', 'power_meter', 'poincare_analyzer', 'optical_spectrum_analyzer', 'electrical_spectrum_analyzer'] },
@@ -42,6 +42,8 @@ export const LABEL = {
   wdm_mux: 'WDM multiplexer',
   fmf: 'Few-mode fiber',
   edfa: 'Erbium-doped fiber amplifier',
+  erbium_fiber: 'Erbium-doped fiber',
+  pump_laser: 'Pump laser',
   mode_mux: 'Mode-group multiplexer',
   mode_demux: 'Mode-group demultiplexer',
   wdm_demux: 'WDM demultiplexer',
@@ -58,7 +60,7 @@ export const LABEL = {
 
 /** Shorter names in the palette, where the group heading already says what they are. */
 export const PALETTE_LABEL = {
-  mmf: 'Multimode', smf: 'Single-mode', fmf: 'Few-mode', custom_fiber: 'Custom', mode_mux: 'Multiplexer (photonic lantern)', mode_demux: 'Demultiplexer', edfa: 'EDFA (single- or few-mode)', eml: 'EML', wdm_mux: 'Multiplexer', wdm_demux: 'Demultiplexer', bandpass_filter: 'Bandpass filter',
+  mmf: 'Multimode', smf: 'Single-mode', fmf: 'Few-mode', custom_fiber: 'Custom', mode_mux: 'Multiplexer (photonic lantern)', mode_demux: 'Demultiplexer', edfa: 'EDFA (single- or few-mode)', erbium_fiber: 'Doped fiber (no pump)', pump_laser: 'Pump laser (980/1480 nm)', eml: 'EML', wdm_mux: 'Multiplexer', wdm_demux: 'Demultiplexer', bandpass_filter: 'Bandpass filter',
   optical_spectrum_analyzer: 'Optical spectrum', electrical_spectrum_analyzer: 'Electrical spectrum',
   rust_example: 'Rust example (gain & delay)',
   pbs: 'Beam splitter (PBS)', pbc: 'Beam combiner (PBC)', poincare_analyzer: 'Poincaré sphere',
@@ -69,7 +71,7 @@ export const PREFIX = {
   prbs13q: 'src', driver: 'drv', vcsel: 'vcsel', eml: 'eml', connector: 'con', mmf: 'fib', smf: 'fib', custom_fiber: 'fib', attenuator: 'att',
   splitter: 'spl', combiner: 'cmb', probe: 'prb', pin: 'pin', tia: 'tia', bessel_thomson: 'rxf',
   ffe: 'ffe', receiver_output: 'rx', pam4_analyzer: 'ana', eye_diagram: 'eye', tdecq: 'tq', power_meter: 'pm',
-  bandpass_filter: 'bpf', wdm_mux: 'mux', wdm_demux: 'dmx', fmf: 'fmf', mode_mux: 'mgm', mode_demux: 'mgd', edfa: 'amp', optical_spectrum_analyzer: 'osa', electrical_spectrum_analyzer: 'esa',
+  bandpass_filter: 'bpf', wdm_mux: 'mux', wdm_demux: 'dmx', fmf: 'fmf', mode_mux: 'mgm', mode_demux: 'mgd', edfa: 'amp', erbium_fiber: 'edf', pump_laser: 'pump', optical_spectrum_analyzer: 'osa', electrical_spectrum_analyzer: 'esa',
   rust_example: 'ex',
   polarizer: 'pol', waveplate: 'wp', polarization_controller: 'fpc', pbs: 'pbs', pbc: 'pbc', poincare_analyzer: 'poi',
 };
@@ -80,7 +82,7 @@ export const DOC = {
   attenuator: 'attenuator', splitter: 'splitter', combiner: 'combiner', probe: 'probe', power_meter: 'power-meter',
   pin: 'pin', tia: 'tia', bessel_thomson: 'bessel-thomson', ffe: 'ffe', receiver_output: 'receiver-output',
   pam4_analyzer: 'pam4-analysis', eye_diagram: 'eye-diagram', tdecq: 'tdecq',
-  bandpass_filter: 'bandpass-filter', wdm_mux: 'wdm-mux', wdm_demux: 'wdm-demux', fmf: 'fmf', mode_mux: 'mode-mux', mode_demux: 'mode-demux', edfa: 'edfa',
+  bandpass_filter: 'bandpass-filter', wdm_mux: 'wdm-mux', wdm_demux: 'wdm-demux', fmf: 'fmf', mode_mux: 'mode-mux', mode_demux: 'mode-demux', edfa: 'edfa', erbium_fiber: 'erbium-fiber', pump_laser: 'pump-laser',
   optical_spectrum_analyzer: 'optical-spectrum-analyzer', electrical_spectrum_analyzer: 'electrical-spectrum-analyzer',
   rust_example: 'rust-example',
   polarizer: 'polarizer', waveplate: 'waveplate', polarization_controller: 'polarization-controller', pbs: 'pbs', pbc: 'pbc', poincare_analyzer: 'poincare-analyzer',
@@ -208,7 +210,7 @@ export const SPECS = {
   ffe: [s('n_taps', 'Taps', '', 1, 15, 1, 0)],
   eye_diagram: [],
   bandpass_filter: [
-    s('center', 'Centre wavelength', 'nm', 820, 1360, 0.5, 1, 1e-9),
+    s('center', 'Centre wavelength', 'nm', 820, 1625, 0.5, 1, 1e-9),
     s('width', 'Width (−3 dB)', 'nm', 1, 60, 0.5, 1, 1e-9),
     s('order', 'Edge steepness (order)', '', 1, 8, 1, 0),
     s('insertion_loss_db', 'Insertion loss', 'dB', 0, 5, 0.05, 2),
@@ -237,13 +239,18 @@ export const SPECS = {
     s('filter_bandwidth', 'Output filter bandwidth', 'GHz', 10, 1000, 5, 0, 1e9, 125),
     s('insertion_loss_db', 'Insertion loss', 'dB', 0, 3, 0.05, 2, undefined, 1),
   ],
+  pump_laser: [
+    s('power', 'Pump power', 'mW', 0, 5000, 5, 0, 1e-3, 100),
+    s('wavelength', 'Wavelength', 'nm', 965, 1495, 0.5, 1, 1e-9, 980),
+    s('group', 'Launch into mode group (1 = LP01)', '', 1, 4, 1, 0, undefined, 1),
+  ],
   mode_mux: [
     s('insertion_loss_db', 'Insertion loss', 'dB', 0, 5, 0.05, 2, undefined, 1),
     s('crosstalk_db', 'Crosstalk (each adjacent group)', 'dB', -40, -6, 0.5, 1, undefined, -20),
   ],
   optical_spectrum_analyzer: [
-    s('start', 'Start', 'nm', 780, 1400, 1, 0, 1e-9),
-    s('stop', 'Stop', 'nm', 800, 1400, 1, 0, 1e-9),
+    s('start', 'Start', 'nm', 780, 1680, 1, 0, 1e-9),
+    s('stop', 'Stop', 'nm', 800, 1700, 1, 0, 1e-9),
     s('rbw', 'Resolution bandwidth', 'nm', 0.02, 2, 0.01, 2, 1e-9),
   ],
   electrical_spectrum_analyzer: [
@@ -253,6 +260,8 @@ export const SPECS = {
 };
 SPECS.wdm_demux = SPECS.wdm_mux;
 SPECS.mode_demux = SPECS.mode_mux;
+// The doped fiber: the EDFA's fiber parameters without its pump.
+SPECS.erbium_fiber = SPECS.edfa.filter((x) => !x.path.startsWith('pump_')).map((x) => (x.path === 'insertion_loss_db' ? { ...x, def: 0 } : x));
 SPECS.pbc = SPECS.pbs;
 
 SPECS.mmf = SPECS.custom_fiber;
@@ -260,7 +269,7 @@ SPECS.mmf = SPECS.custom_fiber;
 /** Multimode fiber types of the `mmf` preset (values come from the engine, fiber_presets). */
 export const MMF_TYPES = ['om3', 'om4', 'om5'];
 /** Parameters an `mmf` preset owns; everything else is fiber physics. */
-export const MMF_KEYS = ['type', 'length', 'attenuation_db_per_km', 'extra_loss_db'];
+export const MMF_KEYS = ['type', 'length', 'attenuation_db_per_km', 'extra_loss_db', 'crosstalk_db_per_km'];
 /** Cabled attenuation limit of OM3/OM4/OM5 at 850 nm [dB/km]. */
 export const MMF_MAX_ATTENUATION = 3.5;
 
@@ -280,6 +289,8 @@ export const SWITCHES = {
   bessel_thomson: [['enabled', 'Filter enabled', true]],
   ffe: [['noise_aware', 'Noise-aware adaptation', true]],
   edfa: [['cladding_pump', 'Cladding pump (uniform over the cladding)', false], ['ase', 'ASE (spontaneous emission noise)', true]],
+  erbium_fiber: [['forward_pump', 'Forward pump port (pump light entering with the signals)', true], ['backward_pump', 'Backward pump port (pump light entering at the output end)', false], ['ase', 'ASE (spontaneous emission noise)', true]],
+  pump_laser: [['cladding', 'Cladding pump (multimode diode into the inner cladding)', false]],
 };
 
 const fmt = (v, d = 2) => (v === null || v === undefined || !isFinite(v) ? '—' : Number(v).toFixed(d));
@@ -507,18 +518,24 @@ export function badge(kind, params, r) {
     case 'prbs13q':
       return (params.levels ?? 4) === 2 ? 'NRZ (PRBS13)' : params.pattern === 'ssprq' ? 'PAM-4 (SSPRQ, unverified)' : params.pattern === 'prbs15q' ? 'PAM-4 (PRBS15Q)' : 'PAM-4 (PRBS13Q)';
     case 'mmf':
-      return `${fmt(params.length ?? 100, 0)} m · ${(params.type ?? 'om4').toUpperCase()}${r?.emb_length ? ` · EMB ${mhzkm(r.emb_length)}` : ''}`;
+      return `${fmt(params.length ?? 100, 0)} m · ${(params.type ?? 'om4').toUpperCase()}${r?.emb_length ? ` · EMB ${mhzkm(r.emb_length)}` : ''}${params.crosstalk_db_per_km !== undefined && params.crosstalk_db_per_km !== null ? ` · XT ${fmt(params.crosstalk_db_per_km, 0)} dB/km` : ''}`;
     case 'smf': {
       const d = params.dispersion;
       const disp = !d ? 'D from fiber' : `λ₀ ${fmt(d.zero_dispersion_wavelength * 1e9, 0)} nm`;
-      return `${fmt((params.length ?? 2000) / 1e3, 2)} km · G.652 · ${disp}`;
+      const pmd = params.pmd ? ` · PMD ${fmt(params.pmd.ps_per_sqrt_km, 2)} ps/√km` : '';
+      return `${fmt((params.length ?? 2000) / 1e3, 2)} km · G.652 · ${disp}${pmd}`;
     }
     case 'fmf': {
       const x = params.crosstalk_db_per_km;
       return `${fmt((params.length ?? 2000) / 1e3, 2)} km · FMF · ${x === undefined || x === null ? 'no group coupling' : `${fmt(x, 1)} dB/km`}`;
     }
+    case 'pump_laser':
+      return `${fmt((params.power ?? 0.1) * 1e3, 0)} mW · ${nm(params.wavelength ?? 980e-9, 0)} · ${params.cladding ? 'cladding' : `group ${params.group ?? 1}`}`;
+    case 'erbium_fiber':
     case 'edfa': {
-      const pump = `${fmt((params.pump_power ?? 0.1) * 1e3, 0)} mW ${params.cladding_pump ? 'cladding' : `LP g${params.pump_group ?? 1}`}`;
+      const pump = kind === 'edfa'
+        ? `${fmt((params.pump_power ?? 0.1) * 1e3, 0)} mW ${params.cladding_pump ? 'cladding' : `LP g${params.pump_group ?? 1}`}`
+        : r ? `pump ${fmt((r.pump_power ?? 0) * 1e3, 0)} mW in · ${fmt((r.pump_remaining ?? 0) * 1e3, 0)} mW out` : `${fmt(params.length ?? 10, 1)} m doped fiber`;
       if (!r?.channels?.length) return pump;
       const c = r.channels[0];
       const dmg = (r.groups ?? []).length > 1 ? ` · DMG ${fmt(r.gain_spread_db, 1)} dB` : '';
@@ -693,5 +710,5 @@ export const ZONE_OF = {
   connector: 'Channel', mmf: 'Channel', smf: 'Channel', custom_fiber: 'Channel', attenuator: 'Channel', splitter: 'Channel', combiner: 'Channel', probe: 'Channel', power_meter: 'Channel',
   pin: 'Receiver front end', tia: 'Receiver front end', bessel_thomson: 'Receiver front end',
   ffe: 'Data recovery', receiver_output: 'Data recovery', pam4_analyzer: 'Data recovery', eye_diagram: 'Data recovery', tdecq: 'Data recovery',
-  bandpass_filter: 'Channel', wdm_mux: 'Channel', wdm_demux: 'Channel', fmf: 'Channel', mode_mux: 'Channel', mode_demux: 'Channel', edfa: 'Channel', polarizer: 'Channel', waveplate: 'Channel', polarization_controller: 'Channel', pbs: 'Channel', pbc: 'Channel', poincare_analyzer: 'Channel', optical_spectrum_analyzer: 'Channel', electrical_spectrum_analyzer: 'Data recovery',
+  bandpass_filter: 'Channel', wdm_mux: 'Channel', wdm_demux: 'Channel', fmf: 'Channel', mode_mux: 'Channel', mode_demux: 'Channel', edfa: 'Channel', erbium_fiber: 'Channel', pump_laser: 'Channel', polarizer: 'Channel', waveplate: 'Channel', polarization_controller: 'Channel', pbs: 'Channel', pbc: 'Channel', poincare_analyzer: 'Channel', optical_spectrum_analyzer: 'Channel', electrical_spectrum_analyzer: 'Data recovery',
 };

@@ -218,6 +218,9 @@ impl Component for ModeGroupDemux {
             // (the lumped crosstalk is symmetric).
             let pass = self.0.spread(g);
             let mut o = s.clone();
+            // Cladding pump light does not reach the single-mode outputs.
+            o.contributions
+                .retain(|c| !c.source.pump.is_some_and(|p| p.cladding));
             for c in o.contributions.iter_mut() {
                 let Propagation::Guided { mode_bins, .. } = &mut c.prop else {
                     return Err("The mode-group demultiplexer needs light guided in a \

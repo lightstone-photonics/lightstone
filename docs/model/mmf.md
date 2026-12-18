@@ -41,6 +41,7 @@ Changing the physics of an `mmf` node (in the editor or with `Graph.set`) turns 
 | `length` | $L$ | m | 100 | 0 … 500 |
 | `attenuation_db_per_km` | $\alpha_{850}$ | dB/km | 3.5 (at 850 nm) | 0 … 3.5 |
 | `extra_loss_db` | $\text{loss}_\text{dB}$ | dB | 0 | 0 … 3 |
+| `crosstalk_db_per_km` | $X$ | dB/km | none (no coupling) | −80 … −5: power coupled between adjacent principal mode groups per km, for mode-group multiplexing (`eq:fmf-coupling`, `fmf.md`); it is not part of the calibrated preset (the EMB calibration assumes no coupling) |
 
 Fixed by the preset: core radius 25 µm, NA 0.200, graded profile with the α of the table, germania-doped core, attenuation spectrum `rayleigh` (`eq:fiber-attenuation-spectrum`), solver grid 600 points per radius, domain 2a.
 

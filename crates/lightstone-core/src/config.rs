@@ -262,6 +262,9 @@ pub struct FiberConfig {
     /// `None` = no coupling.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mode_coupling: Option<ModeCouplingSpec>,
+    /// Polarization-mode dispersion (`eq:pmd-sections`); `None` = no PMD. Single-mode only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pmd: Option<crate::pmd::PmdSpec>,
 }
 
 /// Distributed coupling between adjacent mode groups (coupled-power model, first order).
@@ -366,6 +369,7 @@ impl SmfType {
             dispersion: None,
             rotation: None,
             mode_coupling: None,
+            pmd: None,
         }
     }
 }
@@ -408,6 +412,7 @@ impl FmfType {
             dispersion: None,
             rotation: None,
             mode_coupling: None,
+            pmd: None,
         }
     }
 }
@@ -472,6 +477,7 @@ impl MmfType {
             dispersion: None,
             rotation: None,
             mode_coupling: None,
+            pmd: None,
         }
     }
 
@@ -490,6 +496,7 @@ impl MmfType {
                 && p.dispersion == f.dispersion
                 && p.rotation == f.rotation
                 && p.mode_coupling == f.mode_coupling
+                && p.pmd == f.pmd
         })
     }
 }

@@ -29,7 +29,7 @@ This is a *model* spectrum: it shows what the simulation knows about each source
 
 | Name | Unit | Default | Meaning |
 |---|---|---|---|
-| `start`, `stop` | m | 820 n, 970 n | wavelength span |
+| `start`, `stop` | m | 820 n, 970 n | wavelength span (editor 780–1700 n: 850 nm VCSELs, the O-band, the C/L band, 980 and 1480 nm pumps) |
 | `points` | — | 751 | trace points |
 | `rbw` | m | 0.1 n | resolution bandwidth |
 

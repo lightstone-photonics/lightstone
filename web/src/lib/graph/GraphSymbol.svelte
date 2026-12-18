@@ -63,6 +63,12 @@
     <line x1="1" y1="14" x2="9" y2="14" class="o" /><line x1="35" y1="14" x2="43" y2="14" class="o" />
     <path d="M9,3 L35,14 L9,25 Z" class="b" />
     <text x="13" y="17.5" class="t" style="font-size: 8px; fill: #f2d24b">Er</text>
+  {:else if kind === 'erbium_fiber'}
+    {#each [8, 15, 22, 29, 36] as x}<ellipse cx={x} cy="14" rx="5" ry="10" class="coil" style="stroke: #e86bd1" />{/each}
+    <text x="17" y="17.5" class="t" style="font-size: 8px; fill: #e86bd1">Er</text>
+  {:else if kind === 'pump_laser'}
+    <rect x="3" y="5" width="22" height="18" rx="2" class="b" /><path d="M8,14 h12 M14,9 v10" class="l thin" />
+    <path d="M25,14 h17" class="o" style="stroke: #ff6b6b" /><path d="M38,11 l4,3 l-4,3" class="o" style="stroke: #ff6b6b" />
   {:else if kind === 'smf'}
     {#each [8, 15, 22, 29, 36] as x}<ellipse cx={x} cy="14" rx="5" ry="10" class="coil" style="stroke: #f2d24b" />{/each}
   {:else if kind === 'mmf' || kind === 'custom_fiber'}

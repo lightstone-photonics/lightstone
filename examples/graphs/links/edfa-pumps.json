@@ -1,0 +1,492 @@
+{
+  "settings": {
+    "baud": 53125000000.0,
+    "sps": 8,
+    "pattern_periods": 1,
+    "pattern_length": 8191,
+    "resolution": "mode_group",
+    "level": "field",
+    "seed": 0,
+    "backward_waves": false
+  },
+  "nodes": [
+    {
+      "id": "pump",
+      "kind": "pump_laser",
+      "params": {
+        "power": 0.2,
+        "wavelength": 9.8e-07
+      }
+    },
+    {
+      "id": "split",
+      "kind": "splitter",
+      "params": {}
+    },
+    {
+      "id": "pump_b",
+      "kind": "pump_laser",
+      "params": {
+        "power": 0.1,
+        "wavelength": 9.8e-07
+      }
+    },
+    {
+      "id": "src0",
+      "kind": "prbs13q",
+      "params": {
+        "seed": 2731
+      }
+    },
+    {
+      "id": "drv0",
+      "kind": "driver",
+      "params": {}
+    },
+    {
+      "id": "eml0",
+      "kind": "eml",
+      "params": {
+        "p_avg_dbm": 0.0,
+        "eml": {
+          "wavelength": 1.55e-06
+        }
+      }
+    },
+    {
+      "id": "fib0",
+      "kind": "smf",
+      "params": {
+        "length": 2000.0,
+        "attenuation_db_per_km": 0.25
+      }
+    },
+    {
+      "id": "loss0",
+      "kind": "attenuator",
+      "params": {
+        "loss_db": 12.0
+      }
+    },
+    {
+      "id": "edf0",
+      "kind": "erbium_fiber",
+      "params": {
+        "backward_pump": false
+      }
+    },
+    {
+      "id": "bpf0",
+      "kind": "bandpass_filter",
+      "params": {
+        "center": 1.55e-06,
+        "width": 1.6e-09
+      }
+    },
+    {
+      "id": "pin0",
+      "kind": "pin",
+      "params": {
+        "responsivity": 0.9,
+        "responsivity_wavelength": 1.55e-06
+      }
+    },
+    {
+      "id": "tia0",
+      "kind": "tia",
+      "params": {}
+    },
+    {
+      "id": "rxf0",
+      "kind": "bessel_thomson",
+      "params": {}
+    },
+    {
+      "id": "ffe0",
+      "kind": "ffe",
+      "params": {
+        "n_taps": 5
+      }
+    },
+    {
+      "id": "ana0",
+      "kind": "pam4_analyzer",
+      "params": {}
+    },
+    {
+      "id": "src1",
+      "kind": "prbs13q",
+      "params": {
+        "seed": 1234
+      }
+    },
+    {
+      "id": "drv1",
+      "kind": "driver",
+      "params": {}
+    },
+    {
+      "id": "eml1",
+      "kind": "eml",
+      "params": {
+        "p_avg_dbm": 0.0,
+        "eml": {
+          "wavelength": 1.55e-06
+        }
+      }
+    },
+    {
+      "id": "fib1",
+      "kind": "smf",
+      "params": {
+        "length": 2000.0,
+        "attenuation_db_per_km": 0.25
+      }
+    },
+    {
+      "id": "loss1",
+      "kind": "attenuator",
+      "params": {
+        "loss_db": 12.0
+      }
+    },
+    {
+      "id": "edf1",
+      "kind": "erbium_fiber",
+      "params": {
+        "backward_pump": true
+      }
+    },
+    {
+      "id": "bpf1",
+      "kind": "bandpass_filter",
+      "params": {
+        "center": 1.55e-06,
+        "width": 1.6e-09
+      }
+    },
+    {
+      "id": "pin1",
+      "kind": "pin",
+      "params": {
+        "responsivity": 0.9,
+        "responsivity_wavelength": 1.55e-06
+      }
+    },
+    {
+      "id": "tia1",
+      "kind": "tia",
+      "params": {}
+    },
+    {
+      "id": "rxf1",
+      "kind": "bessel_thomson",
+      "params": {}
+    },
+    {
+      "id": "ffe1",
+      "kind": "ffe",
+      "params": {
+        "n_taps": 5
+      }
+    },
+    {
+      "id": "ana1",
+      "kind": "pam4_analyzer",
+      "params": {}
+    }
+  ],
+  "wires": [
+    {
+      "from": "pump.out",
+      "to": "split.in"
+    },
+    {
+      "from": "src0.out",
+      "to": "drv0.in"
+    },
+    {
+      "from": "drv0.out",
+      "to": "eml0.in"
+    },
+    {
+      "from": "eml0.out",
+      "to": "fib0.in"
+    },
+    {
+      "from": "fib0.out",
+      "to": "loss0.in"
+    },
+    {
+      "from": "loss0.out",
+      "to": "edf0.in"
+    },
+    {
+      "from": "edf0.out",
+      "to": "bpf0.in"
+    },
+    {
+      "from": "bpf0.out",
+      "to": "pin0.in"
+    },
+    {
+      "from": "pin0.out",
+      "to": "tia0.in"
+    },
+    {
+      "from": "tia0.out",
+      "to": "rxf0.in"
+    },
+    {
+      "from": "rxf0.out",
+      "to": "ffe0.in"
+    },
+    {
+      "from": "ffe0.out",
+      "to": "ana0.in"
+    },
+    {
+      "from": "split.out0",
+      "to": "edf0.pump_fwd"
+    },
+    {
+      "from": "src0.out",
+      "to": "ffe0.ref"
+    },
+    {
+      "from": "src0.out",
+      "to": "ana0.ref"
+    },
+    {
+      "from": "src1.out",
+      "to": "drv1.in"
+    },
+    {
+      "from": "drv1.out",
+      "to": "eml1.in"
+    },
+    {
+      "from": "eml1.out",
+      "to": "fib1.in"
+    },
+    {
+      "from": "fib1.out",
+      "to": "loss1.in"
+    },
+    {
+      "from": "loss1.out",
+      "to": "edf1.in"
+    },
+    {
+      "from": "edf1.out",
+      "to": "bpf1.in"
+    },
+    {
+      "from": "bpf1.out",
+      "to": "pin1.in"
+    },
+    {
+      "from": "pin1.out",
+      "to": "tia1.in"
+    },
+    {
+      "from": "tia1.out",
+      "to": "rxf1.in"
+    },
+    {
+      "from": "rxf1.out",
+      "to": "ffe1.in"
+    },
+    {
+      "from": "ffe1.out",
+      "to": "ana1.in"
+    },
+    {
+      "from": "split.out1",
+      "to": "edf1.pump_fwd"
+    },
+    {
+      "from": "src1.out",
+      "to": "ffe1.ref"
+    },
+    {
+      "from": "src1.out",
+      "to": "ana1.ref"
+    },
+    {
+      "from": "pump_b.out",
+      "to": "edf1.pump_bwd"
+    }
+  ],
+  "layout": {
+    "positions": {
+      "pump": [
+        1120,
+        -330
+      ],
+      "split": [
+        1400,
+        -330
+      ],
+      "pump_b": [
+        1960,
+        250
+      ],
+      "src0": [
+        0,
+        0
+      ],
+      "drv0": [
+        280,
+        0
+      ],
+      "eml0": [
+        560,
+        0
+      ],
+      "fib0": [
+        840,
+        0
+      ],
+      "loss0": [
+        1120,
+        0
+      ],
+      "edf0": [
+        1400,
+        0
+      ],
+      "bpf0": [
+        1680,
+        0
+      ],
+      "pin0": [
+        1960,
+        0
+      ],
+      "tia0": [
+        2240,
+        0
+      ],
+      "rxf0": [
+        2520,
+        0
+      ],
+      "ffe0": [
+        2800,
+        0
+      ],
+      "ana0": [
+        3080,
+        0
+      ],
+      "src1": [
+        0,
+        380
+      ],
+      "drv1": [
+        280,
+        380
+      ],
+      "eml1": [
+        560,
+        380
+      ],
+      "fib1": [
+        840,
+        380
+      ],
+      "loss1": [
+        1120,
+        380
+      ],
+      "edf1": [
+        1400,
+        380
+      ],
+      "bpf1": [
+        1680,
+        380
+      ],
+      "pin1": [
+        1960,
+        380
+      ],
+      "tia1": [
+        2240,
+        380
+      ],
+      "rxf1": [
+        2520,
+        380
+      ],
+      "ffe1": [
+        2800,
+        380
+      ],
+      "ana1": [
+        3080,
+        380
+      ]
+    },
+    "frames": [
+      {
+        "id": "frame1",
+        "label": "Pumps",
+        "x": 1100,
+        "y": -380,
+        "w": 1160,
+        "h": 240
+      },
+      {
+        "id": "frame2",
+        "label": "Lane 0: forward pump",
+        "x": -20,
+        "y": -40,
+        "w": 3360,
+        "h": 260
+      },
+      {
+        "id": "frame3",
+        "label": "Lane 1: forward and backward pump",
+        "x": -20,
+        "y": 340,
+        "w": 3360,
+        "h": 260
+      }
+    ],
+    "notes": [
+      {
+        "id": "note1",
+        "x": 0,
+        "y": -720,
+        "w": 2300,
+        "h": 330,
+        "text": "# An EDFA from its parts: shared and backward pumping\n\nTwo 53 GBd PAM-4 lanes at 1550 nm, each 2 km of fiber and 12 dB of loss (a passive 1:16 split), each with its own **erbium-doped fiber** (10 m) as a preamplifier. The pumps are separate components:\n\n- One **980 nm pump laser** (200 mW) is **split 1:2** and feeds both doped fibers through their **forward pump port** (`pump_fwd`): pump and signal enter together.\n- Lane 1 also gets a second **980 nm pump** (100 mW) on its **backward pump port** (`pump_bwd`): it enters at the doped fiber's far end and travels against the signal.\n\nLane 0: gain 24.3 dB, NF 3.3 dB. Lane 1 (forward + backward): gain 26.7 dB, NF 3.3 dB. SER 2.3e-10, 2.1e-10; without pumps 7.4e-1, 7.4e-1. A bandpass filter after each amplifier removes the leftover pump light (the photodiode warns without it)."
+      },
+      {
+        "id": "note2",
+        "x": 0,
+        "y": 800,
+        "w": 1700,
+        "h": 230,
+        "text": "### Try this\n\n- **Backward pump off:** set the backward pump to 0 mW: lane 1 drops to 24.3 dB gain, the same as lane 0.\n- **1480 nm backward pump:** set its wavelength to 1480 nm: lane 1 falls to 20.9 dB. Light at 1480 nm also stimulates emission, so it can excite at most about 75 % of the ions; on top of the 980 nm pump it lowers the inversion.\n- **Remove a filter:** delete a bandpass filter and wire the doped fiber straight to the photodiode: most of the detected light is now pump light.\n- **Pump power:** lower the shared pump; both lanes lose gain together.\n- **Remote pump:** put a long fiber between the backward pump and the doped fiber: the pump arrives with the fiber's loss at its wavelength."
+      }
+    ],
+    "example": {
+      "label": "EDFA from parts: shared and backward pumps",
+      "note": "pump lasers, erbium-doped fibers with forward and backward pump ports, a shared 980 nm pump",
+      "describes": "Two amplified 53.125 GBd PAM-4 lanes at 1550 nm: erbium-doped fiber preamplifiers built from separate pump lasers and doped fibers, one 980 nm pump shared by both, a backward pump on one.",
+      "from_standard": [
+        "symbol rate 53.125 GBd PAM-4 (as 100G-per-lane Ethernet); not an IEEE PMD"
+      ],
+      "lightstone_defaults": [
+        "12 dB passive loss per lane",
+        "doped fiber: 10 m, 3e24 m^-3 Er, illustrative cross sections",
+        "pumps 200 mW at 980 nm (split 1:2) and 100 mW at 980 nm backward",
+        "1.6 nm bandpass after each amplifier"
+      ],
+      "validated": "The amplifier model and the pump parts are validated against closed forms and against the all-in-one EDFA (V26 E1-E9); the link is an illustration."
+    }
+  }
+}

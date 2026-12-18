@@ -141,3 +141,12 @@ test('a multimode preset converts to a custom fiber with its values; physics vs.
   assert.ok(isFiberPhysics('profile.alpha', 2.0) && isFiberPhysics('na', 0.2) && isFiberPhysics('attenuation_db_per_km', 4));
   assert.ok(!isFiberPhysics('length', 50) && !isFiberPhysics('attenuation_db_per_km', 3.5) && !isFiberPhysics('type', 'om3'));
 });
+
+test('mode-group coupling of a multimode preset is its own parameter and survives the conversion', async () => {
+  const { convertToCustomFiber } = await import('../src/lib/graph/model.js');
+  const { isFiberPhysics } = await import('../src/lib/graph/catalog.js');
+  assert.ok(!isFiberPhysics('crosstalk_db_per_km', -30));
+  const g = { nodes: [{ id: 'f', kind: 'mmf', params: { type: 'om4', length: 300, crosstalk_db_per_km: -30 } }], wires: [] };
+  convertToCustomFiber(g, 'f', { length: 100, core_radius: 25e-6 });
+  assert.deepEqual(g.nodes[0].params, { length: 300, core_radius: 25e-6, mode_coupling: { crosstalk_db_per_km: -30 } });
+});

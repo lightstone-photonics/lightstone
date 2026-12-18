@@ -1006,6 +1006,59 @@ for (let k = 0; k < 15 && !/crosstalk < −60 dB/.test(xt0); k++) {
 }
 check(/crosstalk < −60 dB/.test(xt0), `turning paddle 2 to 0° aligns the channels to the PBS: “${xt0.trim()}”`);
 await p4.screenshot({ path: `${process.env.SCREENSHOT ?? 'graph'}-paddles.png` });
+// Mode-group coupling on a multimode preset: the node stays an `mmf` and shows the coupling.
+await p4.goto('http://localhost:4175/?example=100g-sr-lane');
+await p4.waitForFunction(() => /EMB/.test(document.querySelector('.svelte-flow__node[data-id="el1"] .badge')?.textContent ?? ''), null, { timeout: 60000 });
+await p4.locator('.svelte-flow__node[data-id="el1"]').click();
+await p4.locator('.inspector input.mgcheck').check();
+await p4.waitForFunction(() => /XT -30 dB\/km/.test(document.querySelector('.svelte-flow__node[data-id="el1"] .badge')?.textContent ?? ''), null, { timeout: 30000 });
+const el1Kind = await p4.evaluate(() => JSON.parse(localStorage.getItem('lightstone.graph-editor.v1')).nodes.find((n) => n.id === 'el1'));
+check(el1Kind.kind === 'mmf' && el1Kind.params.crosstalk_db_per_km === -30, `mode-group coupling on the OM4 preset keeps it an mmf (${JSON.stringify(el1Kind.params)})`);
+// PMD on the polmux fiber: the switch and coefficient in the inspector, the badge, and the DGD in
+// the receiver-side Poincaré table.
+await p4.goto('http://localhost:4175/?example=polmux-2x100g');
+await p4.waitForFunction(() => /DOP/.test(document.querySelector('.svelte-flow__node[data-id="poi_rx"] .lcd')?.textContent ?? ''), null, { timeout: 60000 });
+await p4.locator('.svelte-flow__node[data-id="fib"]').click();
+await p4.locator('.inspector input.pmdcheck').check();
+await p4.fill('.inspector input.pmdcoef', '5');
+await p4.press('.inspector input.pmdcoef', 'Enter');
+await p4.locator('.inspector input.pmdcoef').blur();
+await p4.waitForFunction(() => /PMD 5\.00 ps\/√km/.test(document.querySelector('.svelte-flow__node[data-id="fib"] .badge')?.textContent ?? ''), null, { timeout: 30000 });
+await p4.locator('.svelte-flow__node[data-id="poi_rx"]').click();
+await p4.waitForSelector('.inspector table.results td.dgd', { timeout: 30000 });
+const dgds = await p4.$$eval('.inspector table.results td.dgd', (t) => t.map((x) => x.textContent.trim()));
+// The seed is random per click (one fiber realization; DGD Maxwell distributed): both sources
+// see the same fiber, so the same nonzero DGD.
+check(dgds.length === 2 && dgds.every((x) => /^\d+\.\d\d ps$/.test(x) && Number(x.split(' ')[0]) > 0) && dgds[0] === dgds[1], `PMD on the polmux fiber: badge shows 5 ps/√km, DGD per source ${dgds.join(', ')}`);
+// EDFA from parts: shared forward pump (split), backward pump on lane 1.
+await p4.goto('http://localhost:4175/?example=edfa-pumps');
+await p4.waitForFunction(() => [0, 1].every((i) => /G \d+\.\d dB · NF \d\.\d dB/.test(document.querySelector(`.svelte-flow__node[data-id="edf${i}"]`)?.textContent ?? '')), null, { timeout: 90000 });
+const gOf = async (id) => Number((await p4.locator(`.svelte-flow__node[data-id="${id}"]`).textContent()).match(/G (\d+\.\d) dB/)[1]);
+const [ge0, ge1] = [await gOf('edf0'), await gOf('edf1')];
+const pumpIn0 = (await p4.locator('.svelte-flow__node[data-id="edf0"]').textContent()).match(/pump (\d+) mW in/)?.[1];
+check(ge1 > ge0 + 1 && pumpIn0 === '100' && (await p4.locator('.svelte-flow__node[data-id="edf1"] .handle, .svelte-flow__node[data-id="edf1"] .svelte-flow__handle').count()) >= 4,
+  `?example=edfa-pumps: lane 0 ${ge0} dB (100 mW of the shared pump), lane 1 ${ge1} dB with the backward pump; ports in, pump_fwd, pump_bwd, out`);
+// Optical spectrum analyzer over 900–1600 nm: signal at 1550 nm and pump light at 980 nm (no filter
+// in front of it), in the inspector and fullscreen.
+await p4.evaluate(() => {
+  const g = JSON.parse(localStorage.getItem('lightstone.graph-editor.v1'));
+  g.nodes.push({ id: 'osa', kind: 'optical_spectrum_analyzer', params: { start: 900e-9, stop: 1600e-9, points: 1401, rbw: 0.5e-9 } });
+  g.wires.push({ from: 'edf0.out', to: 'osa.in' });
+  localStorage.setItem('lightstone.graph-editor.v1', JSON.stringify(g));
+});
+await p4.goto('http://localhost:4175/');
+await p4.waitForSelector('.svelte-flow__node[data-id="osa"] svg', { timeout: 90000 });
+await p4.locator('.svelte-flow__node[data-id="osa"]').click();
+await p4.waitForSelector('.inspector .osa svg', { timeout: 30000 });
+const osaW = (await p4.locator('.inspector .osa svg').boundingBox()).width;
+const osaSrc = (await p4.locator('.inspector').textContent());
+await p4.locator('.inspector .osa button.open').click();
+await p4.waitForSelector('.osa.full svg', { timeout: 5000 });
+const osaFull = await p4.locator('.osa.full svg').boundingBox();
+await p4.screenshot({ path: `${process.env.SCREENSHOT ?? 'graph'}-osa-full.png` });
+await p4.keyboard.press('Escape');
+check(osaW > 350 && osaFull.width > 1200 && osaFull.height > 700 && /pump: 980\.0 nm/.test(osaSrc) && /eml0: 1550\.0 nm/.test(osaSrc),
+  `OSA 900–1600 nm: signal and leftover pump in the table, inspector plot ${Math.round(osaW)} px, fullscreen ${Math.round(osaFull.width)} × ${Math.round(osaFull.height)} px`);
 // Mode-group multiplexing over few-mode fiber: badges of the new kinds, three receivers analyzed.
 await p4.goto('http://localhost:4175/?example=mgdm-3x100g-fmf');
 await p4.waitForFunction(() => /Opened the example “Mode-group multiplexing/.test(document.querySelector('.message')?.textContent ?? '')
@@ -1040,6 +1093,22 @@ await p4.waitForFunction((d) => { const m = (document.querySelector('.svelte-flo
 const dmgCore = Number((await p4.locator('.svelte-flow__node[data-id="amp"]').textContent()).match(/DMG (\d+\.\d) dB/)[1]);
 check(dmgClad < 1.5 && dmgCore > 10, `few-mode EDFA: DMG ${dmgClad} dB cladding-pumped, ${dmgCore} dB with the pump in LP01 (“${ampText.trim()}”)`);
 await p4.screenshot({ path: `${process.env.SCREENSHOT ?? 'graph'}-fm-edfa.png` });
+// The same amplifier from parts: a cladding pump laser on the erbium fiber's forward pump port.
+await p4.evaluate(() => {
+  const g = JSON.parse(localStorage.getItem('lightstone.graph-editor.v1'));
+  const amp = g.nodes.find((n) => n.id === 'amp');
+  amp.kind = 'erbium_fiber';
+  amp.params = {};
+  g.nodes.push({ id: 'pump', kind: 'pump_laser', params: { power: 2.0, cladding: true } });
+  g.wires.push({ from: 'pump.out', to: 'amp.pump_fwd' });
+  localStorage.setItem('lightstone.graph-editor.v1', JSON.stringify(g));
+});
+await p4.goto('http://localhost:4175/');
+await p4.waitForFunction(() => /DMG \d+\.\d dB/.test(document.querySelector('.svelte-flow__node[data-id="amp"]')?.textContent ?? '')
+  && /2000 mW/.test(document.querySelector('.svelte-flow__node[data-id="pump"]')?.textContent ?? ''), null, { timeout: 90000 });
+const partsText = (await p4.locator('.svelte-flow__node[data-id="amp"]').textContent()).replace(/\s+/g, ' ');
+const dmgParts = Number(partsText.match(/DMG (\d+\.\d) dB/)[1]);
+check(dmgParts < 1.5 && /pump 2000 mW in/.test(partsText), `EDFA from parts (pump laser on the erbium fiber's pump port): “${partsText.trim()}”`);
 await p4.close();
 
 console.log('errors:', errors.length ? errors : 'none');

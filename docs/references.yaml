@@ -375,3 +375,12 @@
   checked: 2026-12-17
   used_by: [edfa]
   note: "Mode-dependent gain of few-mode EDFAs controlled by the pump's mode content and the doping profile."
+
+- id: gordon-kogelnik-pmd-2000
+  title: "J. P. Gordon, H. Kogelnik, 'PMD fundamentals: polarization mode dispersion in optical fibers', Proceedings of the National Academy of Sciences 97(9), 4541–4550, 2000"
+  type: paper
+  url: null
+  access: open
+  checked: 2026-12-17
+  used_by: [smf]
+  note: "doi:10.1073/pnas.97.9.4541 (open access). PMD vector and principal states of polarization, first-order PMD, Maxwell statistics of the DGD, random-section models."

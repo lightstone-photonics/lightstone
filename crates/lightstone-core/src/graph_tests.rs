@@ -2278,6 +2278,56 @@ mod sdm {
     /// Errors: a fiber before the multiplexer, free-space light at the demultiplexer, too much
     /// coupling for the first-order model.
     #[test]
+    fn m5_mmf_preset_with_group_coupling() {
+        // The OM4 preset with coupling: same physics plus mode_coupling; without it unchanged.
+        let with =
+            crate::components::MmfParams::fiber(&json!({ "crosstalk_db_per_km": -25.0 })).unwrap();
+        let without = crate::components::MmfParams::fiber(&json!({})).unwrap();
+        assert_eq!(without, crate::config::MmfType::Om4.config());
+        assert_eq!(with.mode_coupling.unwrap().crosstalk_db_per_km, -25.0);
+        assert_eq!(crate::config::MmfType::matching(&with), None);
+        assert!(
+            crate::components::MmfParams::fiber(&json!({ "crosstalk_db_per_km": 0.0 })).is_err()
+        );
+        // Group 2 launched into 1 km of OM4 at 1550 nm with −20 dB/km: groups 1 and 3 get κL.
+        let ideal =
+            |g: Value| json!({ "groups": g, "insertion_loss_db": 0.0, "crosstalk_db": -200.0 });
+        let mut g = GraphConfig::default();
+        g.settings.sps = 8;
+        g.node("s", "prbs13q", json!({}))
+            .node("d", "driver", json!({}))
+            .node("e", "eml", json!({ "rin_enabled": false, "eml": { "wavelength": LAMBDA } }))
+            .node("mux", "mode_mux", ideal(json!([2])))
+            .node("fib", "mmf", json!({ "length": 1000.0, "attenuation_db_per_km": 0.0, "crosstalk_db_per_km": -20.0 }))
+            .node("demux", "mode_demux", ideal(json!([1, 2, 3])))
+            .wire("s.out", "d.in")
+            .wire("d.out", "e.in")
+            .wire("e.out", "mux.in0")
+            .wire("mux.out", "fib.in")
+            .wire("fib.out", "demux.in");
+        for k in 0..3 {
+            g.node(&format!("pin{k}"), "pin", json!({}))
+                .wire(&format!("demux.out{k}"), &format!("pin{k}.in"));
+        }
+        let mut e = GraphEngine::new(g);
+        e.run().unwrap();
+        let kl = 0.01;
+        for (k, want) in [(0, kl), (1, 1.0 - 2.0 * kl), (2, kl)] {
+            let got: f64 = channels(&e, &format!("pin{k}"))
+                .iter()
+                .map(|c| c.transmission)
+                .sum();
+            assert!(
+                (got - want).abs() < 1e-12,
+                "group {}: {got} vs {want}",
+                k + 1
+            );
+        }
+    }
+
+    /// Errors: a fiber before the multiplexer, free-space light at the demultiplexer, too much
+    /// coupling for the first-order model.
+    #[test]
     fn m4_checks() {
         let mut g = GraphConfig::default();
         g.settings.sps = 8;
@@ -2581,6 +2631,446 @@ mod edfa {
             (p_det - p_sig - p_ase).abs() < 1e-9 * p_det,
             "{p_det:e} vs {:e}",
             p_sig + p_ase
+        );
+    }
+}
+
+// Polarization-mode dispersion (docs/model/smf.md "PMD"; validation V27)
+mod pmd {
+    use super::*;
+    use crate::pmd::{principal_states, PmdChain, PmdSpec};
+    use std::f64::consts::PI;
+
+    /// EML (linear at 22.5° so both principal states are excited) → smf with PMD → [pbs x] →
+    /// pin; returns the detected power and the analyzer's report.
+    fn run(
+        level: &str,
+        pmd: Option<PmdSpec>,
+        pbs: bool,
+        length: f64,
+    ) -> (Vec<f64>, serde_json::Value) {
+        let mut g = GraphConfig::default();
+        g.settings.sps = 16;
+        g.settings.level = serde_json::from_value(json!(level)).unwrap();
+        // Zero dispersion at the source (1310 nm): the field and power models then agree
+        // without PMD, and any difference is PMD.
+        let mut smf = json!({ "length": length,
+            "dispersion": { "zero_dispersion_wavelength": 1310e-9, "dispersion_slope": 92.0 } });
+        if let Some(p) = pmd {
+            smf["pmd"] = serde_json::to_value(p).unwrap();
+        }
+        let s = (PI / 4.0).sin();
+        g.node("s", "prbs13q", json!({}))
+            .node("d", "driver", json!({}))
+            .node(
+                "e",
+                "eml",
+                json!({ "rin_enabled": false, "stokes": [1.0, s, s, 0.0],
+                                       "eml": { "chirp_alpha": 0.0 } }),
+            )
+            .node("f", "smf", smf)
+            .node("pin", "pin", json!({ "shot_noise": false }))
+            .wire("s.out", "d.in")
+            .wire("d.out", "e.in")
+            .wire("e.out", "f.in");
+        if level != "power" {
+            g.node("pa", "poincare_analyzer", json!({ "symbols": 8 }))
+                .wire("f.out", "pa.in");
+        }
+        if pbs {
+            g.node("pbs", "pbs", json!({ "extinction_db": 300.0 }))
+                .wire("f.out", "pbs.in")
+                .wire("pbs.x", "pin.in");
+        } else {
+            g.wire("f.out", "pin.in");
+        }
+        let mut e = GraphEngine::new(g);
+        e.run().unwrap();
+        let Some(Report::Detection(d)) = e.report("pin") else {
+            panic!()
+        };
+        let r = match e.report("pa") {
+            Some(Report::Data { value, .. }) => (**value).clone(),
+            _ => serde_json::Value::Null,
+        };
+        (d.p_det.to_vec(), r)
+    }
+
+    /// The spec giving one section of exactly `samples` samples of DGD over `length`.
+    fn one_section(samples: f64, length: f64) -> PmdSpec {
+        let fs = 53.125e9 * 16.0;
+        let tau = samples / fs;
+        // τ_s = D·√L·√(3π/8) for N = 1.
+        let d = tau / (3.0 * PI / 8.0f64).sqrt() / (length / 1000.0).sqrt();
+        PmdSpec {
+            ps_per_sqrt_km: d * 1e12,
+            sections: 1,
+            seed: 7,
+        }
+    }
+
+    /// Q1 one section (first-order PMD is then exact): DGD as specified; with all light
+    /// collected the detected power is γ·P(t − Δτ/2) + (1 − γ)·P(t + Δτ/2) sample by sample,
+    /// with γ = (1 + ŝ·p̂)/2 from the analyzer's principal state; at `stokes` (first-order terms)
+    /// and at `field` (exact field model).
+    #[test]
+    fn q1_one_section_first_order_exact() {
+        let len = 2000.0;
+        let spec = one_section(2.0, len);
+        for level in ["stokes", "field"] {
+            let (p0, _) = run(level, None, false, len);
+            let (p1, r) = run(level, Some(spec), false, len);
+            let c = &r["contributions"][0];
+            let dgd = c["dgd"].as_f64().unwrap();
+            let fs = 53.125e9 * 16.0;
+            assert!(
+                (dgd * fs - 2.0).abs() < 1e-6,
+                "{level}: DGD {} samples",
+                dgd * fs
+            );
+            // γ: share of the state along the slow principal state. The output state of the
+            // light and the output PSP are both after the same unitary transfer.
+            let s: Vec<f64> = c["stokes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_f64().unwrap())
+                .collect();
+            let psp: Vec<f64> = c["psp"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_f64().unwrap())
+                .collect();
+            let gam = 0.5 * (1.0 + s.iter().zip(&psp).map(|(a, b)| a * b).sum::<f64>());
+            assert!(gam > 0.05 && gam < 0.95, "γ {gam}");
+            let n = p0.len();
+            let mut worst: f64 = 0.0;
+            let pmax = p0.iter().cloned().fold(0.0, f64::max);
+            for i in 0..n {
+                // Slow state delayed by +Δτ/2 = 1 sample, fast by −1 sample.
+                let want = gam * p0[(i + n - 1) % n] + (1.0 - gam) * p0[(i + 1) % n];
+                worst = worst.max((p1[i] - want).abs() / pmax);
+            }
+            assert!(worst < 1e-9, "{level}: max deviation {worst:e}");
+        }
+    }
+
+    /// Q2 statistics of the section model: over 2000 fibers (100 sections) the mean DGD is
+    /// D·√L within 3 % and ⟨Δτ²⟩/⟨Δτ⟩² = 3π/8 (Maxwell) within 3 %; J(ω) unitary.
+    #[test]
+    fn q2_dgd_statistics_maxwell() {
+        let (len, d) = (80_000.0, 0.5);
+        let (mut m1, mut m2) = (0.0, 0.0);
+        let n = 2000;
+        for seed in 0..n {
+            let spec = PmdSpec {
+                ps_per_sqrt_km: d,
+                sections: 100,
+                seed,
+            };
+            let chain = PmdChain {
+                sections: spec.sections(len),
+            };
+            let ps = principal_states(|w| chain.at(w), chain.total_tau());
+            let dgd = (ps[0].1 - ps[1].1).abs();
+            m1 += dgd;
+            m2 += dgd * dgd;
+            if seed < 5 {
+                for w in [0.0, 1e11, 3e11] {
+                    let j = chain.at(w);
+                    let g = crate::pmd::power_metric(&j);
+                    assert!((g[0][0].re - 1.0).abs() < 1e-12 && g[0][1].norm() < 1e-12);
+                }
+            }
+        }
+        m1 /= n as f64;
+        m2 /= n as f64;
+        let mean = d * 1e-12 * (len / 1000.0f64).sqrt();
+        assert!(
+            (m1 / mean - 1.0).abs() < 0.03,
+            "mean DGD {m1:e} vs {mean:e}"
+        );
+        let ratio = m2 / (m1 * m1);
+        assert!(
+            (ratio / (3.0 * PI / 8.0) - 1.0).abs() < 0.03,
+            "⟨Δτ²⟩/⟨Δτ⟩² = {ratio}"
+        );
+    }
+
+    /// Q3 many sections, DGD ≪ symbol: the exact field model and the first-order terms agree
+    /// (higher-order PMD negligible), power is conserved, and a PBS after the fiber sees the
+    /// average split of the analyzer's state.
+    #[test]
+    fn q3_field_vs_first_order_and_pbs() {
+        let len = 10_000.0;
+        let spec = PmdSpec {
+            ps_per_sqrt_km: 0.3,
+            sections: 50,
+            seed: 3,
+        };
+        let (pf, _) = run("field", Some(spec), false, len);
+        let (ps, _) = run("stokes", Some(spec), false, len);
+        let (p0, _) = run("field", None, false, len);
+        let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+        assert!((mean(&pf) / mean(&p0) - 1.0).abs() < 1e-9);
+        let pmax = pf.iter().cloned().fold(0.0, f64::max);
+        let worst = pf
+            .iter()
+            .zip(&ps)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f64::max)
+            / pmax;
+        assert!(worst < 2e-3, "field vs first order: {worst:e}");
+        let (px, r) = run("field", Some(spec), true, len);
+        let s1 = r["contributions"][0]["stokes"][0].as_f64().unwrap();
+        assert!(
+            (mean(&px) / mean(&p0) - 0.5 * (1.0 + s1)).abs() < 1e-3,
+            "{} vs {}",
+            mean(&px) / mean(&p0),
+            0.5 * (1.0 + s1)
+        );
+        // Power level: the source's state, first-order terms; same as stokes.
+        let (pp, _) = run("power", Some(spec), false, len);
+        let w2 = pp
+            .iter()
+            .zip(&ps)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f64::max)
+            / pmax;
+        assert!(w2 < 1e-9, "power vs stokes: {w2:e}");
+    }
+}
+
+// Pump laser and erbium-doped fiber as separate components (docs/model/pump-laser.md,
+// erbium-fiber.md; V26, design-document 19.8)
+mod edfa_parts {
+    use super::*;
+    use serde_json::Value;
+
+    const LAMBDA: f64 = 1550e-9;
+
+    fn data(e: &GraphEngine, id: &str) -> Value {
+        let Some(Report::Data { value, .. }) = e.report(id) else {
+            panic!("no report at {id}")
+        };
+        (**value).clone()
+    }
+
+    /// Signal chain s→d→e (1550 nm, `dbm`)→pig (1 m SMF) named with `tag`.
+    fn signal(g: &mut GraphConfig, tag: &str, dbm: f64) -> String {
+        g.node(&format!("s{tag}"), "prbs13q", json!({}))
+            .node(&format!("d{tag}"), "driver", json!({}))
+            .node(
+                &format!("e{tag}"),
+                "eml",
+                json!({ "rin_enabled": false, "p_avg_dbm": dbm, "eml": { "wavelength": LAMBDA } }),
+            )
+            .node(
+                &format!("pig{tag}"),
+                "smf",
+                json!({ "length": 1.0, "attenuation_db_per_km": 0.0 }),
+            )
+            .wire(&format!("s{tag}.out"), &format!("d{tag}.in"))
+            .wire(&format!("d{tag}.out"), &format!("e{tag}.in"))
+            .wire(&format!("e{tag}.out"), &format!("pig{tag}.in"));
+        format!("pig{tag}.out")
+    }
+
+    fn base() -> GraphConfig {
+        let mut g = GraphConfig::default();
+        g.settings.sps = 8;
+        g
+    }
+
+    fn edfa(dbm: f64, amp: Value) -> Value {
+        let mut g = base();
+        let sig = signal(&mut g, "", dbm);
+        g.node("amp", "edfa", amp).wire(&sig, "amp.in");
+        let mut e = GraphEngine::new(g);
+        e.run().unwrap();
+        data(&e, "amp")
+    }
+
+    /// Doped fiber with a forward pump (`fwd`: (power, wavelength)) on its `pump_fwd` port, or
+    /// through a combiner into `in` (`combiner`), and/or a backward pump.
+    fn parts_with(
+        dbm: f64,
+        fwd: Option<(f64, f64)>,
+        bwd: Option<(f64, f64)>,
+        combiner: bool,
+    ) -> (Value, GraphEngine) {
+        let mut g = base();
+        let sig = signal(&mut g, "", dbm);
+        g.node(
+            "edf",
+            "erbium_fiber",
+            json!({ "backward_pump": bwd.is_some(), "forward_pump": !combiner }),
+        )
+        .node(
+            "pin",
+            "pin",
+            json!({ "responsivity": 1.0, "responsivity_wavelength": LAMBDA }),
+        )
+        .wire("edf.out", "pin.in");
+        let port = if combiner {
+            g.node("cmb", "combiner", json!({}))
+                .wire(&sig, "cmb.in0")
+                .wire("cmb.out", "edf.in");
+            "cmb.in1"
+        } else {
+            g.wire(&sig, "edf.in");
+            "edf.pump_fwd"
+        };
+        let (p, l) = fwd.unwrap_or((0.0, 980e-9));
+        g.node("pf", "pump_laser", json!({ "power": p, "wavelength": l }))
+            .wire("pf.out", port);
+        if let Some((p, l)) = bwd {
+            g.node("pb", "pump_laser", json!({ "power": p, "wavelength": l }))
+                .wire("pb.out", "edf.pump_bwd");
+        }
+        let mut e = GraphEngine::new(g);
+        e.run().unwrap();
+        (data(&e, "edf"), e)
+    }
+
+    fn parts(dbm: f64, fwd: Option<(f64, f64)>, bwd: Option<(f64, f64)>) -> (Value, GraphEngine) {
+        parts_with(dbm, fwd, bwd, false)
+    }
+
+    fn ch(r: &Value, k: &str) -> f64 {
+        r["channels"][0][k].as_f64().unwrap()
+    }
+
+    /// E6 `pump_laser` → combiner → `erbium_fiber` equals `edfa` with the same pump (no
+    /// insertion loss): gain, NF, ASE; the remaining pump leaves at the output and the
+    /// photodiode warns about it.
+    #[test]
+    fn e6_parts_equal_edfa() {
+        for dbm in [-20.0, 3.0] {
+            let a = edfa(dbm, json!({ "insertion_loss_db": 0.0 }));
+            // Through the forward pump port, and through a combiner into `in`: the same.
+            let (c, _) = parts_with(dbm, Some((0.1, 980e-9)), None, true);
+            let (b, e) = parts(dbm, Some((0.1, 980e-9)), None);
+            assert!((ch(&b, "gain_db") - ch(&c, "gain_db")).abs() < 1e-12);
+            for k in ["gain_db", "nf_db", "output_power"] {
+                assert!(
+                    (ch(&a, k) - ch(&b, k)).abs() < 1e-9 * ch(&a, k).abs().max(1.0),
+                    "{dbm} dBm {k}: {} vs {}",
+                    ch(&a, k),
+                    ch(&b, k)
+                );
+            }
+            let rem = b["pump_remaining"].as_f64().unwrap();
+            assert!((rem - a["pump_remaining"].as_f64().unwrap()).abs() < 1e-12 && rem > 1e-3);
+            assert!(
+                e.warnings().iter().any(|w| w.1.contains("pump light")),
+                "{:?}",
+                e.warnings()
+            );
+        }
+    }
+
+    /// E7 forward vs backward pumping (same 100 mW): small-signal gains close, forward has the
+    /// lower noise figure, backward the higher saturated output power (the textbook trends);
+    /// bidirectional lies between in NF.
+    #[test]
+    fn e7_forward_backward() {
+        let p = 0.1;
+        let (fs, _) = parts(-30.0, Some((p, 980e-9)), None);
+        let (bs, _) = parts(-30.0, None, Some((p, 980e-9)));
+        let (ds, _) = parts(-30.0, Some((p / 2.0, 980e-9)), Some((p / 2.0, 980e-9)));
+        assert!(
+            (ch(&fs, "gain_db") - ch(&bs, "gain_db")).abs() < 1.5,
+            "{} vs {}",
+            ch(&fs, "gain_db"),
+            ch(&bs, "gain_db")
+        );
+        assert!(
+            ch(&fs, "nf_db") < ch(&bs, "nf_db"),
+            "NF fwd {} bwd {}",
+            ch(&fs, "nf_db"),
+            ch(&bs, "nf_db")
+        );
+        assert!(ch(&ds, "nf_db") > ch(&fs, "nf_db") && ch(&ds, "nf_db") < ch(&bs, "nf_db"));
+        let (fh, _) = parts(5.0, Some((p, 980e-9)), None);
+        let (bh, _) = parts(5.0, None, Some((p, 980e-9)));
+        assert!(
+            ch(&bh, "output_power") > ch(&fh, "output_power"),
+            "{} vs {}",
+            ch(&bh, "output_power"),
+            ch(&fh, "output_power")
+        );
+        assert!(bs["pump_backward_remaining"].as_f64().unwrap() > 0.0);
+    }
+
+    /// E8 shared pump: one 200 mW pump split 1:2 over two doped fibers gives each the gain of
+    /// an `edfa` with 100 mW. E9 remote pump: a 1480 nm pump through 20 km of SMF arrives
+    /// attenuated by exactly the span loss: the same as an `edfa` with that pump power.
+    #[test]
+    fn e8_e9_shared_and_remote_pump() {
+        let mut g = base();
+        g.node("pump", "pump_laser", json!({ "power": 0.2 }))
+            .node("spl", "splitter", json!({}));
+        g.wire("pump.out", "spl.in");
+        for k in 0..2 {
+            let sig = signal(&mut g, &k.to_string(), -20.0);
+            g.node(&format!("c{k}"), "combiner", json!({}))
+                .node(
+                    &format!("edf{k}"),
+                    "erbium_fiber",
+                    json!({ "forward_pump": false }),
+                )
+                .wire(&sig, &format!("c{k}.in0"))
+                .wire(&format!("spl.out{k}"), &format!("c{k}.in1"))
+                .wire(&format!("c{k}.out"), &format!("edf{k}.in"));
+        }
+        let mut e = GraphEngine::new(g);
+        e.run().unwrap();
+        let a = edfa(
+            -20.0,
+            json!({ "insertion_loss_db": 0.0, "pump_power": 0.1 }),
+        );
+        for k in 0..2 {
+            let b = data(&e, &format!("edf{k}"));
+            assert!(
+                (ch(&a, "gain_db") - ch(&b, "gain_db")).abs() < 1e-9,
+                "shared pump {k}"
+            );
+        }
+        // Remote pump.
+        let mut g = base();
+        let sig = signal(&mut g, "", -20.0);
+        g.node(
+            "pump",
+            "pump_laser",
+            json!({ "power": 0.3, "wavelength": 1480e-9 }),
+        )
+        .node(
+            "span",
+            "smf",
+            json!({ "length": 20000.0, "attenuation_db_per_km": 0.25 }),
+        )
+        .node("c", "combiner", json!({}))
+        .node("edf", "erbium_fiber", json!({ "forward_pump": false }))
+        .wire("pump.out", "span.in")
+        .wire("span.out", "c.in1")
+        .wire(&sig, "c.in0")
+        .wire("c.out", "edf.in");
+        let mut e = GraphEngine::new(g);
+        e.run().unwrap();
+        let b = data(&e, "edf");
+        let arrived = 0.3 * 10f64.powf(-0.5);
+        let a = edfa(
+            -20.0,
+            json!({ "insertion_loss_db": 0.0, "pump_power": arrived, "pump_wavelength": 1480e-9 }),
+        );
+        assert!((b["pump_power"].as_f64().unwrap() - arrived).abs() < 1e-12);
+        assert!(
+            (ch(&a, "gain_db") - ch(&b, "gain_db")).abs() < 1e-9,
+            "{} vs {}",
+            ch(&a, "gain_db"),
+            ch(&b, "gain_db")
         );
     }
 }

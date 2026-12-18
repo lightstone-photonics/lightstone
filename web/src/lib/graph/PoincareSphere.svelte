@@ -365,6 +365,7 @@
   }
   const f3 = (v) => (v === undefined || v === null ? '—' : (Math.abs(v) < 5e-4 ? 0 : v).toFixed(3));
   const dbm = (w) => (w > 0 ? `${(10 * Math.log10(w / 1e-3)).toFixed(2)} dBm` : '—');
+  const hasDgd = $derived((report?.contributions ?? []).some((c) => typeof c.dgd === 'number'));
   const desc = $derived(report
     ? `${label}: DOP ${f3(report.dop)}, average s = (${(report.stokes ?? []).map(f3).join(', ')}); ${(report.contributions ?? []).length} source(s)`
     : `${label}: no result yet`);
@@ -447,12 +448,12 @@
           <div class="box"><span class="k">s₃</span>{f3(report?.stokes?.[2])}</div>
         </div>
         <table class="results">
-          <thead><tr><th>Source</th><th>Power</th><th>s₁</th><th>s₂</th><th>s₃</th><th>DOP</th></tr></thead>
+          <thead><tr><th>Source</th><th>Power</th><th>s₁</th><th>s₂</th><th>s₃</th><th>DOP</th>{#if hasDgd}<th>DGD</th>{/if}</tr></thead>
           <tbody>
             {#each report?.contributions ?? [] as c, i}
-              <tr><td><span class="sw" style="border-color: {COLORS[i % COLORS.length]}"></span>{c.source}</td><td class="num">{dbm(c.average_power)}</td>{#each c.stokes as v}<td class="num">{f3(v)}</td>{/each}<td class="num">{f3(c.dop)}</td></tr>
+              <tr><td><span class="sw" style="border-color: {COLORS[i % COLORS.length]}"></span>{c.source}</td><td class="num">{dbm(c.average_power)}</td>{#each c.stokes as v}<td class="num">{f3(v)}</td>{/each}<td class="num">{f3(c.dop)}</td>{#if hasDgd}<td class="num dgd">{c.dgd === null || c.dgd === undefined ? '—' : `${(c.dgd * 1e12).toFixed(2)} ps`}</td>{/if}</tr>
             {/each}
-            <tr class="tot"><td>× all light</td><td class="num">{dbm(report?.average_power)}</td>{#each report?.stokes ?? [] as v}<td class="num">{f3(v)}</td>{/each}<td class="num">{f3(report?.dop)}</td></tr>
+            <tr class="tot"><td>× all light</td><td class="num">{dbm(report?.average_power)}</td>{#each report?.stokes ?? [] as v}<td class="num">{f3(v)}</td>{/each}<td class="num">{f3(report?.dop)}</td>{#if hasDgd}<td></td>{/if}</tr>
           </tbody>
         </table>
         {#if full}<PolarPanels {report} colors={COLORS} />{/if}

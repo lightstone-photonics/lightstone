@@ -38,6 +38,7 @@ The references are analytic results, an independent NumPy implementation (`refer
 | V24 | Polarization | Polarizer, waveplate, paddle polarization controller, PBS/PBC, fiber rotation, Poincaré analyzer; polarization multiplexing with two lasers | Malus' law, Jones calculus (signal-spec 8.6 P1–P4), crosstalk sin²φ | < 10⁻⁹ (crosstalk sample by sample < 10⁻¹²) |
 | V25 | Mode-group multiplexing | Few-mode fiber, mode-group multiplexer and demultiplexer, distributed coupling between groups | Closed forms; exact coupled-power equations | < 10⁻¹² (lumped), < 10⁻⁸ (box transfer), O((κL)²) (first order) |
 | V26 | Optical amplifier | Erbium-doped fiber amplifier, single- and few-mode: gain, saturation, ASE, noise figure, overlap integrals per mode group, beat noise | Closed forms (unpumped, fully inverted, saturated two-level solution, quantum-limit NF) | 0.01–0.05 dB; beat noise 10⁻⁶ |
+| V27 | Polarization-mode dispersion | Random-section PMD of single-mode fiber: first order at the power/stokes levels, exact at the field level; DGD statistics | Exact two-path response (one section); Maxwell statistics; field model vs first order | < 10⁻⁸; 3 %; 2 × 10⁻³ |
 | V18 | Fiber | OM3/OM4 effective bandwidth 844–918 nm (presets, modes at each λ, same dispersion term) | IEEE 802.3cm table (TIA worst-case EMB + 10G-model dispersion) | 850 nm within 1 %; gap pinned: OM4 +20…28 %, OM3 +6…12 % at 918 nm (documented, not a pass criterion) |
 | S1/S2 | Analysis | Electrical / optical spectrum analyzer | Parseval (signal variance, mean σ²), Bessel–Thomson −3 dB point; OSA total power and line shape | 10⁻⁹ / 10⁻³ |
 | S3 | Analysis | Electrical analyzer transfer function CH2/CH1 across the receive filter (TIA output → Bessel–Thomson output) | Analytic 4th-order Bessel–Thomson H(f): gain, group delay, −3 dB frequency, delay | gain < 0.02 dB; group delay < 0.01 ps (≤ f_3dB), < 0.15 ps (≤ 1.2 baud); f_3dB < 0.5 % |
@@ -249,11 +250,24 @@ The few-mode fiber (graded-index, a = 18 µm, α = 1.90) and the device values a
 - **E3**, saturation: against the closed-form two-level solution for confined doping (Saleh et al. 1990), from −20 to +6 dBm input, within 0.01 dB.
 - **E4**, few-mode overlap integrals: the absorption of mode groups 1–3 of the few-mode fiber for whole-core and ring doping equals exp(−σ_a Γ_g n_t L) with Γ_g the group's power in the doped region (within 0.03 dB).
 - **E5**, beat noise: the receiver's σ² equals Z²(fs/2)(4R²S·P̄ + 4R²S²B_o) to 10⁻⁶; the ASE power reaches the detector.
+- **E6–E9**, pump laser and doped fiber as separate components (`edfa_parts`): they equal `edfa` with the same pump (< 10⁻⁹). Backward pumping has the same small-signal gain (26.35 dB) and a higher noise figure (3.52 vs 3.36 dB at −30 dBm, 5.24 vs 3.84 dB at +5 dBm) than forward pumping, and slightly more saturated output (48.31 vs 48.26 mW). A pump shared 1:2 gives each fiber the gain of half the pump. A remote 1480 nm pump through 20 km arrives with exactly the span loss.
 - **Link** (`links/fm-edfa-mgdm.json`): with 15 dB extra loss the three mode-group channels fail without the amplifier (SER ≈ 7 × 10⁻²). With a cladding-pumped few-mode EDFA all groups gain 15.1–15.6 dB (NF 5.5 dB), SER 3–6 × 10⁻⁶. With a 0.3 W LP01 core pump the gains spread over 28 dB and groups 2 and 3 fail.
 
 Not compared with a measured amplifier: the cross sections are a typical shape, the fiber an illustrative design. Candidates for a comparison: published single-mode EDFA gain and NF curves, and few-mode EDFA DMG measurements (e.g. Ip 2012).
 
-## 11. Results by test
+## 11. V27: polarization-mode dispersion
+
+**Model** (`docs/model/smf.md`, "Polarization-mode dispersion"). A fiber with PMD is a chain of randomly oriented birefringent sections with a frequency-dependent Jones matrix J(ω); the mean DGD is D_PMD·√L. At the `field` level the EML's envelope is propagated through J(ω) and any polarization optics after it and detected exactly. At the `power` and `stokes` levels first-order PMD: the light splits over the two principal states with their delays (generalized to polarization optics after the fiber). The Poincaré analyzer reports the DGD and the principal state.
+
+**Tests** (`graph_tests.rs`, `pmd`; `tests/python/test_v27_pmd.py`):
+- **Q1**, one section (first-order PMD exact): DGD as set (< 10⁻⁶ of a sample); detected power γ·P(t − Δτ/2) + (1 − γ)·P(t + Δτ/2) sample by sample (< 10⁻⁸ of the peak) at the `stokes` and the `field` level, γ from the analyzer's principal state.
+- **Q2**, statistics: 2000 fibers of 100 sections, 80 km at 0.5 ps/√km: mean DGD within 3 % of D_PMD·√L, ⟨Δτ²⟩/⟨Δτ⟩² = 3π/8 (Maxwell) within 3 %; J(ω) unitary.
+- **Q3**, higher order: 50 sections, mean DGD ≈ 1 ps over 10 km (zero chromatic dispersion): the exact field model and the first-order terms agree within 2 × 10⁻³ of the peak power; mean power conserved; a PBS after the fiber passes ½(1 + s₁) of the light; `power` and `stokes` levels identical.
+- **Link** (Python): 10 km, 53.125 GBd PAM-4 at 1310 nm with a 5-tap FFE: one fiber realization with DGD 4.0 / 11.9 / 19.9 ps (0.21 / 0.63 / 1.06 UI) gives SER 0 / 3.6 × 10⁻²² / 9.6 × 10⁻¹⁵ (the FFE removes much of the two-path ISI); with one section the SER depends on the launch polarization by more than a factor 10.
+
+Not compared with a measured fiber. The section model and its Maxwell statistics are standard (Gordon & Kogelnik 2000); time drift of PMD is not modeled.
+
+## 12. Results by test
 
 | ID | Where | Result |
 |---|---|---|
@@ -276,12 +290,13 @@ Not compared with a measured amplifier: the cross sections are a typical shape, 
 | V23 | `graph_tests.rs` (`single_mode`), `tests/python/test_v23_field.py` | Pass. Field model equals a NumPy implementation (< 10⁻¹²); small-signal limit reached; small-signal TDECQ error ≤ 0.01 dB at 2 km, up to 3.8 dB with strong chirp at 20 km (Section 7) |
 | V24 | `graph_tests.rs` (`polarization`), `tests/python/test_v24_polarization.py` | Pass. Malus' law, waveplate rotations, paddle controller (bend retardance, any-to-any state), DOP of orthogonal sources, unitary fiber rotation; polmux crosstalk sin²φ exact (Section 8) |
 | V25 | `graph_tests.rs` (`sdm`), `tests/python/test_v25_mgdm.py` | Pass. Lumped and distributed crosstalk exact; first order within 1.5·(κL)² of the exact coupled-power solution; power conserved (Section 9) |
-| V26 | `graph_tests.rs` (`edfa`), `tests/python/test_v26_edfa.py` | Pass. Gain unpumped, fully inverted and saturated within 0.01–0.05 dB of the closed forms; NF at the quantum limit; few-mode overlap integrals; beat noise exact (Section 10) |
+| V26 | `graph_tests.rs` (`edfa`, `edfa_parts`), `tests/python/test_v26_edfa.py` | Pass. Gain unpumped, fully inverted and saturated within 0.01–0.05 dB of the closed forms; NF at the quantum limit; few-mode overlap integrals; beat noise exact (Section 10) |
+| V27 | `graph_tests.rs` (`pmd`), `tests/python/test_v27_pmd.py` | Pass. One section exact; mean DGD and Maxwell ratio within 3 %; field and first order within 2 × 10⁻³ at ⟨Δτ⟩ ≈ 1 ps (Section 11) |
 | V15 | `tests/python` | Pass, with the tolerances in Section 1. The original 10⁻⁹ target was not reachable: finite-difference derivatives of n_eff(λ) amplify the ~10⁻¹³ eigenvalue differences between the two solvers |
 
 ---
 
-## 12. Known limitations
+## 13. Known limitations
 
 - TDECQ uses MMSE taps and symbol-aware histograms; V19 sizes the deviations against an independent implementation of the IEEE method (0.02–0.09 dB conservative). Not compared with a commercial scope or measured TDECQ.
 - α is a calibrated parameter, not a measured profile. Profile dispersion is modeled since v0.12 (germania-doped core).
@@ -297,6 +312,6 @@ Not compared with a measured amplifier: the cross sections are a typical shape, 
 
 ---
 
-## 13. Browser performance
+## 14. Browser performance
 
 Measured in headless Chromium in a development VM (software rendering), not on a laptop: a fiber-length change ≈ 95–100 ms engine time (≈ 125 ms until painted), a connector-offset change ≈ 150 ms (includes re-coupling); TDECQ runs only on slider release (≈ 70 ms).

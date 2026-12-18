@@ -45,9 +45,11 @@ export function nodeSizes(g) {
 export function convertToCustomFiber(g, id, preset) {
   const n = g.nodes.find((x) => x.id === id);
   const before = { kind: n.kind, params: JSON.parse(JSON.stringify(n.params ?? {})) };
-  const { type, ...own } = n.params ?? {}; // eslint-disable-line no-unused-vars
+  const { type, crosstalk_db_per_km: xt, ...own } = n.params ?? {}; // eslint-disable-line no-unused-vars
   n.kind = 'custom_fiber';
   n.params = { ...JSON.parse(JSON.stringify(preset)), ...own };
+  // The preset's mode-group coupling is `mode_coupling` in the full fiber parameters.
+  if (xt !== undefined && xt !== null) n.params.mode_coupling = { crosstalk_db_per_km: xt };
   return before;
 }
 

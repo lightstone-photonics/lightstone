@@ -430,12 +430,23 @@ impl Component for PoincareAnalyzer {
                 *x += avg * norm[q];
             }
             let dop = (norm[1] * norm[1] + norm[2] * norm[2] + norm[3] * norm[3]).sqrt();
+            // PMD up to here: DGD and the slow output principal state (`eq:pmd-first-order`).
+            let (dgd, psp) = match &c.pmd {
+                Some(p) => {
+                    let (d, s) =
+                        crate::pmd::dgd_and_psp(|w| c.pol_transfer(w).unwrap(), p.total_tau());
+                    (Some(d), Some(s))
+                }
+                None => (None, None),
+            };
             contribs.push(serde_json::json!({
                 "source": c.source.node,
                 "average_power": avg,
                 "stokes": [norm[1], norm[2], norm[3]],
                 "dop": dop,
                 "guided": matches!(c.prop, Propagation::Guided { .. }),
+                "dgd": dgd,
+                "psp": psp,
             }));
         }
         let unit = |v: &[f64; 4]| -> [f64; 3] {

@@ -92,5 +92,13 @@ test('bench scene: one pickable group per node; a ray from above picks the part 
   b.select('fe');
   assert.ok(b.scene.children.some((o) => o.type === 'Box3Helper'));
   assert.ok(b.bounds.max.x > b.bounds.min.x);
+  // Size guard (detailed models, cables included): stays light enough for laptops and phones.
+  let tri = 0, meshes = 0;
+  b.scene.traverse((o) => {
+    if (!o.isMesh) return;
+    meshes++;
+    tri += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3;
+  });
+  assert.ok(tri < 250000 && meshes < 2000, `${Math.round(tri)} triangles in ${meshes} meshes`);
   b.dispose();
 });

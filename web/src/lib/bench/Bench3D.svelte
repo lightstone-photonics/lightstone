@@ -50,7 +50,7 @@
     built = key;
     bench?.dispose();
     bench = T.createBench($state.snapshot(graph), {
-      ports, portValues, reports, eyes, displayOf, labelOf, showLight, showLabels, selected,
+      ports, portValues, reports, eyes, displayOf, labelOf, showLight, showLabels, selected, renderer, settings: graph?.settings,
     });
     info = { parts: bench.layout.parts.length, cables: bench.layout.cables.length };
     list = partsList(bench.layout);
@@ -107,6 +107,7 @@
   function loop() {
     raf = requestAnimationFrame(loop);
     controls.update();
+    bench.scaleLabels(camera);
     renderer.render(bench.scene, camera);
     if (!ready) {
       ready = true;
@@ -184,6 +185,7 @@
         renderer.shadowMap.enabled = true;
         renderer.shadowMap.type = THREE.PCFSoftShadowMap;
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.05;
         renderer.outputColorSpace = THREE.SRGBColorSpace;
         camera = new THREE.PerspectiveCamera(40, 1, 0.01, 60);
         controls = new T.OrbitControls(camera, canvas);

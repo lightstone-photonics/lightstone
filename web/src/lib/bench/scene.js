@@ -2,9 +2,14 @@
 // graph's parts at their places, an instrument shelf behind it, and cables along the paths of
 // `layout.js`. Every part is a group with `userData.nodeId`, so clicks select the node.
 // Loaded on demand (dynamic import), so three.js is only fetched when the bench is opened.
+// The models are typical shapes, not real products; panel lettering names the function and
+// the setting from the graph, no brands.
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { benchLayout, glow, SHELF_Y } from './layout.js';
 import * as S from './screens.js';
+import * as X from './textures.js';
 
 // ---- materials -------------------------------------------------------------------------------
 const std = (color, metalness = 0.2, roughness = 0.6, extra = {}) => new THREE.MeshStandardMaterial({ color, metalness, roughness, ...extra });
@@ -12,23 +17,34 @@ const std = (color, metalness = 0.2, roughness = 0.6, extra = {}) => new THREE.M
 function palette() {
   return {
     black: std(0x1c1e23, 0.35, 0.55),
-    anod: std(0x2a2e36, 0.5, 0.45),
-    alu: std(0xb9bec7, 0.85, 0.32),
-    steel: std(0x8e949e, 0.9, 0.3),
-    gold: std(0xd6a843, 1.0, 0.28),
-    panel: std(0xcfd3d9, 0.25, 0.55),
-    dark: std(0x3a3f48, 0.3, 0.6),
-    body: std(0x5b616b, 0.3, 0.55),
-    pcb: std(0x1d6a3c, 0.1, 0.7),
-    glass: std(0xbfe6ff, 0.0, 0.05, { transparent: true, opacity: 0.35 }),
-    rubber: std(0x111111, 0.0, 0.9),
-    led: std(0x30ff70, 0, 0.4, { emissive: 0x30ff70, emissiveIntensity: 1.2 }),
-    red: std(0xb7312c, 0.2, 0.5),
-    blue: std(0x2b62c8, 0.2, 0.5),
-    green: std(0x2f9e52, 0.2, 0.5),
-    table: std(0x2b2e34, 0.55, 0.5),
-    shelf: std(0x8d939c, 0.7, 0.4),
-    floor: std(0x15171b, 0.0, 0.95),
+    anod: std(0x24272e, 0.6, 0.42),
+    alu: std(0xc3c8d0, 0.9, 0.28),
+    brushed: std(0xa9aeb6, 0.85, 0.38),
+    steel: std(0x8e949e, 0.95, 0.25),
+    darksteel: std(0x3c4048, 0.9, 0.35),
+    gold: std(0xd9ab45, 1.0, 0.24),
+    brass: std(0xc89b3c, 1.0, 0.3),
+    ptfe: std(0xf2f2ee, 0.0, 0.5),
+    panel: std(0xd2d6dc, 0.25, 0.5),
+    key: std(0x9aa1ab, 0.2, 0.5),
+    keydark: std(0x2c3038, 0.2, 0.55),
+    dark: std(0x30343c, 0.35, 0.55),
+    body: std(0x575d67, 0.45, 0.5),
+    bezel: std(0x15171b, 0.3, 0.5),
+    pcb: std(0x1d6a3c, 0.1, 0.65),
+    glass: std(0xcfeeff, 0.0, 0.03, { transparent: true, opacity: 0.32 }),
+    rubber: std(0x0e0f11, 0.0, 0.92),
+    led: std(0x30ff70, 0, 0.4, { emissive: 0x30ff70, emissiveIntensity: 1.5 }),
+    ledAmber: std(0xffb020, 0, 0.4, { emissive: 0xffb020, emissiveIntensity: 1.2 }),
+    ledOff: std(0x24302a, 0, 0.5),
+    red: std(0xb7312c, 0.2, 0.45),
+    blue: std(0x2b62c8, 0.2, 0.45),
+    apc: std(0x2f9e52, 0.2, 0.45),
+    table: std(0x2b2e34, 0.6, 0.45),
+    edge: std(0x121317, 0.1, 0.85),
+    shelf: std(0x8d939c, 0.75, 0.38),
+    floor: std(0x16181c, 0.0, 0.95),
+    jacketY: std(0xf2c81e, 0.05, 0.55),
   };
 }
 
@@ -36,33 +52,59 @@ const JACKET = { singlemode: 0xf2c81e, multimode: 0x2fc2c9, electrical: 0x15161a
 const RADIUS = { optical: 0.0016, electrical: 0.0026, data: 0.002, unknown: 0.002 };
 const GLOW_COLOR = new THREE.Color('#f08a5d');
 
-// ---- primitives (origin at the bottom centre unless noted) -----------------------------------
-function box(w, h, d, mat, x = 0, y = 0, z = 0) {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-  m.position.set(x, y + h / 2, z);
+// ---- primitives (box: origin at the bottom centre; cylinders centred) --------------------------
+function shade(m) {
   m.castShadow = m.receiveShadow = true;
   return m;
 }
-/** Cylinder along y (axis 'y'), x or z, centred at (x, y, z). */
-function cyl(r, len, mat, x = 0, y = 0, z = 0, axis = 'y', seg = 24) {
-  const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, seg), mat);
-  if (axis === 'x') m.rotation.z = Math.PI / 2;
+function box(w, h, d, mat, x = 0, y = 0, z = 0) {
+  const m = shade(new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat));
+  m.position.set(x, y + h / 2, z);
+  return m;
+}
+function rbox(w, h, d, mat, r = 0.004, x = 0, y = 0, z = 0) {
+  const rr = Math.max(0.0002, Math.min(r, w / 2 - 1e-4, h / 2 - 1e-4, d / 2 - 1e-4));
+  const m = shade(new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 3, rr), mat));
+  m.position.set(x, y + h / 2, z);
+  return m;
+}
+/** Cylinder along y (axis 'y'), x or z, centred at (x, y, z); r1 ≠ r0 gives a cone. */
+function cyl(r, len, mat, x = 0, y = 0, z = 0, axis = 'y', seg = 24, r1 = r) {
+  const m = shade(new THREE.Mesh(new THREE.CylinderGeometry(r1, r, len, seg), mat));
+  if (axis === 'x') m.rotation.z = -Math.PI / 2;
   if (axis === 'z') m.rotation.x = Math.PI / 2;
   m.position.set(x, y, z);
-  m.castShadow = m.receiveShadow = true;
   return m;
 }
-
-function texMat(canvas, extra = {}) {
-  if (!canvas) return std(0x0a1410, 0.1, 0.4);
+function texture(canvas, repeat) {
+  if (!canvas) return null;
   const t = new THREE.CanvasTexture(canvas);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
-  return new THREE.MeshStandardMaterial({ map: t, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.85, roughness: 0.35, metalness: 0, ...extra });
+  if (repeat) {
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(...repeat);
+  }
+  return t;
 }
-/** A flat screen (plane) of w × h facing +z, centred at (x, y, z). */
+/** Screen material: self-lit picture. */
+function screenMat(canvas) {
+  const t = texture(canvas);
+  if (!t) return std(0x0a1410, 0.1, 0.4);
+  return new THREE.MeshStandardMaterial({ map: t, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.9, roughness: 0.25, metalness: 0 });
+}
+/** A flat decal (printed text, sticker) of w × h facing +z (rotate for other faces). */
+function decal(canvas, w, h, x, y, z, rot = [0, 0, 0], opts = {}) {
+  const t = texture(canvas);
+  if (!t) return new THREE.Group();
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: t, transparent: !opts.opaque, roughness: 0.6, metalness: 0, depthWrite: !!opts.opaque, polygonOffset: true, polygonOffsetFactor: -2 }));
+  m.position.set(x, y, z);
+  m.rotation.set(...rot);
+  m.receiveShadow = true;
+  return m;
+}
 function screen(canvas, w, h, x, y, z) {
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), texMat(canvas));
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), screenMat(canvas));
   m.position.set(x, y, z);
   return m;
 }
@@ -72,322 +114,645 @@ function canvasFor(w, h, draw) {
   return c;
 }
 
+// ---- small hardware (shared geometries per bench) ----------------------------------------------
+function hardware(M) {
+  const G = {
+    screwHead: new THREE.CylinderGeometry(0.0045, 0.0045, 0.004, 16),
+    screwHex: new THREE.CylinderGeometry(0.0021, 0.0021, 0.0012, 6),
+    key: new RoundedBoxGeometry(0.011, 0.0065, 0.004, 2, 0.0012),
+    softkey: new RoundedBoxGeometry(0.012, 0.0055, 0.004, 2, 0.001),
+    ridge: new THREE.BoxGeometry(0.0015, 0.0018, 1),
+    slot: new THREE.BoxGeometry(0.003, 1, 0.0006),
+    hex6: new THREE.CylinderGeometry(0.0045, 0.0045, 0.004, 6),
+    pin: new THREE.CylinderGeometry(0.00035, 0.00035, 0.007, 6),
+    fin: new THREE.BoxGeometry(1, 1, 0.0016),
+  };
+  /** Socket-head cap screw standing at (x, y, z) on a surface. */
+  const screw = (x, y, z) => {
+    const g = new THREE.Group();
+    const h = shade(new THREE.Mesh(G.screwHead, M.darksteel));
+    h.position.y = 0.002;
+    const s = new THREE.Mesh(G.screwHex, M.black);
+    s.position.y = 0.0036;
+    g.add(h, s);
+    g.position.set(x, y, z);
+    return g;
+  };
+  /** Rotary knob facing +z with grip ridges and an indicator. */
+  const knob = (r, depth, x, y, z) => {
+    const g = new THREE.Group();
+    g.add(cyl(r, depth, M.black, 0, 0, depth / 2, 'z', 32));
+    g.add(cyl(r * 0.78, 0.0015, M.brushed, 0, 0, depth + 0.0007, 'z', 32));
+    const n = 18;
+    for (let i = 0; i < n; i++) {
+      const m = shade(new THREE.Mesh(G.ridge, M.black));
+      const a = (i / n) * 2 * Math.PI;
+      m.scale.set(1, 1, depth * 0.95);
+      m.rotation.z = a;
+      m.position.set(Math.cos(a) * r, Math.sin(a) * r, depth / 2);
+      g.add(m);
+    }
+    g.add(box(0.0012, r * 0.6, 0.0006, M.panel, 0, r * 0.15, depth + 0.0016));
+    g.position.set(x, y, z);
+    return g;
+  };
+  return { G, screw, knob };
+}
+
 // ---- connectors -------------------------------------------------------------------------------
-/** A connector at a part's port: FC/APC bulkhead (optical), SMA jack (electrical), USB (data). */
-function jack(M, domain, p, dir) {
+/** A jack on a part: FC/APC bulkhead adapter (optical), SMA (electrical), USB-style (data). */
+function jack(M, H, domain, p, dir, edgeLaunch = false) {
   const g = new THREE.Group();
-  const axis = dir[0] !== 0 ? 'x' : 'z';
-  const s = dir[0] + dir[2];
+  // Built along +z, then turned to `dir`.
   if (domain === 'optical') {
-    g.add(cyl(0.006, 0.01, M.alu, 0, 0, 0, axis));
-    g.add(cyl(0.0035, 0.01, M.green, axis === 'x' ? s * 0.008 : 0, 0, axis === 'z' ? s * 0.008 : 0, axis));
+    g.add(box(0.013, 0.013, 0.0022, M.alu, 0, -0.0065, 0));
+    g.add(cyl(0.0042, 0.011, M.alu, 0, 0, 0.0055, 'z', 20));
+    g.add(cyl(0.0032, 0.004, M.apc, 0, 0, 0.0115, 'z', 16));
   } else if (domain === 'electrical') {
-    g.add(cyl(0.0042, 0.009, M.gold, 0, 0, 0, axis, 6));
+    if (edgeLaunch) g.add(box(0.008, 0.0016, 0.007, M.gold, 0, -0.0035, -0.002));
+    const nut = shade(new THREE.Mesh(H.G.hex6, M.gold));
+    nut.rotation.x = Math.PI / 2;
+    nut.position.z = 0.002;
+    g.add(nut);
+    g.add(cyl(0.0032, 0.008, M.gold, 0, 0, 0.007, 'z', 20));
+    g.add(cyl(0.0012, 0.0082, M.ptfe, 0, 0, 0.0072, 'z', 12));
   } else {
-    g.add(box(axis === 'x' ? 0.008 : 0.012, 0.006, axis === 'x' ? 0.012 : 0.008, M.steel, 0, -0.003, 0));
+    g.add(box(0.012, 0.0045, 0.008, M.steel, 0, -0.00225, 0.004));
   }
   g.position.set(...p);
+  g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(...dir));
+  return g;
+}
+
+// ---- building blocks ----------------------------------------------------------------------------
+const nm = (v) => `${(v * 1e9).toFixed(2)} nm`;
+const dbmOf = (w) => (w > 0 ? `${(10 * Math.log10(w / 1e-3)).toFixed(1)} dBm` : '—');
+
+/**
+ * A bench-top instrument facing +z: rounded body, recessed screen with softkeys, keypad and a
+ * rotary knob, power switch, printed name, side vents, handles and tilt feet.
+ * opts: { name, sub, body, screenFrac, keypad }.
+ */
+function instrument(M, H, w, h, d, drawScreen, opts = {}) {
+  const g = new THREE.Group();
+  const body = opts.body ?? M.body;
+  g.add(rbox(w, h, d, body, 0.008));
+  // Front frame and panel.
+  const f = d / 2;
+  g.add(rbox(w + 0.006, h + 0.006, 0.012, M.bezel, 0.004, 0, -0.003, f - 0.004));
+  g.add(box(w * 0.97, h * 0.93, 0.002, M.dark, 0, h * 0.035 - 0.003, f + 0.002));
+  const sw = w * (opts.screenFrac ?? 0.6), sh = h * 0.58;
+  const sx = -w / 2 + w * 0.05 + sw / 2, sy = h * 0.48;
+  // Recessed screen: bezel frame around it.
+  const fr = 0.006;
+  g.add(box(sw + 2 * fr, fr, 0.004, M.bezel, sx, sy + sh / 2, f + 0.003));
+  g.add(box(sw + 2 * fr, fr, 0.004, M.bezel, sx, sy - sh / 2 - fr, f + 0.003));
+  g.add(box(fr, sh, 0.004, M.bezel, sx - sw / 2 - fr / 2, sy - sh / 2, f + 0.003));
+  g.add(box(fr, sh, 0.004, M.bezel, sx + sw / 2 + fr / 2, sy - sh / 2, f + 0.003));
+  const c = canvasFor(640, Math.round((640 * sh) / sw), drawScreen);
+  g.add(screen(c, sw, sh, sx, sy, f + 0.0032));
+  // Softkeys: a column right of the screen and a row below it.
+  for (let i = 0; i < 6; i++) {
+    const k = shade(new THREE.Mesh(H.G.softkey, M.keydark));
+    k.position.set(sx + sw / 2 + fr + 0.011, sy + sh / 2 - 0.008 - (i * (sh - 0.01)) / 5.5, f + 0.005);
+    g.add(k);
+  }
+  for (let i = 0; i < 6; i++) {
+    const k = shade(new THREE.Mesh(H.G.softkey, M.keydark));
+    k.position.set(sx - sw / 2 + 0.012 + (i * (sw - 0.024)) / 5, sy - sh / 2 - fr - 0.008, f + 0.005);
+    g.add(k);
+  }
+  // Keypad and knob on the right panel.
+  const px0 = sx + sw / 2 + fr + 0.028, px1 = w / 2 - 0.016;
+  if (px1 - px0 > 0.03) {
+    const cols = 3, rows = opts.keypad ?? 4;
+    for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {
+      const k = shade(new THREE.Mesh(H.G.key, j === 0 ? M.key : M.panel));
+      k.position.set(px0 + ((px1 - px0) * (i + 0.5)) / cols, h * 0.82 - j * 0.014, f + 0.005);
+      g.add(k);
+    }
+    g.add(H.knob(Math.min(0.016, (px1 - px0) * 0.3), 0.012, (px0 + px1) / 2, h * 0.82 - rows * 0.014 - 0.024, f + 0.003));
+  }
+  // Power switch and LED, bottom left.
+  g.add(rbox(0.014, 0.01, 0.006, M.keydark, 0.002, -w / 2 + 0.02, 0.012, f + 0.001));
+  g.add(cyl(0.0022, 0.002, M.led, -w / 2 + 0.036, 0.019, f + 0.004, 'z', 12));
+  // Printed name, top left, and the setting.
+  // Between the screen's top bezel and the top of the panel.
+  const name = X.printed([{ text: opts.name ?? '', bold: true }, ...(opts.sub ? [{ text: opts.sub, bold: false, color: '#b8c0cc' }] : [])], { w: 512, h: 96, fg: '#eef1f5' });
+  const top = sy + sh / 2 + fr, room = h * 0.955 - top;
+  const nw = Math.min(w * 0.55, 0.22, (room * 0.9 * 512) / 96);
+  g.add(decal(name, nw, nw * (96 / 512), -w / 2 + w * 0.05 + nw / 2, top + room / 2, f + 0.0032));
+  // Side vents.
+  const vt = texture(X.vents(12, 4));
+  if (vt) {
+    for (const s of [-1, 1]) {
+      const v = new THREE.Mesh(new THREE.PlaneGeometry(d * 0.6, h * 0.35), new THREE.MeshStandardMaterial({ map: vt, transparent: true, roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -2 }));
+      v.position.set(s * (w / 2 + 0.0005), h * 0.55, -d * 0.1);
+      v.rotation.y = s * Math.PI / 2;
+      g.add(v);
+    }
+  }
+  // Handles with brackets on both sides, near the front.
+  for (const s of [-1, 1]) {
+    const pts = [[0, h * 0.28, 0], [s * 0.018, h * 0.36, 0], [s * 0.022, h * 0.5, 0], [s * 0.018, h * 0.64, 0], [0, h * 0.72, 0]].map((q) => new THREE.Vector3(...q));
+    const tube = shade(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 16, 0.004, 8), M.dark));
+    tube.position.set(s * (w / 2 + 0.002), 0, f - 0.03);
+    g.add(tube);
+    for (const yy of [h * 0.28, h * 0.72]) g.add(box(0.006, 0.014, 0.014, M.anod, s * (w / 2 + 0.002), yy - 0.007, f - 0.03));
+  }
+  // Feet: rubber pads at the back, tilt feet at the front.
+  for (const sx2 of [-1, 1]) {
+    g.add(box(0.03, 0.007, 0.03, M.rubber, sx2 * (w / 2 - 0.03), -0.007, -d / 2 + 0.03));
+    const foot = box(0.026, 0.006, 0.03, M.rubber, 0, 0, 0);
+    foot.position.set(sx2 * (w / 2 - 0.03), -0.009, d / 2 - 0.025);
+    foot.rotation.x = 0.35;
+    g.add(foot);
+  }
+  return g;
+}
+
+/** Fiber spool lying flat: flanges with spokes, wound fiber, hub, printed label on the winding. */
+function spool(M, H, color, r, h, lines) {
+  const g = new THREE.Group();
+  const tex = texture(X.winding(`#${new THREE.Color(color).getHexString()}`), [6, Math.max(1, h / 0.01)]);
+  const wind = tex ? new THREE.MeshStandardMaterial({ map: tex, roughness: 0.5, metalness: 0.05 }) : std(color, 0.05, 0.55);
+  g.add(cyl(r * 0.9, h - 0.007, wind, 0, h / 2, 0, 'y', 48));
+  for (const y of [0.0018, h - 0.0018]) {
+    const ring = shade(new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.0035, 48, 1, true), M.alu));
+    ring.position.y = y;
+    g.add(ring);
+    const flange = shade(new THREE.Mesh(new THREE.RingGeometry(r * 0.62, r, 48), new THREE.MeshStandardMaterial({ color: 0xc3c8d0, metalness: 0.9, roughness: 0.3, side: THREE.DoubleSide })));
+    flange.rotation.x = -Math.PI / 2;
+    flange.position.y = y + 0.00175;
+    g.add(flange);
+    const f2 = flange.clone();
+    f2.position.y = y - 0.00175;
+    g.add(f2);
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * 2 * Math.PI;
+      const sp = box(r * 0.3, 0.0035, r * 0.12, M.alu, 0, 0, 0);
+      sp.position.set(Math.cos(a) * r * 0.47, y - 0.00175, Math.sin(a) * r * 0.47);
+      sp.rotation.y = -a;
+      g.add(sp);
+    }
+  }
+  g.add(cyl(r * 0.34, h + 0.003, M.anod, 0, h / 2, 0, 'y', 32));
+  g.add(cyl(r * 0.12, h + 0.004, M.black, 0, h / 2, 0, 'y', 24));
+  // Label sticker on the winding, facing the viewer.
+  const lab = X.printed(lines, { w: 512, h: 160, bg: '#f4f5f2', fg: '#15171b', border: '#c8cbd0' });
+  g.add(decal(lab, r * 0.9, r * 0.9 * (160 / 512), 0, h / 2, r * 0.9 + 0.0006, [0, 0, 0], { opaque: true }));
+  // Fiber ends leaving the spool towards the connectors.
+  return g;
+}
+
+/** Contact shadow under a part (soft dark blob on the table). */
+function contact(sh, w, d) {
+  if (!sh) return null;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w * 1.35 + 0.02, d * 1.35 + 0.02), sh);
+  m.rotation.x = -Math.PI / 2;
+  m.position.y = 0.0006;
+  m.renderOrder = -1;
+  return m;
+}
+
+/** Fiber collimator on a mini post at (x, y): barrel with a lens. */
+function collimator(M, x, y, toward = 1) {
+  const g = new THREE.Group();
+  g.add(cyl(0.0048, 0.026, M.alu, 0, 0, 0, 'x', 20));
+  g.add(cyl(0.0035, 0.002, M.glass, toward * 0.0135, 0, 0, 'x', 16));
+  g.add(cyl(0.0022, 0.01, M.black, -toward * 0.017, 0, 0, 'x', 12, 0.0016));
+  g.position.set(x, y, 0);
+  return g;
+}
+
+/** Post, post holder and base for free-space optics, top at height `top`. */
+function post(M, H, x, top, z = 0) {
+  const g = new THREE.Group();
+  g.add(rbox(0.024, 0.005, 0.034, M.anod, 0.002, 0, 0, 0));
+  g.add(H.screw(0, 0.005, 0.011));
+  g.add(cyl(0.0063, top * 0.45, M.anod, 0, 0.005 + top * 0.225, 0, 'y', 24));
+  g.add(cyl(0.0042, top * 0.55, M.steel, 0, 0.005 + top * 0.45 + top * 0.25, 0, 'y', 20));
+  g.add(cyl(0.0022, 0.008, M.darksteel, 0.0068, 0.005 + top * 0.4, 0, 'x', 10)); // thumbscrew
+  g.position.set(x, 0, z);
+  return g;
+}
+
+/** A visible collimated beam between x0 and x1 at height y (brightness from the power). */
+function beam(x0, x1, y, k) {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(0.0009, 0.0009, Math.abs(x1 - x0), 10),
+    new THREE.MeshBasicMaterial({ color: GLOW_COLOR, transparent: true, opacity: 0.15 + 0.65 * k, blending: THREE.AdditiveBlending, depthWrite: false }));
+  m.rotation.z = Math.PI / 2;
+  m.position.set((x0 + x1) / 2, y, 0);
+  return m;
+}
+
+/** Evaluation board: PCB with traces and silkscreen, standoffs. pads: [u, v] (0…1). */
+function board(M, H, w, d, pads, labels) {
+  const g = new THREE.Group();
+  const c = X.pcb(pads, labels);
+  const t = texture(c);
+  const top = t ? new THREE.MeshStandardMaterial({ map: t, roughness: 0.55, metalness: 0.15 }) : M.pcb;
+  const slab = shade(new THREE.Mesh(new THREE.BoxGeometry(w, 0.0016, d), [M.pcb, M.pcb, top, M.pcb, M.pcb, M.pcb]));
+  slab.position.y = 0.0068;
+  g.add(slab);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    g.add(cyl(0.0022, 0.006, M.brass, sx * (w / 2 - 0.004), 0.003, sz * (d / 2 - 0.004), 'y', 6));
+    const sc = H.screw(sx * (w / 2 - 0.004), 0.0076, sz * (d / 2 - 0.004));
+    sc.scale.setScalar(0.6);
+    g.add(sc);
+  }
+  return g;
+}
+
+/** Butterfly laser package with 14 pins and a fiber boot, on top of `y`. */
+function butterfly(M, H, y, len = 0.03) {
+  const g = new THREE.Group();
+  g.add(rbox(len, 0.009, 0.013, M.gold, 0.0008, 0, y, 0));
+  g.add(box(len * 0.9, 0.0008, 0.012, M.brushed, 0, y + 0.009, 0));
+  for (let i = 0; i < 7; i++) for (const s of [-1, 1]) {
+    const p = shade(new THREE.Mesh(H.G.pin, M.gold));
+    p.rotation.x = Math.PI / 2;
+    p.position.set(-len * 0.38 + (i * len * 0.76) / 6, y + 0.003, s * 0.01);
+    g.add(p);
+  }
+  for (const s of [-1, 1]) g.add(box(0.006, 0.0012, 0.022, M.gold, s * (len / 2 + 0.002), y, 0));
+  g.add(cyl(0.0024, 0.016, M.black, len / 2 + 0.008, y + 0.0045, 0, 'x', 12, 0.0013));
   return g;
 }
 
 // ---- parts -------------------------------------------------------------------------------------
-const nm = (v) => `${(v * 1e9).toFixed(2)} nm`;
-const dbmOf = (w) => (w > 0 ? `${(10 * Math.log10(w / 1e-3)).toFixed(1)} dBm` : '—');
-
-/** A bench-top instrument: body, front bezel with the screen on the left, knobs on the right. */
-function instrument(M, w, h, d, drawScreen, opts = {}) {
-  const g = new THREE.Group();
-  g.add(box(w, h, d, opts.body ?? M.body));
-  g.add(box(w * 0.98, h * 0.94, 0.006, M.dark, 0, h * 0.03, d / 2));
-  const sw = w * (opts.screenFrac ?? 0.62), sh = h * 0.72;
-  const c = canvasFor(512, Math.round((512 * sh) / sw), drawScreen);
-  g.add(screen(c, sw, sh, -w / 2 + sw / 2 + w * 0.03, h * 0.53, d / 2 + 0.0035));
-  // Knobs and keys right of the screen.
-  const kx0 = -w / 2 + sw + w * 0.08, kx1 = w / 2 - w * 0.05;
-  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
-    g.add(box(0.014, 0.009, 0.005, M.panel, kx0 + ((kx1 - kx0) * i) / 2, h * 0.55 + j * 0.025, d / 2 + 0.006));
-  }
-  g.add(cyl(0.011, 0.012, M.black, (kx0 + kx1) / 2, h * 0.36, d / 2 + 0.01, 'z'));
-  g.add(cyl(0.003, 0.004, M.led, kx1, h * 0.88, d / 2 + 0.006, 'z', 12));
-  // Feet and handle.
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) g.add(box(0.03, 0.008, 0.03, M.rubber, sx * (w / 2 - 0.03), -0.008, sz * (d / 2 - 0.03)));
-  for (const sx of [-1, 1]) g.add(box(0.012, 0.03, 0.03, M.anod, sx * (w / 2 + 0.006), h * 0.7, d / 2 - 0.02));
-  return g;
-}
-
-function spool(M, color, r, h, labelText) {
-  const g = new THREE.Group();
-  const wind = std(color, 0.05, 0.55);
-  g.add(cyl(r, 0.004, M.alu, 0, 0.002, 0));
-  g.add(cyl(r * 0.92, h - 0.008, wind, 0, h / 2, 0, 'y', 40));
-  g.add(cyl(r, 0.004, M.alu, 0, h - 0.002, 0));
-  g.add(cyl(r * 0.35, h + 0.002, M.anod, 0, h / 2, 0));
-  if (labelText) {
-    const c = canvasFor(256, 64, (ctx, w2, h2) => { ctx.fillStyle = '#e9ecf1'; ctx.fillRect(0, 0, w2, h2); ctx.fillStyle = '#1b1d22'; ctx.font = 'bold 34px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(labelText, w2 / 2, h2 / 2); });
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(r * 0.62, r * 0.16), texMat(c, { emissiveIntensity: 0.25 }));
-    m.rotation.x = -Math.PI / 2;
-    m.position.set(0, h + 0.0015, 0);
-    g.add(m);
-  }
-  return g;
-}
-
-/** Fiber collimator (small cylinder along x) at height y. */
-const collimator = (M, x, y) => cyl(0.0045, 0.03, M.alu, x, y, 0, 'x');
-
-function postMount(M, w, h, optic) {
-  const g = new THREE.Group();
-  g.add(box(0.03, 0.006, 0.03, M.anod));
-  g.add(cyl(0.006, h * 0.6, M.steel, 0, h * 0.3, 0));
-  g.add(optic);
-  g.add(collimator(M, -w / 2 + 0.015, h * 0.75));
-  g.add(collimator(M, w / 2 - 0.015, h * 0.75));
-  g.add(box(0.018, 0.006, 0.018, M.anod, -w / 2 + 0.015, 0, 0));
-  g.add(box(0.018, 0.006, 0.018, M.anod, w / 2 - 0.015, 0, 0));
-  g.add(cyl(0.004, h * 0.75 - 0.004, M.steel, -w / 2 + 0.015, (h * 0.75) / 2, 0));
-  g.add(cyl(0.004, h * 0.75 - 0.004, M.steel, w / 2 - 0.015, (h * 0.75) / 2, 0));
-  return g;
-}
-
-function fusedTube(M, w, d, h, n = 1) {
-  const g = new THREE.Group();
-  g.add(box(w, h * 0.4, d, M.black));
-  for (let i = 0; i < n; i++) g.add(cyl(0.0028, w * 0.75, M.steel, 0, h * 0.4 + 0.003, (i - (n - 1) / 2) * 0.01, 'x'));
-  return g;
-}
-
-/** 3D model of a part. `ctx`: { M, report, eyes, display, portValues }. */
+/** 3D model of a part. ctx: { M, H, report, eyes, display, inPower, settings, shadowMat }. */
 function partModel(p, ctx) {
-  const { M } = ctx;
+  const { M, H } = ctx;
   const r = ctx.report;
   const { w, d, h } = p;
   const q = p.params;
+  const k = glow(ctx.inPower);
   switch (p.kind) {
     case 'laser': {
       const lam = 2.998e8 / (2.998e8 / (q.wavelength ?? 1550e-9) + (q.frequency_offset ?? 0));
       const g = new THREE.Group();
-      g.add(box(w, h, d, M.body));
-      const c = canvasFor(256, 96, (x, cw, ch) => S.drawLaserPanel(x, cw, ch, [nm(lam), `${(q.power_dbm ?? 13).toFixed(1)} dBm · Δν ${((q.linewidth ?? 100e3) / 1e3).toFixed(0)} kHz`, 'EMISSION']));
-      g.add(box(w * 0.98, h * 0.9, 0.004, M.dark, 0, h * 0.05, d / 2));
-      g.add(screen(c, w * 0.5, h * 0.6, -w * 0.18, h * 0.5, d / 2 + 0.0025));
-      g.add(cyl(0.004, 0.004, M.led, w * 0.18, h * 0.7, d / 2 + 0.004, 'z', 12));
-      g.add(cyl(0.007, 0.008, M.black, w * 0.32, h * 0.45, d / 2 + 0.005, 'z'));
-      g.add(box(0.02, 0.008, 0.02, M.panel, w * 0.18, h * 0.3, d / 2 + 0.002));
+      g.add(rbox(w, h, d, M.body, 0.006));
+      // Heat-sink fins along both sides.
+      for (const s of [-1, 1]) for (let i = 0; i < 9; i++) {
+        const f = shade(new THREE.Mesh(H.G.fin, M.brushed));
+        f.scale.set(0.006, h * 0.7, 1);
+        f.rotation.y = Math.PI / 2;
+        f.position.set(s * (w / 2 + 0.003), h * 0.45, -d / 2 + 0.02 + (i * (d - 0.04)) / 8);
+        g.add(f);
+      }
+      const f = d / 2;
+      g.add(box(w * 0.96, h * 0.86, 0.003, M.dark, 0, h * 0.07, f));
+      const c = canvasFor(320, 120, (x, cw, ch) => S.drawLaserPanel(x, cw, ch, [nm(lam), `${(q.power_dbm ?? 13).toFixed(1)} dBm · Δν ${((q.linewidth ?? 100e3) / 1e3).toFixed(0)} kHz`, (q.frequency_offset ?? 0) ? `offset ${((q.frequency_offset) / 1e6).toFixed(0)} MHz` : 'EMISSION ON']));
+      g.add(box(w * 0.46, h * 0.5, 0.003, M.bezel, -w * 0.2, h * 0.28, f + 0.002));
+      g.add(screen(c, w * 0.42, h * 0.42, -w * 0.2, h * 0.53, f + 0.0036));
+      // LED row with labels, key switch, enable button, tuning knob.
+      ['POWER', 'TEC', 'EMISSION'].forEach((t, i) => {
+        g.add(cyl(0.0022, 0.002, i === 2 ? M.ledAmber : M.led, w * 0.07 + i * 0.022, h * 0.78, f + 0.003, 'z', 12));
+        g.add(decal(X.printed([{ text: t, size: 40 }], { w: 256, h: 64, align: 'center' }), 0.02, 0.005, w * 0.07 + i * 0.022, h * 0.7, f + 0.0018));
+      });
+      g.add(cyl(0.0055, 0.006, M.brushed, w * 0.08, h * 0.38, f + 0.004, 'z', 20));
+      g.add(box(0.0062, 0.0012, 0.002, M.black, w * 0.08, h * 0.38 - 0.0006, f + 0.0072));
+      g.add(rbox(0.014, 0.009, 0.005, M.red, 0.0015, w * 0.2, h * 0.32, f + 0.0015));
+      g.add(H.knob(0.009, 0.009, w * 0.37, h * 0.45, f + 0.0015));
+      g.add(decal(X.printed([{ text: 'TUNABLE LASER', bold: true }], { w: 512, h: 72 }), w * 0.38, w * 0.38 * (72 / 512), -w * 0.22, h * 0.9, f + 0.0018));
+      for (const sx of [-1, 1]) g.add(box(0.02, 0.005, 0.02, M.rubber, sx * (w / 2 - 0.02), -0.005, 0));
       return g;
     }
     case 'pump_laser': {
       const g = new THREE.Group();
-      g.add(box(w, 0.012, d, M.alu));
-      for (let i = 0; i < 6; i++) g.add(box(w * 0.9, 0.018, 0.003, M.alu, 0, 0.012, -d / 2 + 0.01 + (i * (d - 0.02)) / 5));
-      g.add(box(0.03, 0.009, 0.02, M.gold, 0, 0.03, 0));
-      for (let i = 0; i < 7; i++) for (const s of [-1, 1]) g.add(box(0.001, 0.001, 0.008, M.gold, -0.012 + i * 0.004, 0.034, s * 0.014));
-      g.add(box(w * 0.35, 0.002, 0.012, M.red, -w * 0.25, 0.031, d * 0.3));
+      g.add(rbox(w, 0.01, d, M.alu, 0.002));
+      for (let i = 0; i < 8; i++) {
+        const fin = shade(new THREE.Mesh(H.G.fin, M.alu));
+        fin.scale.set(w * 0.92, 0.016, 1);
+        fin.position.set(0, 0.018, -d / 2 + 0.01 + (i * (d - 0.02)) / 7);
+        g.add(fin);
+      }
+      g.add(rbox(0.05, 0.006, 0.03, M.anod, 0.001, 0, 0.026, 0)); // TEC plate
+      g.add(butterfly(M, H, 0.032, 0.03));
+      for (const sx of [-1, 1]) g.add(H.screw(sx * 0.02, 0.032, 0.011));
+      g.add(decal(X.printed([{ text: `${((q.wavelength ?? 980e-9) * 1e9).toFixed(0)} nm PUMP`, bold: true }, `${((q.power ?? 0.1) * 1e3).toFixed(0)} mW`], { w: 384, h: 128, bg: '#b7312c', fg: '#ffffff' }), 0.04, 0.0133, 0, 0.0325, 0.0152, [-Math.PI / 2, 0, 0], { opaque: true }));
       return g;
     }
     case 'eml':
     case 'vcsel': {
-      const g = new THREE.Group();
-      g.add(box(w, 0.008, d, M.pcb));
-      g.add(cyl(0.006, 0.03, M.gold, 0.01, 0.016, 0, 'x'));
-      g.add(box(0.016, 0.012, 0.016, M.gold, -0.015, 0.008, 0));
+      const g = board(M, H, w, d, [[0.02, 0.5], [0.98, 0.5]], [[p.kind === 'eml' ? 'EML TOSA EVB' : 'VCSEL EVB', 0.5, 0.15, 26]]);
+      g.add(cyl(0.0055, 0.022, M.gold, 0.012, 0.0145, 0, 'x', 24));
+      g.add(rbox(0.016, 0.01, 0.016, M.gold, 0.001, -0.008, 0.0084, 0));
+      g.add(cyl(0.0024, 0.014, M.black, 0.03, 0.0145, 0, 'x', 12, 0.0014));
       return g;
     }
     case 'driver':
     case 'tia':
     case 'receiver_output':
     case 'ffe': {
-      const g = new THREE.Group();
-      g.add(box(w, 0.004, d, M.pcb));
-      g.add(box(w * 0.4, 0.004, d * 0.4, M.black, 0, 0.004, 0));
+      const name = { driver: 'DRIVER EVB', tia: 'TIA EVB', receiver_output: 'RX OUT', ffe: 'FFE / CDR EVB' }[p.kind];
+      const g = board(M, H, w, d, [[0.02, 0.5], [0.98, 0.5]], [[name, 0.5, 0.15, 26]]);
+      g.add(rbox(w * 0.32, 0.0018, d * 0.32, M.black, 0.0004, 0, 0.0076, 0));
+      g.add(decal(X.printed([{ text: p.kind === 'driver' ? 'DRV' : p.kind === 'tia' ? 'TIA' : 'DSP', size: 60 }], { w: 128, h: 96, align: 'center', fg: '#9aa1ab' }), w * 0.2, w * 0.15, 0, 0.0096, 0, [-Math.PI / 2, 0, 0]));
       return g;
     }
-    case 'bessel_thomson':
-      return (() => { const g = new THREE.Group(); g.add(cyl(0.005, w, M.gold, 0, 0.008, 0, 'x')); g.add(box(0.01, 0.003, 0.01, M.anod)); return g; })();
+    case 'bessel_thomson': {
+      const g = new THREE.Group();
+      g.add(cyl(0.0052, w * 0.7, M.gold, 0, 0.009, 0, 'x', 24));
+      for (const s of [-1, 1]) {
+        const n = shade(new THREE.Mesh(H.G.hex6, M.gold));
+        n.rotation.z = Math.PI / 2;
+        n.position.set(s * w * 0.33, 0.009, 0);
+        g.add(n);
+      }
+      g.add(rbox(0.012, 0.004, 0.012, M.anod, 0.001));
+      g.add(decal(X.printed([{ text: 'LPF', size: 60 }], { w: 128, h: 64, align: 'center', fg: '#1b1d22' }), 0.012, 0.006, 0, 0.0145, 0, [-Math.PI / 2, 0, 0]));
+      return g;
+    }
     case 'iq_modulator': {
       const g = new THREE.Group();
-      g.add(box(w, 0.006, d, M.anod));
-      g.add(box(w * 0.82, 0.012, 0.022, M.gold, 0, 0.006, 0));
-      g.add(box(w * 0.8, 0.002, 0.018, M.alu, 0, 0.018, 0));
-      for (let i = 0; i < 3; i++) g.add(cyl(0.004, 0.012, M.gold, -w * 0.25 + i * w * 0.18, 0.024, 0.006));
-      for (const s of [-1, 1]) g.add(cyl(0.003, 0.02, M.black, s * (w * 0.41 + 0.008), 0.012, 0, 'x'));
+      g.add(rbox(w, 0.006, d, M.anod, 0.002));
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) g.add(H.screw(sx * (w / 2 - 0.008), 0.006, sz * (d / 2 - 0.008)));
+      const L = w * 0.8;
+      g.add(rbox(L, 0.012, 0.024, M.gold, 0.0015, 0, 0.006, 0));
+      // Mounting tabs and the ridged lid.
+      for (const sx of [-1, 1]) {
+        g.add(box(0.008, 0.002, 0.032, M.gold, sx * (L / 2 - 0.01), 0.006, 0));
+        g.add(H.screw(sx * (L / 2 - 0.01), 0.008, 0.013));
+      }
+      g.add(box(L * 0.92, 0.0015, 0.02, M.brushed, 0, 0.018, 0));
+      for (let i = 0; i < 6; i++) g.add(box(L * 0.9, 0.0008, 0.0012, M.alu, 0, 0.0195, -0.008 + i * 0.0032));
+      // RF inputs (SMA with hex nuts) and DC bias pins along the front side.
+      for (let i = 0; i < 3; i++) {
+        const nut = shade(new THREE.Mesh(H.G.hex6, M.gold));
+        nut.rotation.x = Math.PI / 2;
+        nut.position.set(-L * 0.25 + i * L * 0.17, 0.012, 0.0145);
+        g.add(nut);
+        g.add(cyl(0.0032, 0.009, M.gold, -L * 0.25 + i * L * 0.17, 0.012, 0.02, 'z', 20));
+        g.add(cyl(0.0011, 0.0092, M.ptfe, -L * 0.25 + i * L * 0.17, 0.012, 0.0201, 'z', 10));
+      }
+      for (let i = 0; i < 6; i++) {
+        const pn = shade(new THREE.Mesh(H.G.pin, M.gold));
+        pn.position.set(L * 0.2 + i * 0.003, 0.012, 0.0125);
+        pn.rotation.x = Math.PI / 2;
+        g.add(pn);
+      }
+      // Fiber boots with strain relief at both ends.
+      for (const sx of [-1, 1]) g.add(cyl(0.0032, 0.022, M.black, sx * (L / 2 + 0.011), 0.012, 0, 'x', 14, sx > 0 ? 0.0014 : 0.0032));
+      g.add(decal(X.printed([{ text: 'IQ MODULATOR', bold: true }, `Vπ ${(q.v_pi ?? 3).toFixed(1)} V · IL ${(q.insertion_loss_db ?? 5).toFixed(1)} dB`], { w: 512, h: 128, bg: '#f1f2ee', fg: '#15171b' }), L * 0.42, L * 0.42 * 0.25, -L * 0.18, 0.0198, 0, [-Math.PI / 2, 0, 0], { opaque: true }));
       return g;
     }
-    case 'coherent_transmitter': {
-      return instrument(M, w, h, d, (x, cw, ch) => S.drawReadout(x, cw, ch, 'Coherent transmitter', null,
-        [nm(q.wavelength ?? 1550e-9), `${(q.p_avg_dbm ?? 0).toFixed(1)} dBm`, `Δν ${((q.linewidth ?? 100e3) / 1e3).toFixed(0)} kHz`]), { screenFrac: 0.55 });
-    }
+    case 'coherent_transmitter':
+      return instrument(M, H, w, h, d, (x, cw, ch) => S.drawReadout(x, cw, ch, 'Coherent transmitter', null,
+        [nm(q.wavelength ?? 1550e-9), `${(q.p_avg_dbm ?? 0).toFixed(1)} dBm`, `Δν ${((q.linewidth ?? 100e3) / 1e3).toFixed(0)} kHz`]), { name: 'COHERENT TRANSMITTER', sub: 'laser · DAC · IQ modulator', screenFrac: 0.5, keypad: 3 });
     case 'smf':
     case 'mmf':
     case 'fmf':
     case 'custom_fiber':
     case 'erbium_fiber': {
       const L = q.length ?? (p.kind === 'smf' || p.kind === 'fmf' ? 2000 : 100);
-      const color = p.kind === 'erbium_fiber' ? 0xe86bd1 : p.kind === 'smf' ? 0xf2c81e : p.kind === 'fmf' ? 0x7dd96b : 0x2fc2c9;
-      const label = p.kind === 'erbium_fiber' ? `Er ${(q.length ?? 10).toFixed(0)} m` : L >= 1000 ? `${(L / 1e3).toFixed(L >= 1e4 ? 0 : 1)} km` : `${L.toFixed(0)} m`;
-      // Short fibers are a small coil, km spans a full spool.
-      const rr = p.kind === 'erbium_fiber' ? 0.06 : L >= 1000 ? 0.08 : 0.06;
-      return spool(M, color, rr, L >= 1000 ? h : h * 0.6, label);
+      const color = p.kind === 'erbium_fiber' ? 0xe86bd1 : p.kind === 'smf' ? 0xf2c81e : p.kind === 'fmf' ? 0x7dd96b : p.kind === 'mmf' && q.type === 'om5' ? 0x7ad957 : 0x2fc2c9;
+      const len = p.kind === 'erbium_fiber' ? `${(q.length ?? 10).toFixed(0)} m` : L >= 1000 ? `${(L / 1e3).toFixed(L >= 1e4 ? 0 : 1)} km` : `${L.toFixed(0)} m`;
+      const type = { smf: 'G.652.D SMF', mmf: (q.type ?? 'om4').toUpperCase() + ' MMF', fmf: 'FEW-MODE FIBER', custom_fiber: 'CUSTOM FIBER', erbium_fiber: 'Er-DOPED FIBER' }[p.kind];
+      const rr = p.kind === 'erbium_fiber' ? 0.055 : L >= 1000 ? 0.08 : 0.06;
+      return spool(M, H, color, rr, L >= 1000 ? h : h * 0.65, [{ text: type, bold: true }, `${len} · ${(q.attenuation_db_per_km ?? 0).toFixed(2)} dB/km`]);
     }
     case 'attenuator': {
       const g = new THREE.Group();
-      g.add(box(w, h * 0.7, d, M.panel));
-      g.add(cyl(0.012, 0.012, M.black, w * 0.15, h * 0.7 + 0.006, 0));
-      const c = canvasFor(128, 48, (x, cw, ch) => S.drawLaserPanel(x, cw, ch, [`${(q.loss_db ?? 0).toFixed(1)} dB`]));
-      const s = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.4, h * 0.25), texMat(c));
-      s.position.set(-w * 0.2, h * 0.38, d / 2 + 0.001);
-      g.add(s);
+      g.add(rbox(w, h * 0.72, d, M.panel, 0.004));
+      g.add(H.knob(0.011, 0.01, w * 0.2, h * 0.38, d / 2));
+      const c = canvasFor(160, 60, (x, cw, ch) => S.drawLaserPanel(x, cw, ch, [`${(q.loss_db ?? 0).toFixed(1)} dB`]));
+      g.add(box(w * 0.42, h * 0.3, 0.002, M.bezel, -w * 0.18, h * 0.22, d / 2));
+      g.add(screen(c, w * 0.38, h * 0.24, -w * 0.18, h * 0.37, d / 2 + 0.0012));
+      g.add(decal(X.printed([{ text: 'VARIABLE ATTENUATOR', bold: true }], { w: 512, h: 64, fg: '#1b1d22' }), w * 0.8, w * 0.1, 0, h * 0.62, d / 2 + 0.0008));
+      for (const sx of [-1, 1]) g.add(box(0.012, 0.004, 0.012, M.rubber, sx * (w / 2 - 0.012), -0.004, 0));
       return g;
     }
-    case 'connector':
-      return (() => { const g = new THREE.Group(); g.add(cyl(0.006, w * 0.8, M.alu, 0, 0.008, 0, 'x')); g.add(box(0.012, 0.003, 0.012, M.anod)); return g; })();
+    case 'connector': {
+      const g = new THREE.Group();
+      g.add(box(0.014, 0.014, 0.003, M.alu, 0, 0.002, 0));
+      g.add(cyl(0.0045, w * 0.8, M.alu, 0, 0.009, 0, 'x', 20));
+      for (const s of [-1, 1]) g.add(cyl(0.0034, 0.003, M.apc, s * w * 0.42, 0.009, 0, 'x', 16));
+      return g;
+    }
     case 'splitter':
     case 'combiner':
     case 'probe':
     case 'wdm_mux':
     case 'wdm_demux':
-    case 'bandpass_filter':
-      return fusedTube(M, w, d, h, p.kind.startsWith('wdm') ? 2 : 1);
+    case 'bandpass_filter': {
+      const g = new THREE.Group();
+      g.add(rbox(w, h * 0.45, d, M.black, 0.002));
+      const n = p.kind.startsWith('wdm') ? 2 : 1;
+      for (let i = 0; i < n; i++) {
+        g.add(cyl(0.0028, w * 0.7, M.steel, 0, h * 0.45 + 0.0029, (i - (n - 1) / 2) * 0.011, 'x', 16));
+        for (const s of [-1, 1]) g.add(cyl(0.0018, 0.008, M.black, s * (w * 0.35 + 0.004), h * 0.45 + 0.0029, (i - (n - 1) / 2) * 0.011, 'x', 10, 0.0012));
+      }
+      const t = { splitter: `${(q.ratios ?? [0.5, 0.5]).map((v) => Math.round(100 * v)).join(':')} COUPLER`, combiner: 'COMBINER', probe: 'TAP', wdm_mux: 'WDM MUX', wdm_demux: 'WDM DEMUX', bandpass_filter: 'BANDPASS' }[p.kind];
+      g.add(decal(X.printed([{ text: t, bold: true }], { w: 512, h: 96, fg: '#d8dce3' }), w * 0.7, w * 0.13, 0, h * 0.45 + 0.0004, d * 0.28, [-Math.PI / 2, 0, 0]));
+      return g;
+    }
     case 'mode_mux':
     case 'mode_demux': {
-      const g = fusedTube(M, w, d, h, 1);
-      g.add(cyl(0.007, 0.03, M.gold, 0, h * 0.4 + 0.004, 0, 'x'));
+      // Photonic lantern: a taper from a fiber bundle to the few-mode fiber, in a V-groove holder.
+      const g = new THREE.Group();
+      g.add(rbox(w, h * 0.5, d, M.anod, 0.002));
+      g.add(cyl(0.004, w * 0.5, M.glass, 0, h * 0.5 + 0.004, 0, 'x', 24, 0.0012));
+      g.add(cyl(0.0042, w * 0.15, M.steel, (p.kind === 'mode_mux' ? -1 : 1) * w * 0.32, h * 0.5 + 0.004, 0, 'x', 16));
+      g.add(decal(X.printed([{ text: 'PHOTONIC LANTERN', bold: true }], { w: 512, h: 72, fg: '#d8dce3' }), w * 0.75, w * 0.1, 0, h * 0.5 + 0.0004, d * 0.32, [-Math.PI / 2, 0, 0]));
       return g;
     }
     case 'edfa': {
+      // 19-inch style unit: front panel with rack ears and handles.
       const ch0 = r?.channels?.[0];
-      return instrument(M, w, h, d, (x, cw, ch) => S.drawReadout(x, cw, ch, 'EDFA', null,
-        [ch0 ? `G ${ch0.gain_db.toFixed(1)} dB` : 'Erbium amplifier', ch0 ? `NF ${ch0.nf_db.toFixed(1)} dB` : '', `pump ${((q.pump_power ?? 0.1) * 1e3).toFixed(0)} mW`]), { screenFrac: 0.5 });
+      const g = instrument(M, H, w, h, d, (x, cw, ch) => S.drawReadout(x, cw, ch, 'EDFA', null,
+        [ch0 ? `Gain ${ch0.gain_db.toFixed(1)} dB` : 'Erbium amplifier', ch0 ? `NF ${ch0.nf_db.toFixed(1)} dB` : '', `pump ${((q.pump_power ?? 0.1) * 1e3).toFixed(0)} mW · ${((q.pump_wavelength ?? 980e-9) * 1e9).toFixed(0)} nm`]),
+      { name: 'ERBIUM-DOPED FIBER AMPLIFIER', sub: q.cladding_pump ? 'cladding pumped' : 'core pumped', screenFrac: 0.45, keypad: 3, body: M.dark });
+      for (const s of [-1, 1]) {
+        g.add(box(0.012, h, 0.003, M.brushed, s * (w / 2 + 0.008), 0, d / 2 - 0.001));
+        for (const yy of [h * 0.25, h * 0.75]) g.add(cyl(0.0022, 0.004, M.black, s * (w / 2 + 0.008), yy, d / 2 + 0.001, 'z', 12));
+      }
+      return g;
     }
     case 'polarizer':
     case 'waveplate': {
-      const ring = new THREE.Group();
-      const torus = new THREE.Mesh(new THREE.TorusGeometry(0.016, 0.004, 12, 32), M.anod);
-      torus.rotation.y = Math.PI / 2;
-      ring.add(torus);
-      const disc = cyl(0.013, 0.002, M.glass, 0, 0, 0, 'x');
-      ring.add(disc);
-      ring.position.set(0, h * 0.75, 0);
-      ring.rotation.x = q.angle ?? 0;
-      return postMount(M, w, h, ring);
+      const g = new THREE.Group();
+      const top = h * 0.75;
+      g.add(post(M, H, 0, top - 0.02));
+      // Rotation mount with a graduated ring; the optic turned to its set angle.
+      const mount = new THREE.Group();
+      mount.add(rbox(0.006, 0.042, 0.042, M.anod, 0.002, 0, -0.021, 0));
+      const ringTex = texture(X.graduated());
+      const face = new THREE.Mesh(new THREE.CircleGeometry(0.019, 48), ringTex ? new THREE.MeshStandardMaterial({ map: ringTex, roughness: 0.5 }) : M.anod);
+      face.rotation.y = Math.PI / 2;
+      face.position.x = 0.0031;
+      face.rotation.z = q.angle ?? 0;
+      mount.add(face);
+      const optic = cyl(0.0105, 0.0022, p.kind === 'polarizer' ? std(0x6c7a8a, 0.1, 0.1, { transparent: true, opacity: 0.6 }) : M.glass, 0.0036, 0, 0, 'x', 32);
+      mount.add(optic);
+      mount.add(box(0.002, 0.011, 0.0015, M.red, 0.0045, 0.0105, 0));
+      mount.position.set(0, top, 0);
+      g.add(mount);
+      for (const s of [-1, 1]) {
+        g.add(post(M, H, s * (w / 2 - 0.016), top - 0.02, 0));
+        g.add(collimator(M, s * (w / 2 - 0.016), top, -s));
+      }
+      g.add(beam(-w / 2 + 0.03, w / 2 - 0.03, top, k));
+      return g;
     }
     case 'pbs':
     case 'pbc': {
       const g = new THREE.Group();
-      g.add(box(0.04, 0.01, 0.04, M.anod));
-      const cube = box(0.022, 0.022, 0.022, M.glass, 0, 0.01, 0);
-      g.add(cube);
-      const diag = new THREE.Mesh(new THREE.PlaneGeometry(0.03, 0.022), std(0xa8d8ff, 0.3, 0.1, { transparent: true, opacity: 0.5, side: THREE.DoubleSide }));
-      diag.position.set(0, 0.021, 0);
+      const top = 0.045;
+      g.add(post(M, H, 0, top - 0.016));
+      g.add(rbox(0.034, 0.006, 0.034, M.anod, 0.002, 0, top - 0.017, 0)); // platform
+      for (const [sx, sz] of [[0.012, 0.012], [-0.012, 0.012]]) g.add(cyl(0.0018, 0.012, M.darksteel, sx, top - 0.017, sz, 'y', 10)); // kinematic adjusters
+      g.add(box(0.022, 0.022, 0.022, M.glass, 0, top - 0.011, 0));
+      const diag = new THREE.Mesh(new THREE.PlaneGeometry(0.031, 0.022), std(0xa8d8ff, 0.3, 0.1, { transparent: true, opacity: 0.45, side: THREE.DoubleSide }));
+      diag.position.set(0, top, 0);
       diag.rotation.y = Math.PI / 4;
       g.add(diag);
-      g.add(collimator(M, -w / 2 + 0.015, 0.021));
-      g.add(collimator(M, w / 2 - 0.015, 0.021));
+      for (const s of [-1, 1]) {
+        g.add(post(M, H, s * (w / 2 - 0.014), top - 0.016, 0));
+        g.add(collimator(M, s * (w / 2 - 0.014), top, -s));
+      }
+      g.add(beam(-w / 2 + 0.028, w / 2 - 0.028, top, k));
       return g;
     }
     case 'polarization_controller': {
       const g = new THREE.Group();
-      g.add(box(w, 0.008, d * 0.6, M.anod));
+      g.add(rbox(w, 0.008, d * 0.6, M.anod, 0.002));
+      for (const sx of [-1, 1]) g.add(H.screw(sx * (w / 2 - 0.008), 0.008, 0));
       const angles = q.angles ?? [0, 0, 0];
-      const n = Math.max(1, (q.loops ?? [3, 6, 3]).length);
+      const loops = q.loops ?? [3, 6, 3];
+      const n = Math.max(1, loops.length);
+      const fiber = std(0xf2c81e, 0.05, 0.55);
       for (let i = 0; i < n; i++) {
         const x = -w / 2 + ((i + 1) * w) / (n + 1);
-        g.add(cyl(0.003, 0.03, M.steel, x, 0.023, 0));
-        const paddle = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.006, 32), std([0x2b62c8, 0x3a3f48, 0x2b62c8][i % 3], 0.2, 0.5));
-        paddle.rotation.z = Math.PI / 2;
+        g.add(box(0.008, 0.012, 0.01, M.anod, x, 0.008, 0));
         const holder = new THREE.Group();
+        const paddle = shade(new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.005, 40), std(i === 1 ? 0x3a3f48 : 0x2b62c8, 0.2, 0.45)));
+        paddle.rotation.z = Math.PI / 2;
+        paddle.position.y = 0.03;
         holder.add(paddle);
-        holder.position.set(x, 0.06, 0);
+        // The fiber loops in the paddle (count from the parameters).
+        for (let j = 0; j < (loops[i] ?? 3); j++) {
+          const t = new THREE.Mesh(new THREE.TorusGeometry(0.022, 0.0009, 6, 40), fiber);
+          t.rotation.y = Math.PI / 2;
+          t.position.set(0.0032 + j * 0.0013, 0.03, 0);
+          holder.add(t);
+        }
+        holder.position.set(x, 0.016, 0);
         holder.rotation.x = angles[i] ?? 0;
         g.add(holder);
+        g.add(cyl(0.0025, 0.012, M.steel, x, 0.046, 0, 'x', 12));
       }
-      g.add(cyl(0.0012, w * 0.95, std(0xf2c81e, 0, 0.6), 0, 0.03, 0, 'x'));
+      g.add(cyl(0.0011, w * 0.98, fiber, 0, 0.014, 0, 'x', 8));
       return g;
     }
     case 'pin': {
       const g = new THREE.Group();
-      g.add(box(w, h, d, M.anod));
-      g.add(cyl(0.005, 0.012, M.alu, -w / 2 - 0.004, h / 2, 0, 'x'));
+      g.add(rbox(w, h, d, M.anod, 0.003));
+      g.add(decal(X.printed([{ text: 'PIN PHOTODIODE', bold: true }, `${(q.responsivity ?? 0.6).toFixed(2)} A/W`], { w: 384, h: 128, fg: '#e8ebf0' }), w * 0.8, w * 0.27, 0, h + 0.0004, 0, [-Math.PI / 2, 0, 0]));
+      for (const sx of [-1, 1]) g.add(H.screw(sx * (w / 2 - 0.006), 0, d / 2 + 0.004));
       return g;
     }
     case 'coherent_frontend': {
-      const g = new THREE.Group();
-      g.add(box(w, 0.003, d, M.pcb));
-      g.add(box(w * 0.45, 0.012, d * 0.45, M.gold, 0, 0.003, 0));
-      g.add(box(w * 0.42, 0.001, d * 0.42, M.alu, 0, 0.015, 0));
-      for (let i = 0; i < 6; i++) g.add(box(0.008, 0.004, 0.008, M.black, -w * 0.35 + i * w * 0.14, 0.003, d * 0.38));
+      const g = board(M, H, w, d, [[0.02, 0.35], [0.02, 0.65], [0.98, 0.4], [0.98, 0.6]],
+        [['COHERENT RX EVB', 0.5, 0.1, 26], ['SIG', 0.09, 0.22, 20], ['LO', 0.09, 0.8, 20], ['I', 0.92, 0.25, 22], ['Q', 0.92, 0.78, 22]]);
+      g.add(rbox(w * 0.42, 0.011, d * 0.46, M.gold, 0.0012, 0, 0.0076, 0));
+      g.add(box(w * 0.38, 0.0012, d * 0.42, M.brushed, 0, 0.0186, 0));
+      g.add(decal(X.printed([{ text: 'ICR', bold: true }, '90° hybrid · BPD · TIA'], { w: 384, h: 128, fg: '#2a2d33' }), w * 0.34, w * 0.11, 0, 0.0199, 0, [-Math.PI / 2, 0, 0]));
+      // Fiber pigtails from the package to the input side.
+      const fiber = std(0xf2c81e, 0.05, 0.55);
+      for (const sz of [-0.16, 0.16]) {
+        const pts = [[-w * 0.21, 0.013, sz * d * 0.5], [-w * 0.3, 0.016, sz * d * 0.9], [-w * 0.42, 0.012, sz * d * 1.2], [-w * 0.5, 0.012, sz * d * 1.1]].map((v) => new THREE.Vector3(...v));
+        g.add(shade(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 20, 0.0009, 6), fiber)));
+        g.add(cyl(0.0022, 0.012, M.black, -w * 0.21 - 0.004, 0.013, sz * d * 0.5, 'x', 10, 0.0012));
+      }
       return g;
     }
     // ---- instruments on the shelf -----------------------------------------------------------
     case 'optical_spectrum_analyzer':
-      return instrument(M, w, h, d, (x, cw, ch) => (r?.wavelength ? S.drawOsa(x, cw, ch, r) : S.drawReadout(x, cw, ch, 'OSA', null, ['no result'])));
+      return instrument(M, H, w, h, d, (x, cw, ch) => (r?.wavelength ? S.drawOsa(x, cw, ch, r) : S.drawReadout(x, cw, ch, 'OSA', null, ['no result'])),
+        { name: 'OPTICAL SPECTRUM ANALYZER', sub: `${((q.start ?? 1500e-9) * 1e9).toFixed(0)}–${((q.stop ?? 1600e-9) * 1e9).toFixed(0)} nm · RBW ${((q.rbw ?? 0.1e-9) * 1e9).toFixed(2)} nm` });
     case 'electrical_spectrum_analyzer':
-      return instrument(M, w, h, d, (x, cw, ch) => (r?.frequency ? S.drawEsa(x, cw, ch, r) : S.drawReadout(x, cw, ch, 'ESA', null, ['no result'])));
+      return instrument(M, H, w, h, d, (x, cw, ch) => (r?.frequency ? S.drawEsa(x, cw, ch, r) : S.drawReadout(x, cw, ch, 'ESA', null, ['no result'])),
+        { name: 'ELECTRICAL SPECTRUM ANALYZER', sub: `0–${((ctx.settings?.baud ?? 53.125e9) * (q.stop_rel ?? 1) / 1e9).toFixed(0)} GHz` });
     case 'eye_diagram':
-      return instrument(M, w, h, d, (x, cw, ch) => S.drawEye(x, cw, ch, r, ctx.eyes?.[p.id]), { body: M.dark });
+      return instrument(M, H, w, h, d, (x, cw, ch) => S.drawEye(x, cw, ch, r, ctx.eyes?.[p.id]),
+        { body: M.dark, name: 'SAMPLING OSCILLOSCOPE', sub: `eye diagram · ${((ctx.settings?.baud ?? 53.125e9) / 1e9).toFixed(2)} GBd` });
     case 'pam4_analyzer':
     case 'tdecq':
-      return instrument(M, w, h, d, (x, cw, ch) => S.drawReadout(x, cw, ch, p.kind === 'tdecq' ? 'TDECQ' : 'PAM-4 / NRZ analysis', ctx.display), { body: M.dark });
+      return instrument(M, H, w, h, d, (x, cw, ch) => S.drawReadout(x, cw, ch, p.kind === 'tdecq' ? 'TDECQ' : 'PAM-4 / NRZ analysis', ctx.display),
+        { body: M.dark, name: p.kind === 'tdecq' ? 'TDECQ ANALYZER' : 'BIT-ERROR ANALYZER', sub: p.kind === 'tdecq' ? 'IEEE 802.3 method' : 'SER · BER · eye' });
     case 'coherent_dsp':
     case 'coherent_receiver':
-      return instrument(M, w, h, d, (x, cw, ch) => (r?.density ? S.drawConstellation(x, cw, ch, r) : S.drawReadout(x, cw, ch, 'Real-time scope + DSP', null, ['no result'])), { body: M.dark, screenFrac: 0.66 });
+      return instrument(M, H, w, h, d, (x, cw, ch) => (r?.density ? S.drawConstellation(x, cw, ch, r) : S.drawReadout(x, cw, ch, 'Real-time scope + DSP', null, ['no result'])),
+        { body: M.dark, screenFrac: 0.62, name: p.kind === 'coherent_dsp' ? 'REAL-TIME SCOPE + COHERENT DSP' : 'COHERENT RECEIVER + DSP', sub: `${((ctx.settings?.baud ?? 32e9) / 1e9).toFixed(0)} GBd · ${r?.format ?? 'QAM'}` });
     case 'poincare_analyzer':
-      return instrument(M, w, h, d, (x, cw, ch) => (r ? S.drawPoincare(x, cw, ch, r) : S.drawReadout(x, cw, ch, 'Polarimeter', null, ['no result'])), { screenFrac: 0.5 });
+      return instrument(M, H, w, h, d, (x, cw, ch) => (r ? S.drawPoincare(x, cw, ch, r) : S.drawReadout(x, cw, ch, 'Polarimeter', null, ['no result'])),
+        { screenFrac: 0.5, name: 'POLARIMETER', sub: 'Stokes · DOP', keypad: 3 });
     case 'power_meter':
-      return instrument(M, w, h, d, (x, cw, ch) => S.drawReadout(x, cw, ch, 'Power meter', null, [r ? dbmOf(r.average_power) : '—']), { screenFrac: 0.55 });
+      return instrument(M, H, w, h, d, (x, cw, ch) => S.drawReadout(x, cw, ch, 'Power meter', null, [r ? dbmOf(r.average_power) : '—']),
+        { screenFrac: 0.55, name: 'OPTICAL POWER METER', keypad: 2 });
     case 'iq_dac':
-      return instrument(M, w, h, d, (x, cw, ch) => S.drawReadout(x, cw, ch, 'Arbitrary waveform generator', null,
-        ['2 channels: I, Q', `${(q.v_pp ?? 1.8).toFixed(2)} Vpp · ${((q.bandwidth ?? 25e9) / 1e9).toFixed(0)} GHz`, q.pulse === 'nrz' ? 'NRZ' : `RRC β = ${(q.rolloff ?? 0.1).toFixed(2)}`]));
+      return instrument(M, H, w, h, d, (x, cw, ch) => S.drawReadout(x, cw, ch, 'Arbitrary waveform generator', null,
+        ['2 channels: I, Q', `${(q.v_pp ?? 1.8).toFixed(2)} Vpp · ${((q.bandwidth ?? 25e9) / 1e9).toFixed(0)} GHz`, q.pulse === 'nrz' ? 'NRZ' : `RRC β = ${(q.rolloff ?? 0.1).toFixed(2)}`]),
+      { name: 'ARBITRARY WAVEFORM GENERATOR', sub: `2 ch · ${((q.bandwidth ?? 25e9) / 1e9).toFixed(0)} GHz` });
     case 'prbs13q':
-      return instrument(M, w, h, d, (x, cw, ch) => S.drawData(x, cw, ch, p.kind, q), { screenFrac: 0.6 });
+      return instrument(M, H, w, h, d, (x, cw, ch) => S.drawData(x, cw, ch, p.kind, q), { screenFrac: 0.55, name: 'PATTERN GENERATOR', sub: (q.levels ?? 4) === 2 ? 'NRZ' : 'PAM-4', keypad: 3 });
     case 'qam_source': {
       // A laptop: the symbols are files on a computer.
       const g = new THREE.Group();
-      g.add(box(w, 0.015, d, M.dark));
+      const kb = texture(X.keyboard());
+      const deck = kb ? new THREE.MeshStandardMaterial({ map: kb, roughness: 0.55, metalness: 0.3 }) : M.dark;
+      const base = shade(new THREE.Mesh(new RoundedBoxGeometry(w, 0.014, d, 3, 0.004), [M.dark, M.dark, deck, M.dark, M.dark, M.dark]));
+      base.position.y = 0.007;
+      g.add(base);
       const lid = new THREE.Group();
-      lid.add(box(w, h * 0.9, 0.008, M.dark, 0, 0, 0));
-      const c = canvasFor(384, 256, (x, cw, ch) => S.drawData(x, cw, ch, p.kind, q));
-      lid.add(screen(c, w * 0.9, h * 0.8, 0, h * 0.45, 0.0045));
-      lid.position.set(0, 0.015, -d / 2 + 0.005);
-      lid.rotation.x = -0.25;
+      lid.add(rbox(w, h * 0.9, 0.007, M.dark, 0.003, 0, 0, 0));
+      const c = canvasFor(480, 320, (x, cw, ch) => S.drawData(x, cw, ch, p.kind, q));
+      lid.add(screen(c, w * 0.9, h * 0.78, 0, h * 0.46, 0.0037));
+      lid.position.set(0, 0.014, -d / 2 + 0.004);
+      lid.rotation.x = -0.28;
       g.add(lid);
-      g.add(box(w * 0.85, 0.001, d * 0.5, M.black, 0, 0.015, d * 0.1));
+      g.add(cyl(0.004, w * 0.7, M.black, 0, 0.014, -d / 2 + 0.004, 'x', 12)); // hinge
       return g;
     }
     default: {
       const g = new THREE.Group();
-      g.add(box(w, h, d, M.panel));
+      g.add(rbox(w, h, d, M.panel, 0.003));
       return g;
     }
   }
 }
 
 // ---- table, shelf, floor -----------------------------------------------------------------------
-function holesTexture() {
-  const c = S.makeCanvas(64, 64);
-  if (!c) return null;
-  const g = c.getContext('2d');
-  g.fillStyle = '#2b2e34';
-  g.fillRect(0, 0, 64, 64);
-  g.fillStyle = '#121418';
-  g.beginPath(); g.arc(32, 32, 7, 0, 2 * Math.PI); g.fill();
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
-
-function furniture(M, layout) {
+function furniture(M, H, layout) {
   const g = new THREE.Group();
   const { table: t, shelf } = layout;
   const tw = t.x1 - t.x0, td = t.z1 - t.z0;
-  const holes = holesTexture();
-  const top = holes ? new THREE.MeshStandardMaterial({ map: holes, metalness: 0.55, roughness: 0.5 }) : M.table;
-  if (holes) holes.repeat.set(tw / 0.025, td / 0.025); // M6 holes on a 25 mm grid
-  const slab = new THREE.Mesh(new THREE.BoxGeometry(tw, 0.06, td), [M.table, M.table, top, M.table, M.table, M.table]);
-  slab.position.set((t.x0 + t.x1) / 2, -0.03, (t.z0 + t.z1) / 2);
+  const cx = (t.x0 + t.x1) / 2, cz = (t.z0 + t.z1) / 2;
+  const ht = texture(X.holes(), [tw / 0.025, td / 0.025]); // M6 holes on a 25 mm grid
+  const top = ht ? new THREE.MeshStandardMaterial({ map: ht, metalness: 0.6, roughness: 0.42 }) : M.table;
+  const slab = new THREE.Mesh(new THREE.BoxGeometry(tw, 0.05, td), [M.table, M.table, top, M.table, M.table, M.table]);
+  slab.position.set(cx, -0.025, cz);
   slab.receiveShadow = true;
   g.add(slab);
-  for (const sx of [t.x0 + 0.08, t.x1 - 0.08]) for (const sz of [t.z0 + 0.08, t.z1 - 0.08]) g.add(box(0.1, 0.7, 0.1, M.anod, sx, -0.76, sz));
+  // Honeycomb core below the top skin, and the black damping strip around the edge.
+  g.add(box(tw - 0.01, 0.16, td - 0.01, M.anod, cx, -0.21, cz));
+  for (const [w, d, x, z] of [[tw + 0.012, 0.006, cx, t.z1 + 0.003], [tw + 0.012, 0.006, cx, t.z0 - 0.003], [0.006, td, t.x0 - 0.003, cz], [0.006, td, t.x1 + 0.003, cz]]) {
+    g.add(box(w, 0.21, d, M.edge, x, -0.21, z));
+  }
+  // Legs with pneumatic isolators (bellows between leg and top).
+  for (const sx of [t.x0 + 0.12, t.x1 - 0.12]) for (const sz of [t.z0 + 0.12, t.z1 - 0.12]) {
+    g.add(box(0.14, 0.46, 0.14, M.anod, sx, -0.76, sz));
+    g.add(cyl(0.06, 0.04, M.brushed, sx, -0.28, sz, 'y', 32));
+    for (let i = 0; i < 2; i++) {
+      const b = shade(new THREE.Mesh(new THREE.TorusGeometry(0.052, 0.008, 10, 32), M.rubber));
+      b.rotation.x = Math.PI / 2;
+      b.position.set(sx, -0.255 + i * 0.012, sz);
+      g.add(b);
+    }
+    g.add(box(0.2, 0.01, 0.2, M.anod, sx, -0.76, sz));
+  }
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), M.floor);
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = -0.76;
@@ -396,36 +761,81 @@ function furniture(M, layout) {
   if (shelf) {
     const sw = shelf.x1 - shelf.x0, sd = shelf.z1 - shelf.z0;
     g.add(box(sw, 0.02, sd, M.shelf, (shelf.x0 + shelf.x1) / 2, SHELF_Y - 0.02, (shelf.z0 + shelf.z1) / 2));
-    for (const sx of [shelf.x0 + 0.02, shelf.x1 - 0.02]) for (const sz of [shelf.z0 + 0.02, shelf.z1 - 0.02]) g.add(box(0.03, SHELF_Y + 0.76, 0.03, M.alu, sx, -0.76, sz));
+    g.add(box(sw, 0.03, 0.02, M.alu, (shelf.x0 + shelf.x1) / 2, SHELF_Y - 0.05, shelf.z1 - 0.01));
+    // Aluminium-profile uprights with a slot.
+    for (const sx of [shelf.x0 + 0.02, shelf.x1 - 0.02]) for (const sz of [shelf.z0 + 0.02, shelf.z1 - 0.02]) {
+      g.add(box(0.04, SHELF_Y + 0.76, 0.04, M.alu, sx, -0.76, sz));
+      g.add(box(0.008, SHELF_Y + 0.76, 0.042, M.darksteel, sx, -0.76, sz));
+    }
   }
   return g;
 }
 
 // ---- cables -------------------------------------------------------------------------------------
-function cable(M, c, showLight) {
-  const pts = c.points.map((p) => new THREE.Vector3(...p));
-  const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
-  const len = curve.getLength();
+/** A slack loop lying on the table, inserted into a long cable's path at point `i`. */
+function withSlack(points) {
+  if (points.length < 5) return points;
+  const a = points[2], b = points[points.length - 3];
+  const span = Math.hypot(b[0] - a[0], b[2] - a[2]);
+  if (span < 0.45 || a[1] > 0.02 || b[1] > 0.02) return points;
+  const mid = points[3];
+  const R = 0.03, out = [];
+  const dir = Math.atan2(b[2] - a[2], b[0] - a[0]);
+  for (let s = 0; s <= 12; s++) {
+    const t = (s / 12) * 2 * Math.PI;
+    // A circle tangent to the path, slightly rising so the crossing does not intersect.
+    out.push([mid[0] + R * Math.sin(t) * Math.cos(dir) - R * (1 - Math.cos(t)) * Math.sin(dir), mid[1] + 0.003 * Math.sin(t / 2), mid[2] + R * Math.sin(t) * Math.sin(dir) + R * (1 - Math.cos(t)) * Math.cos(dir)]);
+  }
+  return [...points.slice(0, 3), ...out, ...points.slice(4)];
+}
+
+/** Connector body on a cable end at `a`, pointing from `a` along `dir` into the cable. */
+function plug(M, H, domain, r, a, dir) {
+  const g = new THREE.Group();
+  if (domain === 'optical') {
+    g.add(cyl(0.0048, 0.007, M.steel, 0, 0.0035, 0, 'y', 12)); // knurled FC nut
+    g.add(cyl(0.0036, 0.008, M.blue, 0, 0.011, 0, 'y', 14)); // connector body
+    g.add(cyl(0.0032, 0.016, M.blue, 0, 0.023, 0, 'y', 14, r * 1.3)); // strain-relief boot
+  } else if (domain === 'electrical') {
+    const n = shade(new THREE.Mesh(H.G.hex6, M.gold));
+    n.scale.set(1.05, 1.4, 1.05);
+    n.position.y = 0.003;
+    g.add(n);
+    g.add(cyl(0.0035, 0.008, M.gold, 0, 0.01, 0, 'y', 14));
+    g.add(cyl(0.004, 0.014, M.rubber, 0, 0.02, 0, 'y', 14, r * 1.2));
+  } else {
+    g.add(box(0.012, 0.012, 0.0055, M.steel, 0, 0, 0));
+    g.add(box(0.014, 0.012, 0.007, M.rubber, 0, 0.012, 0));
+  }
+  g.position.copy(a);
+  g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+  return g;
+}
+
+function cable(M, H, c, showLight) {
+  const raw = c.domain === 'optical' ? withSlack(c.points) : c.points;
+  const pts = raw.map((p) => new THREE.Vector3(...p));
   const r = RADIUS[c.domain] ?? 0.002;
+  // The cable leaves the connectors after their bodies (≈ 3 cm along the first segment).
+  const d0 = new THREE.Vector3().subVectors(pts[1], pts[0]).normalize();
+  const d1 = new THREE.Vector3().subVectors(pts.at(-2), pts.at(-1)).normalize();
+  const e0 = pts[0].clone().addScaledVector(d0, 0.028), e1 = pts.at(-1).clone().addScaledVector(d1, 0.028);
+  const path = [e0, ...pts.slice(1, -1), e1];
+  const curve = new THREE.CatmullRomCurve3(path, false, 'centripetal');
+  const len = curve.getLength();
   const color = JACKET[c.jacket] ?? JACKET.unknown;
   const k = c.domain === 'optical' && showLight ? glow(c.power) : 0;
   const mat = new THREE.MeshStandardMaterial({
-    color, roughness: c.domain === 'electrical' ? 0.45 : 0.6, metalness: 0.05,
+    color, roughness: c.domain === 'electrical' ? 0.42 : 0.55, metalness: 0.05,
     emissive: k > 0 ? GLOW_COLOR : 0x000000, emissiveIntensity: k > 0 ? 0.25 + 2.2 * k : 0,
   });
-  const mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, Math.max(24, Math.round(len * 120)), r, 8, false), mat);
+  const mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, Math.max(32, Math.round(len * 160)), r, 10, false), mat);
   mesh.castShadow = true;
   mesh.userData = { cable: `${c.from} → ${c.to}`, power: c.power, domain: c.domain };
   const g = new THREE.Group();
   g.add(mesh);
-  // Boots at both ends.
-  for (const [a, b] of [[pts[0], pts[1]], [pts.at(-1), pts.at(-2)]]) {
-    const dir = new THREE.Vector3().subVectors(b, a).normalize();
-    const boot = new THREE.Mesh(new THREE.CylinderGeometry(r * 2.1, r * 2.1, 0.016, 12), c.domain === 'optical' ? M.blue : c.domain === 'electrical' ? M.gold : M.steel);
-    boot.position.copy(a).addScaledVector(dir, 0.01);
-    boot.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
-    g.add(boot);
-  }
+  g.add(plug(M, H, c.domain, r, pts[0], d0));
+  g.add(plug(M, H, c.domain, r, pts.at(-1), d1));
   return g;
 }
 
@@ -442,20 +852,38 @@ function labelSprite(id, text, accent) {
   return sp;
 }
 
+/** Image-based lighting from a neutral room (reflections on metal); once per renderer. */
+const envs = new WeakMap();
+export function environment(renderer) {
+  if (!renderer) return null;
+  if (!envs.has(renderer)) {
+    const pm = new THREE.PMREMGenerator(renderer);
+    envs.set(renderer, pm.fromScene(new RoomEnvironment(), 0.04).texture);
+    pm.dispose();
+  }
+  return envs.get(renderer);
+}
+
 /**
  * Build the bench scene.
- * opts: { ports, portValues, reports, eyes, displayOf(kind, params, report), labelOf(kind),
- *         showLight, showLabels, selected }
+ * opts: { ports, portValues, reports, eyes, settings, displayOf(kind, params, report),
+ *         labelOf(kind), showLight, showLabels, selected, renderer }
  * Returns { scene, layout, pickables, bounds: THREE.Box3, select(id), dispose() }.
  */
 export function createBench(graph, opts = {}) {
   const layout = benchLayout(graph, opts.ports ?? {}, opts.portValues ?? {});
   const M = palette();
+  const H = hardware(M);
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x0b0d12);
   scene.fog = new THREE.Fog(0x0b0d12, 6, 18);
-  scene.add(new THREE.HemisphereLight(0xdde6ff, 0x20232a, 0.9));
-  const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+  const env = environment(opts.renderer);
+  if (env) {
+    scene.environment = env;
+    scene.environmentIntensity = 0.55;
+  }
+  scene.add(new THREE.HemisphereLight(0xdde6ff, 0x20232a, env ? 0.35 : 0.9));
+  const sun = new THREE.DirectionalLight(0xffffff, 2.0);
   const t = layout.table;
   const cx = (t.x0 + t.x1) / 2, cz = (t.z0 + t.z1) / 2;
   sun.position.set(cx - 1.2, 3, cz + 2.2);
@@ -464,44 +892,62 @@ export function createBench(graph, opts = {}) {
   sun.shadow.mapSize.set(2048, 2048);
   const span = Math.max(t.x1 - t.x0, t.z1 - t.z0) * 0.75 + 0.6;
   Object.assign(sun.shadow.camera, { left: -span, right: span, top: span, bottom: -span, near: 0.5, far: 8 });
-  sun.shadow.bias = -0.0005;
+  sun.shadow.bias = -0.0004;
+  sun.shadow.normalBias = 0.002;
+  sun.shadow.radius = 3;
   scene.add(sun, sun.target);
-  const fill = new THREE.DirectionalLight(0x9fb7ff, 0.6);
+  const fill = new THREE.DirectionalLight(0x9fb7ff, 0.5);
   fill.position.set(cx + 2, 1.5, cz - 1);
   scene.add(fill);
-  scene.add(furniture(M, layout));
+  scene.add(furniture(M, H, layout));
 
+  const shTex = texture(X.contactShadow());
+  const shadowMat = shTex ? new THREE.MeshBasicMaterial({ map: shTex, transparent: true, depthWrite: false }) : null;
+  // Optical power arriving at each part (for the beams of free-space optics).
+  const inPower = {};
+  for (const c of layout.cables) {
+    const id = c.to.slice(0, c.to.lastIndexOf('.'));
+    if (c.power > 0) inPower[id] = (inPower[id] ?? 0) + c.power;
+  }
   const pickables = [];
   const groups = {};
+  const labels = [];
   for (const p of layout.parts) {
     const report = opts.reports?.[p.id];
     const display = opts.displayOf ? opts.displayOf(p.kind, p.params, report) : null;
     const g = new THREE.Group();
-    const model = partModel(p, { M, report, eyes: opts.eyes, display });
-    g.add(model);
+    g.add(partModel(p, { M, H, report, eyes: opts.eyes, display, inPower: inPower[p.id], settings: opts.settings ?? graph?.settings }));
+    const cs = p.place === 'table' ? contact(shadowMat, p.w, p.d) : null;
+    if (cs) g.add(cs);
     g.position.set(p.x, p.y, p.z);
     g.userData.nodeId = p.id;
-    // Connectors (in world coordinates relative to the group).
+    // Connectors (relative to the group); edge launchers on evaluation boards.
+    const pcbKinds = ['coherent_frontend', 'driver', 'tia', 'ffe', 'receiver_output', 'eml', 'vcsel'];
     for (const [key, at] of Object.entries(p.pos ?? {})) {
       const [side, name] = key.split(':');
       const list = side === 'in' ? opts.ports?.[p.id]?.inputs : opts.ports?.[p.id]?.outputs;
       const ty = (list ?? []).find((x) => x.name === name)?.type ?? 'optical';
       const dom = ty.startsWith('electrical') ? 'electrical' : ty === 'data' ? 'data' : 'optical';
-      const j = jack(M, dom, [at[0] - p.x, at[1] - p.y, at[2] - p.z], p.dir[key]);
-      g.add(j);
+      g.add(jack(M, H, dom, [at[0] - p.x, at[1] - p.y, at[2] - p.z], p.dir[key], pcbKinds.includes(p.kind)));
+      // Front-panel lettering under instrument jacks.
+      if (p.place === 'shelf') {
+        const lab = X.printed([{ text: name.toUpperCase(), size: 44 }], { w: 128, h: 48, align: 'center' });
+        g.add(decal(lab, 0.022, 0.008, at[0] - p.x, at[1] - p.y - 0.012, at[2] - p.z + 0.0035));
+      }
     }
     if (opts.showLabels !== false) {
       const sp = labelSprite(p.id, opts.labelOf ? opts.labelOf(p.kind) : p.kind, p.modelled ? '#39425a' : '#f6a03a');
       if (sp) {
         sp.position.set(0, p.h + 0.06, 0);
         g.add(sp);
+        labels.push(sp);
       }
     }
     scene.add(g);
     pickables.push(g);
     groups[p.id] = g;
   }
-  for (const c of layout.cables) scene.add(cable(M, c, opts.showLight !== false));
+  for (const c of layout.cables) scene.add(cable(M, H, c, opts.showLight !== false));
 
   // Selection marker: a box outline around the selected part.
   let marker = null;
@@ -515,7 +961,7 @@ export function createBench(graph, opts = {}) {
     const g = groups[id];
     if (!g) return;
     const b = new THREE.Box3();
-    for (const ch of g.children) if (!ch.isSprite) b.expandByObject(ch);
+    for (const ch of g.children) if (!ch.isSprite && ch.material !== shadowMat) b.expandByObject(ch);
     b.expandByScalar(0.008);
     marker = new THREE.Box3Helper(b, new THREE.Color('#f6a03a'));
     marker.material.depthTest = false;
@@ -524,8 +970,9 @@ export function createBench(graph, opts = {}) {
   }
   if (opts.selected) select(opts.selected);
 
+  scene.updateMatrixWorld(true);
   const bounds = new THREE.Box3();
-  for (const g of pickables) bounds.expandByObject(g);
+  for (const g of pickables) for (const ch of g.children) if (!ch.isSprite) bounds.expandByObject(ch);
   bounds.expandByPoint(new THREE.Vector3(t.x0, 0, t.z0)).expandByPoint(new THREE.Vector3(t.x1, 0, t.z1));
 
   function dispose() {
@@ -539,14 +986,25 @@ export function createBench(graph, opts = {}) {
       }
     });
     for (const m of Object.values(M)) m.dispose();
+    for (const gm of Object.values(H.G)) gm.dispose();
   }
-  return { scene, layout, pickables, bounds, select, dispose };
+  /** Labels keep a readable size on screen: world size ∝ distance, within 4 … 22 cm. */
+  const tmp = new THREE.Vector3();
+  function scaleLabels(camera) {
+    for (const sp of labels) {
+      const dist = camera.position.distanceTo(sp.getWorldPosition(tmp));
+      const sw = Math.max(0.04, Math.min(0.22, dist * 0.085));
+      sp.scale.set(sw, sw * (84 / 320), 1);
+    }
+  }
+  return { scene, layout, pickables, bounds, select, dispose, scaleLabels };
 }
 
-/** The node id under a ray (THREE.Raycaster), or null. */
+/** The node id under a ray (THREE.Raycaster), or null. Contact shadows are not hit targets. */
 export function pick(raycaster, pickables) {
   const hits = raycaster.intersectObjects(pickables, true);
   for (const h of hits) {
+    if (h.object.material?.transparent && h.object.material?.depthWrite === false && !h.object.isSprite) continue;
     let o = h.object;
     while (o && !o.userData?.nodeId) o = o.parent;
     if (o) return o.userData.nodeId;

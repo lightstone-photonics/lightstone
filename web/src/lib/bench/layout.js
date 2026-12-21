@@ -251,3 +251,17 @@ export function glow(power) {
   const dbm = 10 * Math.log10(power / 1e-3);
   return Math.max(0, Math.min(1, (dbm + 30) / 50));
 }
+
+/**
+ * Controls that can be turned on the bench: parameter path, range, step, display unit and
+ * scale (display = value × scale). Values outside the range are clamped while turning.
+ */
+export const CONTROLS = {
+  attenuator: { path: 'loss_db', label: 'Attenuation', min: 0, max: 30, step: 0.1, unit: 'dB', def: 0 },
+  laser: { path: 'power_dbm', label: 'Laser power', min: -10, max: 20, step: 0.1, unit: 'dBm', def: 13 },
+  edfa: { path: 'pump_power', label: 'Pump power', min: 0, max: 1, step: 0.005, unit: 'mW', scale: 1e3, def: 0.1 },
+  iq_dac: { path: 'v_pp', label: 'Drive voltage', min: 0, max: 6, step: 0.05, unit: 'Vpp', def: 1.8 },
+  waveplate: { path: 'angle', label: 'Waveplate angle', min: -Math.PI / 2, max: Math.PI / 2, step: Math.PI / 360, unit: '°', scale: 180 / Math.PI, def: 0 },
+  polarizer: { path: 'angle', label: 'Polarizer angle', min: -Math.PI / 2, max: Math.PI / 2, step: Math.PI / 360, unit: '°', scale: 180 / Math.PI, def: 0 },
+  polarization_controller: { path: 'angles.#', label: 'Paddle # angle', min: -Math.PI / 2, max: Math.PI / 2, step: Math.PI / 360, unit: '°', scale: 180 / Math.PI, def: 0 },
+};

@@ -102,3 +102,41 @@ test('bench scene: one pickable group per node; a ray from above picks the part 
   assert.ok(tri < 250000 && meshes < 2000, `${Math.round(tri)} triangles in ${meshes} meshes`);
   b.dispose();
 });
+
+test('bench checks: laser classes, light path and power budget, overload and plug pairs', async () => {
+  const { class1Limit, laserClass, lightPath, benchChecks, plugPair } = await import('../src/lib/bench/checks.js');
+  // IEC 60825-1 (approximate): 10 mW at 1550 nm, 15.6 mW at 1310 nm (edition 2), 0.39·C4 mW at 850 nm.
+  assert.equal(class1Limit(1550e-9), 10e-3);
+  assert.equal(class1Limit(1310e-9), 15.6e-3);
+  assert.ok(Math.abs(class1Limit(850e-9) - 0.39e-3 * 10 ** 0.3) < 1e-9);
+  assert.equal(laserClass(5e-3, 1550e-9), '1');
+  assert.equal(laserClass(40e-3, 1550e-9), '3R');
+  assert.equal(laserClass(0.1, 1550e-9), '3B');
+  assert.equal(laserClass(0.1, 980e-9), '3B');
+  assert.equal(laserClass(1, 980e-9), '4');
+  const ports = portsFrom(parts);
+  // Port powers as a run gives them (W).
+  const pv = { las: { out: { type: 'optical', average_power: 0.04 } }, mod: { out: { type: 'optical', average_power: 1.15e-3 } },
+    fib: { out: { type: 'optical', average_power: 2.8e-5 } }, att: { out: { type: 'optical', average_power: 2.8e-5 } },
+    amp: { out: { type: 'optical', average_power: 7.8e-3 } }, lo: { out: { type: 'optical', average_power: 0.02 } } };
+  const L = lightPath(parts, ports, pv, 'fib');
+  assert.deepEqual(L.nodes.slice(0, 4), ['las', 'mod', 'fib', 'att']);
+  assert.ok(L.nodes.includes('fe') && L.nodes.includes('lo') && L.nodes.includes('osa'));
+  const row = (id) => L.rows.find((r) => r.id === id);
+  assert.ok(Math.abs(row('mod').gainDb - 10 * Math.log10(1.15e-3 / 0.04)) < 1e-9);
+  assert.ok(Math.abs(row('fib').gainDb + 16.13) < 0.01);
+  assert.equal(row('las').pin, null);
+  assert.ok(L.analyzers.includes('dsp'), L.analyzers.join());
+  assert.ok(L.wires.includes('las.out>mod.in'));
+  const C = benchChecks({ graph: parts, ports, portValues: pv, warnings: [{ node: 'amp', message: 'w' }], issues: [] });
+  const laser = C.filter((c) => c.level === 'laser');
+  assert.deepEqual(laser.map((c) => [c.node, c.laserClass]).sort(), [['las', '3R'], ['lo', '3R']]);
+  assert.ok(C.some((c) => c.node === 'amp' && c.level === 'warning'));
+  // A PIN with +5 dBm is overloaded.
+  const g2 = { nodes: [{ id: 'a', kind: 'laser' }, { id: 'p', kind: 'pin' }], wires: [{ from: 'a.out', to: 'p.in' }] };
+  const p2 = { a: { inputs: [], outputs: [{ name: 'out', type: 'optical' }] }, p: { inputs: [{ name: 'in', type: 'optical' }], outputs: [] } };
+  const C2 = benchChecks({ graph: g2, ports: p2, portValues: { a: { out: { type: 'optical', average_power: 3.2e-3 } } } });
+  assert.ok(C2.some((c) => c.node === 'p' && /overload/.test(c.message)));
+  assert.deepEqual(plugPair({ node: 'a', port: 'out', side: 'out', type: 'optical' }, { node: 'p', port: 'in', side: 'in', type: 'optical' }), { from: 'a.out', to: 'p.in' });
+  assert.ok(plugPair({ node: 'a', port: 'out', side: 'out', type: 'optical' }, { node: 'p', port: 'i', side: 'in', type: 'electrical (voltage)' }).error);
+});

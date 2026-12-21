@@ -220,3 +220,73 @@ export function drawLabel(g, w, h, id, label, accent) {
   text(g, id, 14, h * 0.3, 36, '#ffffff');
   text(g, label, 14, h * 0.74, size, '#c3cbdb');
 }
+
+/**
+ * Warning sign above a part: 'laser' (laser hazard symbol with the class), 'warning'
+ * (amber triangle) or 'error' (red disc).
+ */
+export function drawSign(g, w, h, level, text = '') {
+  g.clearRect(0, 0, w, h);
+  const cx = w / 2;
+  if (level === 'error') {
+    g.fillStyle = '#d93a3a';
+    g.beginPath(); g.arc(cx, h * 0.42, h * 0.38, 0, 2 * Math.PI); g.fill();
+    g.strokeStyle = '#ffffff'; g.lineWidth = h * 0.05; g.stroke();
+    g.fillStyle = '#ffffff';
+    g.font = `bold ${h * 0.5}px Arial, sans-serif`;
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText('!', cx, h * 0.44);
+    return;
+  }
+  // Triangle (ISO 7010 style): yellow with black border.
+  const top = h * 0.06, base = h * 0.8, half = (base - top) / Math.sqrt(3);
+  g.lineJoin = 'round';
+  g.fillStyle = level === 'laser' ? '#ffd400' : '#ffb020';
+  g.strokeStyle = '#111111';
+  g.lineWidth = h * 0.07;
+  g.beginPath(); g.moveTo(cx, top); g.lineTo(cx + half * 1.15, base); g.lineTo(cx - half * 1.15, base); g.closePath();
+  g.fill(); g.stroke();
+  g.fillStyle = '#111111';
+  if (level === 'laser') {
+    // Laser symbol: a sunburst with a beam to the right (ISO 7010 W004).
+    const sy = base - (base - top) * 0.36, r = h * 0.075;
+    g.beginPath(); g.arc(cx - h * 0.04, sy, r, 0, 2 * Math.PI); g.fill();
+    g.lineWidth = h * 0.028;
+    g.strokeStyle = '#111111';
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * 2 * Math.PI;
+      const r1 = r * 1.5, r2 = r * (i % 2 ? 2.2 : 2.7);
+      g.beginPath(); g.moveTo(cx - h * 0.04 + r1 * Math.cos(a), sy + r1 * Math.sin(a)); g.lineTo(cx - h * 0.04 + r2 * Math.cos(a), sy + r2 * Math.sin(a)); g.stroke();
+    }
+    g.lineWidth = h * 0.035;
+    g.beginPath(); g.moveTo(cx - h * 0.04, sy); g.lineTo(cx + half * 0.85, sy); g.stroke();
+  } else {
+    g.font = `bold ${h * 0.46}px Arial, sans-serif`;
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText('!', cx, base - (base - top) * 0.36);
+  }
+  if (text) {
+    g.font = `bold ${h * 0.16}px Arial, sans-serif`;
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = '#111111';
+    g.fillRect(cx - w * 0.3, h * 0.83, w * 0.6, h * 0.16);
+    g.fillStyle = level === 'laser' ? '#ffd400' : '#ffb020';
+    g.fillText(text, cx, h * 0.915);
+  }
+}
+
+/** Power tag on a cable of the followed light path. */
+export function drawTag(g, w, h, s) {
+  g.clearRect(0, 0, w, h);
+  g.fillStyle = 'rgba(16,19,28,0.9)';
+  g.strokeStyle = '#f08a5d';
+  g.lineWidth = 4;
+  const r = h / 2 - 3;
+  g.beginPath();
+  g.moveTo(r + 3, 3); g.lineTo(w - r - 3, 3); g.arc(w - r - 3, h / 2, r, -Math.PI / 2, Math.PI / 2); g.lineTo(r + 3, h - 3); g.arc(r + 3, h / 2, r, Math.PI / 2, 1.5 * Math.PI);
+  g.fill(); g.stroke();
+  g.fillStyle = '#ffd7b8';
+  g.font = `bold ${h * 0.5}px ui-monospace, monospace`;
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(s, w / 2, h / 2 + 1);
+}

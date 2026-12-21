@@ -7,7 +7,8 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { benchLayout, glow, SHELF_Y } from './layout.js';
+import { benchLayout, glow, SHELF_Y, CONTROLS } from './layout.js';
+export { CONTROLS };
 import * as S from './screens.js';
 import * as X from './textures.js';
 
@@ -138,8 +139,8 @@ function hardware(M) {
     g.position.set(x, y, z);
     return g;
   };
-  /** Rotary knob facing +z with grip ridges and an indicator. */
-  const knob = (r, depth, x, y, z) => {
+  /** Rotary knob facing +z with grip ridges and an indicator, turned to `frac` (0 … 1 of 270°). */
+  const knob = (r, depth, x, y, z, frac = 0.5) => {
     const g = new THREE.Group();
     g.add(cyl(r, depth, M.black, 0, 0, depth / 2, 'z', 32));
     g.add(cyl(r * 0.78, 0.0015, M.brushed, 0, 0, depth + 0.0007, 'z', 32));
@@ -154,6 +155,7 @@ function hardware(M) {
     }
     g.add(box(0.0012, r * 0.6, 0.0006, M.panel, 0, r * 0.15, depth + 0.0016));
     g.position.set(x, y, z);
+    g.rotation.z = (0.75 - 1.5 * Math.max(0, Math.min(1, frac))) * Math.PI;
     return g;
   };
   return { G, screw, knob };
@@ -231,7 +233,9 @@ function instrument(M, H, w, h, d, drawScreen, opts = {}) {
       k.position.set(px0 + ((px1 - px0) * (i + 0.5)) / cols, h * 0.82 - j * 0.014, f + 0.005);
       g.add(k);
     }
-    g.add(H.knob(Math.min(0.016, (px1 - px0) * 0.3), 0.012, (px0 + px1) / 2, h * 0.82 - rows * 0.014 - 0.024, f + 0.003));
+    const kn = H.knob(Math.min(0.016, (px1 - px0) * 0.3), 0.012, (px0 + px1) / 2, h * 0.82 - rows * 0.014 - 0.024, f + 0.003, opts.knobFrac ?? 0.5);
+    if (opts.control) kn.userData.control = opts.control;
+    g.add(kn);
   }
   // Power switch and LED, bottom left.
   g.add(rbox(0.014, 0.01, 0.006, M.keydark, 0.002, -w / 2 + 0.02, 0.012, f + 0.001));
@@ -380,6 +384,17 @@ function butterfly(M, H, y, len = 0.03) {
   return g;
 }
 
+// ---- controls ----------------------------------------------------------------------------------
+const fracOf = (c, v) => ((v ?? c.def) - c.min) / (c.max - c.min);
+/** Mark `obj` as the control of part `p` (paddle index `i` for the controller). */
+function ctl(obj, p, i = null) {
+  const c = CONTROLS[p.kind];
+  if (!c) return obj;
+  const path = i === null ? c.path : c.path.replace('#', String(i));
+  obj.userData.control = { node: p.id, ...c, path, label: i === null ? c.label : c.label.replace('#', String(i + 1)) };
+  return obj;
+}
+
 // ---- parts -------------------------------------------------------------------------------------
 /** 3D model of a part. ctx: { M, H, report, eyes, display, inPower, settings, shadowMat }. */
 function partModel(p, ctx) {
@@ -414,7 +429,7 @@ function partModel(p, ctx) {
       g.add(cyl(0.0055, 0.006, M.brushed, w * 0.08, h * 0.38, f + 0.004, 'z', 20));
       g.add(box(0.0062, 0.0012, 0.002, M.black, w * 0.08, h * 0.38 - 0.0006, f + 0.0072));
       g.add(rbox(0.014, 0.009, 0.005, M.red, 0.0015, w * 0.2, h * 0.32, f + 0.0015));
-      g.add(H.knob(0.009, 0.009, w * 0.37, h * 0.45, f + 0.0015));
+      g.add(ctl(H.knob(0.009, 0.009, w * 0.37, h * 0.45, f + 0.0015, fracOf(CONTROLS.laser, q.power_dbm)), p));
       g.add(decal(X.printed([{ text: 'TUNABLE LASER', bold: true }], { w: 512, h: 72 }), w * 0.38, w * 0.38 * (72 / 512), -w * 0.22, h * 0.9, f + 0.0018));
       for (const sx of [-1, 1]) g.add(box(0.02, 0.005, 0.02, M.rubber, sx * (w / 2 - 0.02), -0.005, 0));
       return g;
@@ -516,7 +531,7 @@ function partModel(p, ctx) {
     case 'attenuator': {
       const g = new THREE.Group();
       g.add(rbox(w, h * 0.72, d, M.panel, 0.004));
-      g.add(H.knob(0.011, 0.01, w * 0.2, h * 0.38, d / 2));
+      g.add(ctl(H.knob(0.011, 0.01, w * 0.2, h * 0.38, d / 2, fracOf(CONTROLS.attenuator, q.loss_db)), p));
       const c = canvasFor(160, 60, (x, cw, ch) => S.drawLaserPanel(x, cw, ch, [`${(q.loss_db ?? 0).toFixed(1)} dB`]));
       g.add(box(w * 0.42, h * 0.3, 0.002, M.bezel, -w * 0.18, h * 0.22, d / 2));
       g.add(screen(c, w * 0.38, h * 0.24, -w * 0.18, h * 0.37, d / 2 + 0.0012));
@@ -563,7 +578,8 @@ function partModel(p, ctx) {
       const ch0 = r?.channels?.[0];
       const g = instrument(M, H, w, h, d, (x, cw, ch) => S.drawReadout(x, cw, ch, 'EDFA', null,
         [ch0 ? `Gain ${ch0.gain_db.toFixed(1)} dB` : 'Erbium amplifier', ch0 ? `NF ${ch0.nf_db.toFixed(1)} dB` : '', `pump ${((q.pump_power ?? 0.1) * 1e3).toFixed(0)} mW · ${((q.pump_wavelength ?? 980e-9) * 1e9).toFixed(0)} nm`]),
-      { name: 'ERBIUM-DOPED FIBER AMPLIFIER', sub: q.cladding_pump ? 'cladding pumped' : 'core pumped', screenFrac: 0.45, keypad: 3, body: M.dark });
+      { name: 'ERBIUM-DOPED FIBER AMPLIFIER', sub: q.cladding_pump ? 'cladding pumped' : 'core pumped', screenFrac: 0.45, keypad: 3, body: M.dark,
+        knobFrac: fracOf(CONTROLS.edfa, q.pump_power), control: { node: p.id, ...CONTROLS.edfa } });
       for (const s of [-1, 1]) {
         g.add(box(0.012, h, 0.003, M.brushed, s * (w / 2 + 0.008), 0, d / 2 - 0.001));
         for (const yy of [h * 0.25, h * 0.75]) g.add(cyl(0.0022, 0.004, M.black, s * (w / 2 + 0.008), yy, d / 2 + 0.001, 'z', 12));
@@ -588,7 +604,7 @@ function partModel(p, ctx) {
       mount.add(optic);
       mount.add(box(0.002, 0.011, 0.0015, M.red, 0.0045, 0.0105, 0));
       mount.position.set(0, top, 0);
-      g.add(mount);
+      g.add(ctl(mount, p));
       for (const s of [-1, 1]) {
         g.add(post(M, H, s * (w / 2 - 0.016), top - 0.02, 0));
         g.add(collimator(M, s * (w / 2 - 0.016), top, -s));
@@ -640,7 +656,7 @@ function partModel(p, ctx) {
         }
         holder.position.set(x, 0.016, 0);
         holder.rotation.x = angles[i] ?? 0;
-        g.add(holder);
+        g.add(ctl(holder, p, i));
         g.add(cyl(0.0025, 0.012, M.steel, x, 0.046, 0, 'x', 12));
       }
       g.add(cyl(0.0011, w * 0.98, fiber, 0, 0.014, 0, 'x', 8));
@@ -695,7 +711,7 @@ function partModel(p, ctx) {
     case 'iq_dac':
       return instrument(M, H, w, h, d, (x, cw, ch) => S.drawReadout(x, cw, ch, 'Arbitrary waveform generator', null,
         ['2 channels: I, Q', `${(q.v_pp ?? 1.8).toFixed(2)} Vpp · ${((q.bandwidth ?? 25e9) / 1e9).toFixed(0)} GHz`, q.pulse === 'nrz' ? 'NRZ' : `RRC β = ${(q.rolloff ?? 0.1).toFixed(2)}`]),
-      { name: 'ARBITRARY WAVEFORM GENERATOR', sub: `2 ch · ${((q.bandwidth ?? 25e9) / 1e9).toFixed(0)} GHz` });
+      { name: 'ARBITRARY WAVEFORM GENERATOR', sub: `2 ch · ${((q.bandwidth ?? 25e9) / 1e9).toFixed(0)} GHz`, knobFrac: fracOf(CONTROLS.iq_dac, q.v_pp), control: { node: p.id, ...CONTROLS.iq_dac } });
     case 'prbs13q':
       return instrument(M, H, w, h, d, (x, cw, ch) => S.drawData(x, cw, ch, p.kind, q), { screenFrac: 0.55, name: 'PATTERN GENERATOR', sub: (q.levels ?? 4) === 2 ? 'NRZ' : 'PAM-4', keypad: 3 });
     case 'qam_source': {
@@ -812,7 +828,8 @@ function plug(M, H, domain, r, a, dir) {
   return g;
 }
 
-function cable(M, H, c, showLight) {
+/** state: 'normal', 'on' (on the followed light path) or 'dim' (off it). */
+function cable(M, H, c, showLight, state = 'normal') {
   const raw = c.domain === 'optical' ? withSlack(c.points) : c.points;
   const pts = raw.map((p) => new THREE.Vector3(...p));
   const r = RADIUS[c.domain] ?? 0.002;
@@ -823,19 +840,22 @@ function cable(M, H, c, showLight) {
   const path = [e0, ...pts.slice(1, -1), e1];
   const curve = new THREE.CatmullRomCurve3(path, false, 'centripetal');
   const len = curve.getLength();
-  const color = JACKET[c.jacket] ?? JACKET.unknown;
-  const k = c.domain === 'optical' && showLight ? glow(c.power) : 0;
+  const color = new THREE.Color(JACKET[c.jacket] ?? JACKET.unknown);
+  if (state === 'dim') color.lerp(new THREE.Color(0x101114), 0.65);
+  const k = c.domain === 'optical' && showLight && state !== 'dim' ? glow(c.power) : 0;
+  const on = state === 'on';
   const mat = new THREE.MeshStandardMaterial({
     color, roughness: c.domain === 'electrical' ? 0.42 : 0.55, metalness: 0.05,
-    emissive: k > 0 ? GLOW_COLOR : 0x000000, emissiveIntensity: k > 0 ? 0.25 + 2.2 * k : 0,
+    emissive: k > 0 || on ? GLOW_COLOR : 0x000000, emissiveIntensity: on ? 0.9 + 2.4 * k : k > 0 ? 0.25 + 2.2 * k : 0,
   });
-  const mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, Math.max(32, Math.round(len * 160)), r, 10, false), mat);
+  const mesh = new THREE.Mesh(new THREE.TubeGeometry(curve, Math.max(32, Math.round(len * 160)), on ? r * 1.35 : r, 10, false), mat);
   mesh.castShadow = true;
-  mesh.userData = { cable: `${c.from} → ${c.to}`, power: c.power, domain: c.domain };
+  mesh.userData = { cable: { from: c.from, to: c.to, power: c.power, domain: c.domain } };
   const g = new THREE.Group();
   g.add(mesh);
   g.add(plug(M, H, c.domain, r, pts[0], d0));
   g.add(plug(M, H, c.domain, r, pts.at(-1), d1));
+  g.userData.mid = curve.getPointAt(0.5);
   return g;
 }
 
@@ -864,14 +884,32 @@ export function environment(renderer) {
   return envs.get(renderer);
 }
 
+function spriteOf(canvas, w, h, order = 12) {
+  const t = texture(canvas);
+  if (!t) return null;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true }));
+  sp.scale.set(w, h, 1);
+  sp.renderOrder = order;
+  return sp;
+}
+
+/** Signature of a report for change detection (long arrays by length and a checksum). */
+function signature(x) {
+  if (!x) return '';
+  return JSON.stringify(x, (k, v) => (Array.isArray(v) && v.length > 64 ? [v.length, v.reduce((a, b) => a + (+b || 0), 0)] : v));
+}
+
 /**
- * Build the bench scene.
+ * The bench scene, updated in place when the graph or the results change (only changed parts
+ * are rebuilt).
  * opts: { ports, portValues, reports, eyes, settings, displayOf(kind, params, report),
- *         labelOf(kind), showLight, showLabels, selected, renderer }
- * Returns { scene, layout, pickables, bounds: THREE.Box3, select(id), dispose() }.
+ *         labelOf(kind), showLight, showLabels, selected, renderer,
+ *         checks: [{ node, level, message, laserClass? }] (benchChecks),
+ *         path: { wires: ['from>to'], rows } | null (lightPath, the followed light) }
+ * Returns { scene, layout, pickables, bounds, update(graph, opts), select(id), hit(raycaster),
+ *           scaleLabels(camera), dispose() }.
  */
 export function createBench(graph, opts = {}) {
-  const layout = benchLayout(graph, opts.ports ?? {}, opts.portValues ?? {});
   const M = palette();
   const H = hardware(M);
   const scene = new THREE.Scene();
@@ -884,74 +922,195 @@ export function createBench(graph, opts = {}) {
   }
   scene.add(new THREE.HemisphereLight(0xdde6ff, 0x20232a, env ? 0.35 : 0.9));
   const sun = new THREE.DirectionalLight(0xffffff, 2.0);
-  const t = layout.table;
-  const cx = (t.x0 + t.x1) / 2, cz = (t.z0 + t.z1) / 2;
-  sun.position.set(cx - 1.2, 3, cz + 2.2);
-  sun.target.position.set(cx, 0, cz);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
-  const span = Math.max(t.x1 - t.x0, t.z1 - t.z0) * 0.75 + 0.6;
-  Object.assign(sun.shadow.camera, { left: -span, right: span, top: span, bottom: -span, near: 0.5, far: 8 });
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.002;
   sun.shadow.radius = 3;
   scene.add(sun, sun.target);
   const fill = new THREE.DirectionalLight(0x9fb7ff, 0.5);
-  fill.position.set(cx + 2, 1.5, cz - 1);
   scene.add(fill);
-  scene.add(furniture(M, H, layout));
-
   const shTex = texture(X.contactShadow());
   const shadowMat = shTex ? new THREE.MeshBasicMaterial({ map: shTex, transparent: true, depthWrite: false }) : null;
-  // Optical power arriving at each part (for the beams of free-space optics).
-  const inPower = {};
-  for (const c of layout.cables) {
-    const id = c.to.slice(0, c.to.lastIndexOf('.'));
-    if (c.power > 0) inPower[id] = (inPower[id] ?? 0) + c.power;
-  }
-  const pickables = [];
-  const groups = {};
-  const labels = [];
-  for (const p of layout.parts) {
-    const report = opts.reports?.[p.id];
-    const display = opts.displayOf ? opts.displayOf(p.kind, p.params, report) : null;
-    const g = new THREE.Group();
-    g.add(partModel(p, { M, H, report, eyes: opts.eyes, display, inPower: inPower[p.id], settings: opts.settings ?? graph?.settings }));
-    const cs = p.place === 'table' ? contact(shadowMat, p.w, p.d) : null;
-    if (cs) g.add(cs);
-    g.position.set(p.x, p.y, p.z);
-    g.userData.nodeId = p.id;
-    // Connectors (relative to the group); edge launchers on evaluation boards.
-    const pcbKinds = ['coherent_frontend', 'driver', 'tia', 'ffe', 'receiver_output', 'eml', 'vcsel'];
-    for (const [key, at] of Object.entries(p.pos ?? {})) {
-      const [side, name] = key.split(':');
-      const list = side === 'in' ? opts.ports?.[p.id]?.inputs : opts.ports?.[p.id]?.outputs;
-      const ty = (list ?? []).find((x) => x.name === name)?.type ?? 'optical';
-      const dom = ty.startsWith('electrical') ? 'electrical' : ty === 'data' ? 'data' : 'optical';
-      g.add(jack(M, H, dom, [at[0] - p.x, at[1] - p.y, at[2] - p.z], p.dir[key], pcbKinds.includes(p.kind)));
-      // Front-panel lettering under instrument jacks.
-      if (p.place === 'shelf') {
-        const lab = X.printed([{ text: name.toUpperCase(), size: 44 }], { w: 128, h: 48, align: 'center' });
-        g.add(decal(lab, 0.022, 0.008, at[0] - p.x, at[1] - p.y - 0.012, at[2] - p.z + 0.0035));
+  const shared = new Set([...Object.values(M), ...Object.values(H.G), shadowMat].filter(Boolean));
+  const free = (root) => root.traverse((o) => {
+    if (o.geometry && !shared.has(o.geometry)) o.geometry.dispose();
+    const ms = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
+    for (const m of ms) {
+      if (shared.has(m)) continue;
+      m.map?.dispose?.();
+      m.emissiveMap?.dispose?.();
+      m.dispose?.();
+    }
+  });
+
+  const api = { scene, layout: null, pickables: [], bounds: new THREE.Box3() };
+  let furniture_ = null, furnKey = '';
+  const parts = new Map(); // id → { key, group, labels }
+  let cables = new THREE.Group();
+  let overlay = new THREE.Group();
+  scene.add(cables, overlay);
+  let groups = {};
+  let labels = [];
+  let selectedId = null;
+  let marker = null;
+
+  function update(g, o = {}) {
+    const layout = benchLayout(g, o.ports ?? {}, o.portValues ?? {});
+    api.layout = layout;
+    const t = layout.table;
+    const cx = (t.x0 + t.x1) / 2, cz = (t.z0 + t.z1) / 2;
+    const fk = JSON.stringify([t, layout.shelf]);
+    if (fk !== furnKey) {
+      if (furniture_) {
+        scene.remove(furniture_);
+        free(furniture_);
+      }
+      furniture_ = furniture(M, H, layout);
+      scene.add(furniture_);
+      furnKey = fk;
+      sun.position.set(cx - 1.2, 3, cz + 2.2);
+      sun.target.position.set(cx, 0, cz);
+      const span = Math.max(t.x1 - t.x0, t.z1 - t.z0) * 0.75 + 0.6;
+      Object.assign(sun.shadow.camera, { left: -span, right: span, top: span, bottom: -span, near: 0.5, far: 8 });
+      sun.shadow.camera.updateProjectionMatrix();
+      fill.position.set(cx + 2, 1.5, cz - 1);
+    }
+    // Optical power arriving at each part (for the beams of free-space optics).
+    const inPower = {};
+    for (const c of layout.cables) {
+      const id = c.to.slice(0, c.to.lastIndexOf('.'));
+      if (c.power > 0) inPower[id] = (inPower[id] ?? 0) + c.power;
+    }
+    const wired = new Set((g?.wires ?? []).flatMap((w) => [w.from, w.to]));
+    const settings = o.settings ?? g?.settings;
+    const seen = new Set();
+    groups = {};
+    labels = [];
+    api.pickables = [];
+    for (const p of layout.parts) {
+      seen.add(p.id);
+      const report = o.reports?.[p.id];
+      const open = Object.keys(p.pos ?? {}).filter((key) => !wired.has(`${p.id}.${key.split(':')[1]}`));
+      const key = JSON.stringify([p.kind, p.params, p.x, p.y, p.z, p.pos, open, signature(report), (o.eyes?.[p.id]?.length ?? 0),
+        Math.round(100 * glow(inPower[p.id])), o.showLabels !== false, o.labelOf ? o.labelOf(p.kind) : '', settings?.baud, o.ports?.[p.id]]);
+      let e = parts.get(p.id);
+      if (!e || e.key !== key) {
+        if (e) {
+          scene.remove(e.group);
+          free(e.group);
+        }
+        const display = o.displayOf ? o.displayOf(p.kind, p.params, report) : null;
+        const grp = new THREE.Group();
+        grp.add(partModel(p, { M, H, report, eyes: o.eyes, display, inPower: inPower[p.id], settings }));
+        const cs = p.place === 'table' ? contact(shadowMat, p.w, p.d) : null;
+        if (cs) grp.add(cs);
+        grp.position.set(p.x, p.y, p.z);
+        grp.userData.nodeId = p.id;
+        // Connectors (relative to the group); edge launchers on evaluation boards; dust caps on
+        // the open ones.
+        const pcbKinds = ['coherent_frontend', 'driver', 'tia', 'ffe', 'receiver_output', 'eml', 'vcsel'];
+        const own = [];
+        for (const [k2, at] of Object.entries(p.pos ?? {})) {
+          const [side, name] = k2.split(':');
+          const list = side === 'in' ? o.ports?.[p.id]?.inputs : o.ports?.[p.id]?.outputs;
+          const ty = (list ?? []).find((x) => x.name === name)?.type ?? 'optical';
+          const dom = ty.startsWith('electrical') ? 'electrical' : ty === 'data' ? 'data' : 'optical';
+          const local = [at[0] - p.x, at[1] - p.y, at[2] - p.z];
+          const j = jack(M, H, dom, local, p.dir[k2], pcbKinds.includes(p.kind));
+          j.userData.jack = { node: p.id, port: name, side, type: ty };
+          if (open.includes(k2) && dom !== 'data') {
+            const cap = cyl(dom === 'optical' ? 0.0044 : 0.0037, 0.008, dom === 'optical' ? M.rubber : M.red, 0, 0, 0.012, 'z', 16);
+            j.add(cap);
+          }
+          grp.add(j);
+          if (p.place === 'shelf') {
+            const lab = X.printed([{ text: name.toUpperCase(), size: 44 }], { w: 128, h: 48, align: 'center' });
+            grp.add(decal(lab, 0.022, 0.008, local[0], local[1] - 0.012, local[2] + 0.0035));
+          }
+        }
+        if (o.showLabels !== false) {
+          const sp = labelSprite(p.id, o.labelOf ? o.labelOf(p.kind) : p.kind, p.modelled ? '#39425a' : '#f6a03a');
+          if (sp) {
+            sp.position.set(0, p.h + 0.06, 0);
+            grp.add(sp);
+            own.push(sp);
+          }
+        }
+        e = { key, group: grp, labels: own, part: p };
+        parts.set(p.id, e);
+        scene.add(grp);
+      }
+      e.part = p;
+      groups[p.id] = e.group;
+      labels.push(...e.labels);
+      api.pickables.push(e.group);
+    }
+    for (const [id, e] of parts) {
+      if (!seen.has(id)) {
+        scene.remove(e.group);
+        free(e.group);
+        parts.delete(id);
       }
     }
-    if (opts.showLabels !== false) {
-      const sp = labelSprite(p.id, opts.labelOf ? opts.labelOf(p.kind) : p.kind, p.modelled ? '#39425a' : '#f6a03a');
-      if (sp) {
-        sp.position.set(0, p.h + 0.06, 0);
-        g.add(sp);
+    // Cables (all rebuilt: cheap), the followed light path and the warning signs.
+    scene.remove(cables);
+    free(cables);
+    cables = new THREE.Group();
+    const onPath = new Set(o.path?.wires ?? []);
+    const following = onPath.size > 0;
+    for (const c of layout.cables) {
+      const st = !following ? 'normal' : onPath.has(`${c.from}>${c.to}`) ? 'on' : 'dim';
+      cables.add(cable(M, H, c, o.showLight !== false, st));
+    }
+    scene.add(cables);
+    scene.remove(overlay);
+    free(overlay);
+    overlay = new THREE.Group();
+    if (following) {
+      for (const cg of cables.children) {
+        const u = cg.children[0].userData.cable;
+        if (!onPath.has(`${u.from}>${u.to}`) || !(u.power > 0)) continue;
+        const c = S.makeCanvas(256, 72);
+        if (!c) continue;
+        S.drawTag(c.getContext('2d'), 256, 72, `${(10 * Math.log10(u.power / 1e-3)).toFixed(1)} dBm`);
+        const sp = spriteOf(c, 0.09, 0.025, 13);
+        sp.position.copy(cg.userData.mid).add(new THREE.Vector3(0, 0.035, 0));
+        sp.userData.tag = true;
+        overlay.add(sp);
         labels.push(sp);
       }
     }
-    scene.add(g);
-    pickables.push(g);
-    groups[p.id] = g;
+    // One sign per part, the most severe level: error > laser > warning.
+    const rank = { error: 3, laser: 2, warning: 1 };
+    const byNode = {};
+    for (const c of o.checks ?? []) {
+      (byNode[c.node] ??= []).push(c);
+    }
+    for (const [id, list] of Object.entries(byNode)) {
+      const p = layout.parts.find((x) => x.id === id);
+      if (!p) continue;
+      const top = list.reduce((a, b) => (rank[b.level] > rank[a.level] ? b : a));
+      const c = S.makeCanvas(160, 160);
+      if (!c) continue;
+      S.drawSign(c.getContext('2d'), 160, 160, top.level, top.level === 'laser' ? `CLASS ${top.laserClass}` : list.length > 1 ? `${list.length}` : '');
+      const sp = spriteOf(c, 0.05, 0.05, 14);
+      sp.position.set(p.x + p.w / 2 + 0.01, p.y + p.h + 0.11, p.z);
+      sp.userData.sign = { node: id, checks: list };
+      overlay.add(sp);
+      labels.push(sp);
+    }
+    scene.add(overlay);
+    select(selectedId ?? o.selected ?? null);
+    scene.updateMatrixWorld(true);
+    api.bounds = new THREE.Box3();
+    for (const grp of api.pickables) for (const ch of grp.children) if (!ch.isSprite) api.bounds.expandByObject(ch);
+    api.bounds.expandByPoint(new THREE.Vector3(t.x0, 0, t.z0)).expandByPoint(new THREE.Vector3(t.x1, 0, t.z1));
   }
-  for (const c of layout.cables) scene.add(cable(M, H, c, opts.showLight !== false));
 
   // Selection marker: a box outline around the selected part.
-  let marker = null;
   function select(id) {
+    selectedId = id;
     if (marker) {
       scene.remove(marker);
       marker.geometry.dispose();
@@ -968,36 +1127,51 @@ export function createBench(graph, opts = {}) {
     marker.renderOrder = 11;
     scene.add(marker);
   }
-  if (opts.selected) select(opts.selected);
 
-  scene.updateMatrixWorld(true);
-  const bounds = new THREE.Box3();
-  for (const g of pickables) for (const ch of g.children) if (!ch.isSprite) bounds.expandByObject(ch);
-  bounds.expandByPoint(new THREE.Vector3(t.x0, 0, t.z0)).expandByPoint(new THREE.Vector3(t.x1, 0, t.z1));
-
-  function dispose() {
-    scene.traverse((o) => {
-      o.geometry?.dispose?.();
-      const ms = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
-      for (const m of ms) {
-        m.map?.dispose?.();
-        m.emissiveMap?.dispose?.();
-        m.dispose?.();
+  /** What is under a ray: { type: 'control' | 'jack' | 'cable' | 'sign' | 'part', … } or null. */
+  function hit(raycaster) {
+    const hits = raycaster.intersectObjects([overlay, ...api.pickables, cables], true);
+    for (const h of hits) {
+      const m = h.object.material;
+      if (m === shadowMat || (m?.transparent && m?.depthWrite === false && !h.object.isSprite && !m.blending)) continue;
+      if (h.object.userData?.tag) continue;
+      for (let o = h.object; o; o = o.parent) {
+        const u = o.userData ?? {};
+        if (u.sign) return { type: 'sign', ...u.sign };
+        if (u.control) return { type: 'control', control: u.control, object: o };
+        if (u.jack) return { type: 'jack', jack: u.jack, object: o };
+        if (u.cable) return { type: 'cable', cable: u.cable };
+        if (u.nodeId) return { type: 'part', node: u.nodeId };
       }
-    });
-    for (const m of Object.values(M)) m.dispose();
-    for (const gm of Object.values(H.G)) gm.dispose();
+    }
+    return null;
   }
-  /** Labels keep a readable size on screen: world size ∝ distance, within 4 … 22 cm. */
+
+  /** Labels keep a readable size on screen: world size ∝ distance, within limits. */
   const tmp = new THREE.Vector3();
   function scaleLabels(camera) {
     for (const sp of labels) {
       const dist = camera.position.distanceTo(sp.getWorldPosition(tmp));
-      const sw = Math.max(0.04, Math.min(0.22, dist * 0.085));
-      sp.scale.set(sw, sw * (84 / 320), 1);
+      if (sp.userData.sign) {
+        const s = Math.max(0.025, Math.min(0.08, dist * 0.035));
+        sp.scale.set(s, s, 1);
+      } else if (sp.userData.tag) {
+        const s = Math.max(0.045, Math.min(0.14, dist * 0.045));
+        sp.scale.set(s, s * (72 / 256), 1);
+      } else {
+        const s = Math.max(0.04, Math.min(0.22, dist * 0.085));
+        sp.scale.set(s, s * (84 / 320), 1);
+      }
     }
   }
-  return { scene, layout, pickables, bounds, select, dispose, scaleLabels };
+
+  function dispose() {
+    free(scene);
+    for (const m of shared) m.dispose?.();
+  }
+
+  update(graph, opts);
+  return Object.assign(api, { update, select, hit, scaleLabels, dispose });
 }
 
 /** The node id under a ray (THREE.Raycaster), or null. Contact shadows are not hit targets. */

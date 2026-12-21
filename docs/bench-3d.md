@@ -89,16 +89,74 @@ Kinds without a model are a grey box with an orange label.
 ## Using it
 
 - **Navigation:** drag to orbit, right-drag to pan, scroll to zoom.
-- **Selection:** click a part, or its name in the parts list, to select it. The side panel shows its readout. On closing (Escape or *Show in the editor*), the part is selected in the editor.
+- **Selection:** click a part, or its name in the parts list, to select it. The side panel shows its readout, its controls, its jacks and its warnings. On closing (Escape or *Show in the editor*), the part is selected in the editor.
 - **Parts list:** groups the parts by kind with their count, a starting point for a parts list of a real setup.
 - **Export:** *PNG* saves the current view.
-- **Performance:** three.js (about 200 kB gzipped) is loaded only when the view is opened.
+- **Loading:** three.js (about 210 kB gzipped) is loaded only when the view is opened.
+
+## Operating the bench
+
+The bench changes the graph like the editor does. Every change re-runs the simulation (with *Live update* on), is one undo step, and is saved with the graph.
+
+**Turning controls.** Drag up or right to turn up; 300 px cover the full range. The mouse wheel steps finer, and Shift steps 10 times coarser. The value shows while turning, and the selected part's panel has the same controls as sliders. The controls:
+
+| Part | Control | Range |
+|---|---|---|
+| attenuator | knob: attenuation | 0 … 30 dB |
+| laser | knob: output power | −10 … +20 dBm |
+| EDFA | knob: pump power | 0 … 1000 mW |
+| IQ DAC (AWG) | knob: drive voltage | 0 … 6 Vpp |
+| waveplate, polarizer | rotation mount: angle | −90° … +90° |
+| polarization controller | each paddle: angle | −90° … +90° |
+
+**Plugging cables.**
+- **Plug:** click an open jack, then the jack it should connect to; open jacks have dust caps. Or use *Plug…* and *Connect here* in the panels.
+- **Unplug:** click a cable, then *Unplug*, or use *Unplug* in a part's jack list.
+- **Rules:** as in the editor. An output connects to an input of the same signal type. An optical output already feeding a part asks for a splitter. Escape cancels a half-made connection.
+
+**Follow the light.** *Follow the light* on a selected part highlights its whole optical path: the parts it is connected to by optical cables, upstream and downstream. The other cables are dimmed, and every lit cable carries a tag with its power. The panel shows the **power budget** in signal order:
+- for each part, the power arriving (the sum over its optical inputs) and leaving (the sum over its optical outputs), with the gain or loss in dB;
+- the readouts of the analyzers the path reaches (BER, SNR, OSNR, peak).
+
+For example, in `coherent-parts-32gbd`: laser 16.0 dBm → IQ modulator −15.4 dB → 80 km −16.0 dB → attenuator → EDFA +25.5 dB → front end, with the DSP's BER and SNR at the end. The numbers are the run's average powers, the same as on the editor's wires.
+
+## Warnings and laser classes
+
+Problems stand on the part as a sign; hovering shows the message, and the panel lists all of them.
+
+- **Errors** (red): the engine's problems, for example an input that is not connected. The graph is then not simulated.
+- **Warnings** (amber):
+  - the engine's warnings from the run, for example pump light reaching a photodiode or a doped fiber without pump;
+  - a photodiode receiving more than +3 dBm, a typical overload of a PIN receiver (an illustrative value: check the datasheet);
+  - multimode light (from a VCSEL or multimode fiber) entering a single-mode part.
+- **Laser classes** (yellow laser sign with the class): every part whose optical output carries more than the Class 1 limit. That is the accessible emission at an open connector. The class follows from the simulated average power and the most restrictive wavelength present, using the continuous-wave limits of IEC 60825-1:2014 for a small source ([RP Photonics: laser safety classes](https://www.rp-photonics.com/laser_safety_classes.html)):
+
+| Wavelength | Class 1 limit |
+|---|---|
+| 700–1050 nm | 0.39 mW × C4, C4 = 10^(0.002(λ/nm − 700)); 0.78 mW at 850 nm |
+| 1050–1200 nm | 1.95 mW |
+| 1200–1400 nm | 15.6 mW (the edition-2 value; edition 3 is higher there, so this is conservative) |
+| above 1400 nm | 10 mW |
+
+Class 3R is up to 5 × the Class 1 limit, Class 3B up to 0.5 W, and above that Class 4. Class 1M and other conditions are not considered. In the coherent examples the 16 dBm laser (40 mW) and the 13 dBm LO (20 mW) at 1550 nm are about Class 3R; a 100 mW pump at 980 nm is Class 3B. **This is an approximation for planning, not a laser safety assessment.**
+
+There is no check of connector types (APC/UPC), because the graph does not describe them.
 
 ## Limits
 
 - **Not real geometry:** sizes are typical, not of specific products, and positions follow the graph canvas, not a real table plan. Lengths of patch cords are cosmetic; the simulated fiber lengths are on the spools' labels.
 - **Light along the cables:** the glow shows the power at the cable's source port. Losses along a patch cord are not part of the model (patch cords are wires in the graph).
+- **Controls and checks cover what the graph models:** connectors have no APC/UPC type, patch cords have no loss, and the photodiode overload is a typical value, not a datasheet value.
 - **Not a digital twin yet:** nothing is synchronized with a real setup. Measured data can be loaded in the editor (`measured-data.md`), but the bench does not show it at the instrument yet.
 - **WebGL needed:** without it the view shows a message instead.
 
-Tests: `web/test/bench.test.mjs` checks the layout (every node placed, no overlaps, cables end at the connectors, signal types and glow) and the scene (one pickable part per node; a ray from above picks the part under it). The browser test (`web/e2e/graph.mjs`) opens the bench of `coherent-parts-32gbd`, checks the parts, cables and a rendered picture, and selects a part from the list.
+Tests:
+- `web/test/bench.test.mjs` checks:
+  - the layout: every node placed, no overlaps, cables end at the connectors, signal types and glow;
+  - the scene: one pickable part per node, a ray from above picks the part under it, the size guard;
+  - the checks: Class 1 limits at 850, 1310 and 1550 nm, classes, the light path in signal order with its budget, PIN overload, plug rules.
+- The browser test (`web/e2e/graph.mjs`) opens the bench of `coherent-parts-32gbd` and checks:
+  - the parts, the cables and a rendered picture;
+  - selection from the parts list, and the two Class 3R lasers;
+  - turning the attenuator's knob in 3D to 15.0 dB, and following the light with its budget row;
+  - unplugging the attenuator (error on the part) and plugging it back.

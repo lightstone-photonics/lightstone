@@ -1145,6 +1145,46 @@ const lit3d = await p4.$eval('.bench canvas.gl', async (c) => {
 });
 await p4.locator('.bench .parts button.pid:text-is("fe")').click();
 const selTitle = (await p4.locator('.bench .sel h3').textContent()).replace(/\s+/g, ' ');
+// Laser classes on the two 1550 nm lasers (16 and 13 dBm: Class 3R).
+const laserSigns = (await p4.locator('.bench .checks li.laser').allTextContents()).map((t) => t.replace(/\s+/g, ' '));
+check(laserSigns.length === 2 && laserSigns.every((t) => /Class 3R/.test(t)), `3D bench warnings: ${laserSigns.map((t) => t.slice(0, 14)).join(', ')}`);
+// Turn the attenuator's knob in 3D (drag up 150 px = half of 0 … 30 dB).
+await p4.locator('.bench .parts button.pid:text-is("att")').click();
+await p4.waitForTimeout(1200);
+const knob = await p4.$eval('.bench canvas.gl', (c) => c.benchScreenOf('att'));
+let rb = Number(await p4.getAttribute('.canvas .status', 'data-runs'));
+await p4.mouse.move(knob.x, knob.y);
+await p4.mouse.down();
+for (let i = 1; i <= 10; i++) { await p4.mouse.move(knob.x, knob.y - 15 * i); await p4.waitForTimeout(40); }
+await p4.mouse.up();
+await p4.waitForFunction((b) => Number(document.querySelector('.canvas .status')?.dataset.runs ?? 0) > b, rb, { timeout: 60000 });
+await p4.waitForTimeout(2000);
+const attCtl = (await p4.locator('.bench .sel .ctl b').first().textContent()).trim();
+// Follow the light: the power budget from the laser to the receivers.
+await p4.locator('.bench .parts button.pid:text-is("fib")').click();
+await p4.locator('.bench button.follow').click();
+await p4.waitForTimeout(800);
+const budget = (await p4.locator('.bench .budget').textContent()).replace(/\s+/g, ' ');
+const attRow = (await p4.locator('.bench .budget tbody tr', { hasText: 'att' }).textContent()).replace(/\s+/g, ' ');
+check(attCtl === '15.0 dB' && /-15\.0/.test(attRow) && /las/.test(budget) && /dsp: BER/.test(budget),
+  `3D knob drag: attenuator ${attCtl}; power budget row “${attRow.trim()}”, receiver “${budget.match(/dsp: [^·]+/)?.[0]}”`);
+// Unplug the attenuator's input (the graph then has a problem shown on the part), plug it back.
+await p4.locator('.bench .parts button.pid:text-is("att")').click();
+rb = Number(await p4.getAttribute('.canvas .status', 'data-runs'));
+await p4.locator('.bench .sel button.unplugj').first().click();
+await p4.waitForFunction((b) => Number(document.querySelector('.canvas .status')?.dataset.runs ?? 0) > b, rb, { timeout: 60000 });
+await p4.waitForTimeout(800);
+const errs = await p4.locator('.bench .checks li.error').allTextContents();
+await p4.locator('.bench .parts button.pid:text-is("fib")').click();
+await p4.locator('.bench .sel button.plugj').first().click();
+await p4.locator('.bench .parts button.pid:text-is("att")').click();
+rb = Number(await p4.getAttribute('.canvas .status', 'data-runs'));
+await p4.locator('.bench .sel button.plughere').first().click();
+await p4.waitForFunction((b) => Number(document.querySelector('.canvas .status')?.dataset.runs ?? 0) > b, rb, { timeout: 60000 });
+await p4.waitForTimeout(800);
+check(errs.length === 1 && /not connected/.test(errs[0]) && (await p4.locator('.bench .checks li.error').count()) === 0 && /^Computed/.test(await p4.textContent('.canvas .status')),
+  `3D unplug/plug: “${errs[0]?.replace(/\s+/g, ' ').trim()}” after unplugging, valid again after plugging fib.out → att.in`);
+await p4.locator('.bench .parts button.pid:text-is("fe")').click();
 await p4.screenshot({ path: `${process.env.SCREENSHOT ?? 'graph'}-bench.png` });
 await p4.keyboard.press('Escape');
 await p4.waitForSelector('.bench', { state: 'detached', timeout: 5000 });

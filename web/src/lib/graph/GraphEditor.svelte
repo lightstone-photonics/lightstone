@@ -1385,9 +1385,24 @@
     </aside>
   </div>
   {#if benchOpen}
-    <Bench3D {graph} {ports} {portValues} {reports} eyes={result?.eyes ?? {}} {selected}
+    <Bench3D {graph} {ports} {portValues} {reports} eyes={result?.eyes ?? {}} {warnings} {issues} {selected}
       labelOf={(k) => LABEL[k] ?? k} displayOf={display} badgeOf={badge}
-      onselect={(id) => select(id)} onclose={() => (benchOpen = false)} />
+      onselect={(id) => select(id)} onclose={() => (benchOpen = false)}
+      onparam={(id, path, value) => {
+        const n = graph.nodes.find((x) => x.id === id);
+        if (!n) return;
+        ensureParams(n);
+        setPath(n.params, path, value);
+        if (selected === id) paramsText = JSON.stringify(n.params, null, 2);
+        editKey = `param:${id}:${path}`;
+        changed();
+      }}
+      onconnect={(from, to) => {
+        const [s, sp] = from.split('.');
+        const [t, tp] = to.split('.');
+        onconnect({ source: s, sourceHandle: sp, target: t, targetHandle: tp });
+      }}
+      onunplug={(from, to) => { removeWire(graph, from, to); changed(); }} />
   {/if}
   {#if study}
     <div class="results">

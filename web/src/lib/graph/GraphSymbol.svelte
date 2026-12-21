@@ -69,6 +69,41 @@
   {:else if kind === 'pump_laser'}
     <rect x="3" y="5" width="22" height="18" rx="2" class="b" /><path d="M8,14 h12 M14,9 v10" class="l thin" />
     <path d="M25,14 h17" class="o" style="stroke: #ff6b6b" /><path d="M38,11 l4,3 l-4,3" class="o" style="stroke: #ff6b6b" />
+  {:else if kind === 'qam_source'}
+    <rect x="3" y="3" width="38" height="22" rx="2" class="b" />
+    {#each [[14, 9], [30, 9], [14, 19], [30, 19]] as [x, y]}<circle cx={x} cy={y} r="2" style="fill: #5ce1ff" />{/each}
+  {:else if kind === 'coherent_transmitter'}
+    <rect x="3" y="3" width="26" height="22" rx="2" class="b" />
+    <text x="8" y="17.5" class="t" style="font-size: 8px">I/Q</text>
+    <path d="M29,14 h13" class="o" /><path d="M38,11 l4,3 l-4,3" class="o" />
+  {:else if kind === 'coherent_receiver'}
+    <line x1="1" y1="14" x2="12" y2="14" class="o" />
+    <rect x="12" y="3" width="29" height="22" rx="2" class="b" />
+    <line x1="26.5" y1="6" x2="26.5" y2="22" class="l thin" /><line x1="16" y1="14" x2="37" y2="14" class="l thin" />
+    {#each [[22, 10], [31, 10], [22, 18], [31, 18]] as [x, y]}<circle cx={x} cy={y} r="1.6" style="fill: #ffd84d" />{/each}
+  {:else if kind === 'laser'}
+    <!-- Narrow-linewidth laser: a cavity with a single sharp line. -->
+    <rect x="3" y="5" width="22" height="18" rx="2" class="b" /><path d="M14,8 v12" class="o" style="stroke: #5ce1ff" />
+    <path d="M25,14 h17" class="o" /><path d="M38,11 l4,3 l-4,3" class="o" />
+  {:else if kind === 'iq_dac'}
+    <rect x="3" y="3" width="24" height="22" rx="2" class="b" />
+    <path d="M7,19 h3 v-4 h3 v-4 h3 v4 h3 v-6 h3" class="l thin" />
+    <path d="M27,9 h15 M27,19 h15" class="e" />
+  {:else if kind === 'iq_modulator'}
+    <!-- Nested Mach–Zehnder: two arms, each an MZM. -->
+    <line x1="1" y1="14" x2="7" y2="14" class="o" /><line x1="37" y1="14" x2="43" y2="14" class="o" />
+    <path d="M7,14 C11,14 11,7 15,7 H29 C33,7 33,14 37,14 M7,14 C11,14 11,21 15,21 H29 C33,21 33,14 37,14" class="o thin" />
+    <rect x="17" y="4.5" width="10" height="5" rx="1" class="b" /><rect x="17" y="18.5" width="10" height="5" rx="1" class="b" />
+  {:else if kind === 'coherent_frontend'}
+    <!-- 90° hybrid with two balanced photodiode pairs. -->
+    <line x1="1" y1="9" x2="8" y2="9" class="o" /><line x1="1" y1="19" x2="8" y2="19" class="o" />
+    <rect x="8" y="3" width="20" height="22" rx="2" class="b" />
+    <text x="10.5" y="16.5" class="t" style="font-size: 7px">90°</text>
+    <path d="M28,9 h14 M28,19 h14" class="e" />
+  {:else if kind === 'coherent_dsp'}
+    <rect x="3" y="3" width="38" height="22" rx="2" class="b" />
+    <line x1="22" y1="6" x2="22" y2="22" class="l thin" /><line x1="8" y1="14" x2="36" y2="14" class="l thin" />
+    {#each [[16, 10], [28, 10], [16, 18], [28, 18]] as [x, y]}<circle cx={x} cy={y} r="1.6" style="fill: #ffd84d" />{/each}
   {:else if kind === 'smf'}
     {#each [8, 15, 22, 29, 36] as x}<ellipse cx={x} cy="14" rx="5" ry="10" class="coil" style="stroke: #f2d24b" />{/each}
   {:else if kind === 'mmf' || kind === 'custom_fiber'}

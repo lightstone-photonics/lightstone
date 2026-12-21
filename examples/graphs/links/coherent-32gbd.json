@@ -1,0 +1,179 @@
+{
+  "settings": {
+    "baud": 32000000000.0,
+    "sps": 8,
+    "pattern_periods": 1,
+    "pattern_length": 8191,
+    "resolution": "mode_group",
+    "level": "field",
+    "seed": 0,
+    "backward_waves": false
+  },
+  "nodes": [
+    {
+      "id": "src",
+      "kind": "qam_source",
+      "params": {
+        "format": "qpsk"
+      }
+    },
+    {
+      "id": "tx",
+      "kind": "coherent_transmitter",
+      "params": {}
+    },
+    {
+      "id": "fib",
+      "kind": "smf",
+      "params": {
+        "length": 80000.0,
+        "attenuation_db_per_km": 0.2,
+        "dispersion": {
+          "zero_dispersion_wavelength": 1.31e-06,
+          "dispersion_slope": 92.0
+        }
+      }
+    },
+    {
+      "id": "att",
+      "kind": "attenuator",
+      "params": {
+        "loss_db": 0.0
+      }
+    },
+    {
+      "id": "amp",
+      "kind": "edfa",
+      "params": {
+        "insertion_loss_db": 1.0
+      }
+    },
+    {
+      "id": "rx",
+      "kind": "coherent_receiver",
+      "params": {}
+    },
+    {
+      "id": "osa",
+      "kind": "optical_spectrum_analyzer",
+      "params": {
+        "start": 1.546e-06,
+        "stop": 1.554e-06,
+        "points": 801,
+        "rbw": 2e-11
+      }
+    }
+  ],
+  "wires": [
+    {
+      "from": "src.out",
+      "to": "tx.in"
+    },
+    {
+      "from": "tx.out",
+      "to": "fib.in"
+    },
+    {
+      "from": "fib.out",
+      "to": "att.in"
+    },
+    {
+      "from": "att.out",
+      "to": "amp.in"
+    },
+    {
+      "from": "amp.out",
+      "to": "rx.in"
+    },
+    {
+      "from": "src.out",
+      "to": "rx.ref"
+    },
+    {
+      "from": "amp.out",
+      "to": "osa.in"
+    }
+  ],
+  "layout": {
+    "positions": {
+      "src": [
+        0,
+        0
+      ],
+      "tx": [
+        280,
+        0
+      ],
+      "fib": [
+        560,
+        0
+      ],
+      "att": [
+        840,
+        0
+      ],
+      "amp": [
+        1120,
+        0
+      ],
+      "rx": [
+        1400,
+        0
+      ],
+      "osa": [
+        1400,
+        330
+      ]
+    },
+    "sizes": {
+      "rx": [
+        320,
+        380
+      ]
+    },
+    "frames": [
+      {
+        "id": "frame1",
+        "label": "Coherent link, one polarization",
+        "x": -20,
+        "y": -40,
+        "w": 1780,
+        "h": 760
+      }
+    ],
+    "notes": [
+      {
+        "id": "note1",
+        "x": 0,
+        "y": -420,
+        "w": 1900,
+        "h": 360,
+        "text": "# Coherent transmission: 32 GBd QPSK over 80 km\n\nA **coherent transmitter** (a narrow-linewidth laser and an IQ modulator, 100 kHz linewidth) sends **QPSK**: 2 bits per symbol in the phase of the light, 64 Gb/s on one polarization. After **80 km** of standard single-mode fiber (0.2 dB/km, 1397 ps/nm of dispersion at 1550 nm) an **EDFA** preamplifies and a **coherent receiver** mixes the light with a local oscillator laser (LO). The receiver's digital signal processing then does the rest:\n\n- **compensates the chromatic dispersion** of the whole span digitally, with no dispersion-compensating fiber;\n- **finds the frequency offset** between the two lasers and **tracks the carrier phase** (Viterbi–Viterbi);\n- **equalizes** and decides the symbols.\n\nThe **constellation** on the receiver shows the four QPSK points: SNR 32.6 dB, EVM 2.3 %, OSNR 38.1 dB, BER below the analysis floor. The OSA shows the 32 GBd signal on the ASE of the amplifier. [What is validated](https://github.com/lightstone-photonics/lightstone/blob/main/docs/examples.md)"
+      },
+      {
+        "id": "note2",
+        "x": 0,
+        "y": 760,
+        "w": 1700,
+        "h": 260,
+        "text": "### Try this\n\n- **16-QAM:** set the QAM source to 16-QAM (4 bits per symbol, 128 Gb/s): SNR 31.6 dB, BER below the analysis floor. With 20 dB more loss (the attenuator, OSNR 18.0 dB) 16-QAM has BER 9.2e-4, QPSK still below the analysis floor: 16-QAM needs about 7 dB more OSNR.\n- **No CD compensation:** set *CD compensation* on the receiver to off: BER 4.9e-1, each symbol is smeared over about 13 symbols (|D·L| times the signal's spectral width of (1 + β)·32 GHz).\n- **Laser linewidth:** raise the transmitter's and the LO's linewidth to 5 MHz and watch the constellation rotate apart; try the phase-recovery window.\n- **Frequency offset:** give the LO a 2 GHz offset: the DSP finds and removes it."
+      }
+    ],
+    "example": {
+      "label": "Coherent 32 GBd QPSK / 16-QAM, 80 km",
+      "note": "IQ transmitter, 80 km SMF, EDFA, coherent receiver with DSP (CD compensation, phase recovery); constellation",
+      "describes": "Single-polarization coherent transmission at 32 GBd: QPSK (or 16-QAM) from an IQ modulator, 80 km of standard single-mode fiber, an EDFA preamplifier and an intradyne coherent receiver with digital CD compensation, frequency and carrier phase recovery and a constellation display.",
+      "from_standard": [
+        "32 GBd, as 100G coherent (OIF 100G DP-QPSK, here one polarization)",
+        "G.652 fiber dispersion"
+      ],
+      "lightstone_defaults": [
+        "transmitter 0 dBm, 100 kHz linewidth, 25 GHz modulator bandwidth, RRC roll-off 0.1, drive swing Vpp/(2 Vpi) = 0.3",
+        "fiber 0.2 dB/km",
+        "EDFA defaults (10 m, 100 mW at 980 nm)",
+        "receiver: LO 13 dBm, 100 kHz, 0.9 A/W, matched filter, 7-tap equalizer"
+      ],
+      "validated": "The coherent model is validated against closed forms (noise-free recovery, SNR from the noise PSD, BER vs SNR for QPSK and 16-QAM, the OSNR relation; V28); the link is an illustration."
+    }
+  }
+}

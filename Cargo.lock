@@ -95,6 +95,7 @@ dependencies = [
 name = "lightstone-core"
 version = "0.2.0"
 dependencies = [
+ "libm",
  "num-complex",
  "rustfft",
  "serde",

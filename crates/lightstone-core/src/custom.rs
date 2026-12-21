@@ -477,6 +477,7 @@ impl Component for Custom {
                     Signal::Data(Arc::new(DataSignal {
                         symbols: Arc::new(symbols),
                         levels,
+                        qam: false,
                     }))
                 }
                 (

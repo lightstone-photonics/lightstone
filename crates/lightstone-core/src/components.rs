@@ -104,6 +104,26 @@ pub fn default_params(kind: &str) -> Option<serde_json::Value> {
         "smf" => v(serde_json::to_value(SmfParams::default())),
         "fmf" => v(serde_json::to_value(crate::sdm::FmfParams::default())),
         "edfa" => v(serde_json::to_value(crate::edfa::EdfaParams::default())),
+        "qam_source" => v(serde_json::to_value(
+            crate::coherent::QamSourceParams::default(),
+        )),
+        "coherent_transmitter" => v(serde_json::to_value(
+            crate::coherent::CoherentTxParams::default(),
+        )),
+        "coherent_receiver" => v(serde_json::to_value(
+            crate::coherent::CoherentRxParams::default(),
+        )),
+        "laser" => v(serde_json::to_value(crate::coherent::LaserParams::default())),
+        "iq_dac" => v(serde_json::to_value(crate::coherent::IqDacParams::default())),
+        "iq_modulator" => v(serde_json::to_value(
+            crate::coherent::IqModulatorParams::default(),
+        )),
+        "coherent_frontend" => v(serde_json::to_value(
+            crate::coherent::CoherentFrontendParams::default(),
+        )),
+        "coherent_dsp" => v(serde_json::to_value(
+            crate::coherent::CoherentDspParams::default(),
+        )),
         "erbium_fiber" => crate::edfa::ErbiumFiberParams::default_json(),
         "pump_laser" => v(serde_json::to_value(crate::edfa::PumpLaserParams::default())),
         "mode_mux" | "mode_demux" => v(serde_json::to_value(
@@ -182,6 +202,45 @@ pub fn register_builtins(r: &mut Registry) {
         p.check()?;
         Ok(Box::new(crate::edfa::PumpLaser(p)))
     });
+    {
+        use crate::coherent::*;
+        r.register_builtin("qam_source", |p, _| Ok(Box::new(QamSource(parse(p)?))));
+        r.register_builtin("coherent_transmitter", |p, _| {
+            let p: CoherentTxParams = parse(p)?;
+            p.check()?;
+            Ok(Box::new(CoherentTx(p)))
+        });
+        r.register_builtin("coherent_receiver", |p, _| {
+            let p: CoherentRxParams = parse(p)?;
+            p.check()?;
+            Ok(Box::new(CoherentRx(p)))
+        });
+        r.register_builtin("laser", |p, _| {
+            let p: LaserParams = parse(p)?;
+            p.check()?;
+            Ok(Box::new(Laser(p)))
+        });
+        r.register_builtin("iq_dac", |p, _| {
+            let p: IqDacParams = parse(p)?;
+            p.check()?;
+            Ok(Box::new(IqDac(p)))
+        });
+        r.register_builtin("iq_modulator", |p, _| {
+            let p: IqModulatorParams = parse(p)?;
+            p.check()?;
+            Ok(Box::new(IqModulator(p)))
+        });
+        r.register_builtin("coherent_frontend", |p, _| {
+            let p: CoherentFrontendParams = parse(p)?;
+            p.check()?;
+            Ok(Box::new(CoherentFrontend(p)))
+        });
+        r.register_builtin("coherent_dsp", |p, _| {
+            let p: CoherentDspParams = parse(p)?;
+            p.check()?;
+            Ok(Box::new(CoherentDsp(p)))
+        });
+    }
     r.register_builtin("mode_mux", |p, _| {
         let p: crate::sdm::ModeGroupMuxParams = parse(p)?;
         p.check()?;
@@ -320,6 +379,7 @@ impl Component for Prbs {
         Ok(Output::signals(vec![Signal::Data(Arc::new(DataSignal {
             symbols: Arc::new(s),
             levels: self.levels,
+            qam: false,
         }))]))
     }
 }
@@ -645,6 +705,7 @@ impl Component for Driver {
             noise,
             gaussian_exact: true,
             symbol_levels: Some(d.levels),
+            coherent: None,
         });
         out.warnings = warnings;
         Ok(out)
@@ -843,6 +904,7 @@ fn emit(ctx: &mut ProcessCtx, drive: &ElectricalSignal, e: &Emitter) -> Result<O
         stokes: [1.0, e.stokes[1] / s0, e.stokes[2] / s0, e.stokes[3] / s0],
         ase: None,
         pump: None,
+        field: None,
         tx_noise,
         chirp: e.chirp,
     });
@@ -2094,6 +2156,7 @@ impl Component for Pin {
             noise,
             gaussian_exact: true,
             symbol_levels: None,
+            coherent: None,
         });
         out.report = Some(Report::Detection(Arc::new(DetectionReport {
             channels,

@@ -9,6 +9,7 @@ by scripts/v20_broadcom.py and scripts/v21_marvell.py. Run:  python scripts/make
 """
 
 import json
+import math
 from pathlib import Path
 
 import lightstone
@@ -663,6 +664,167 @@ One EML at 1310 nm, split into two 10 km fibers with zero chromatic dispersion a
 
 
 pmd_link()
+
+
+# Coherent QPSK / 16-QAM, single polarization (docs/model/coherent-receiver.md; V28).
+def coherent_link():
+    name = "coherent-32gbd"
+    path = OUT / f"{name}.json"
+    length = 80e3
+    disp = {"zero_dispersion_wavelength": 1310e-9, "dispersion_slope": 92.0}
+
+    def build(fmt="qpsk", extra=0.0, rx=None):
+        g = lightstone.Graph(settings={"baud": 32e9, "sps": 8, "level": "field"})
+        g.add("src", "qam_source", format=fmt).add("tx", "coherent_transmitter")
+        g.add("fib", "smf", length=length, attenuation_db_per_km=0.2, dispersion=disp)
+        g.add("att", "attenuator", loss_db=extra).add("amp", "edfa", insertion_loss_db=1.0)
+        g.add("rx", "coherent_receiver", **(rx or {}))
+        g.add("osa", "optical_spectrum_analyzer", start=1546e-9, stop=1554e-9, points=801, rbw=0.02e-9)
+        g.chain("src", "tx", "fib", "att", "amp", "rx").wire("src", "rx.ref").wire("amp", "osa")
+        return g
+
+    def run(**kw):
+        r = lightstone.Graph(json.loads(json.dumps(build(**kw).config))).run()
+        return r.report("rx")
+
+    cfg = build().config
+    q = run()
+    q16 = run(fmt="16qam")
+    q16l = run(fmt="16qam", extra=20.0)
+    ql = run(extra=20.0)
+    qcd = run(rx={"cd_compensation_ps_nm": 0.0})
+    dl = q["cd_compensated_ps_nm"]
+    pos = {"src": [0, 0], "tx": [280, 0], "fib": [560, 0], "att": [840, 0], "amp": [1120, 0], "rx": [1400, 0], "osa": [1400, 330]}
+    sizes = {"rx": [320, 380]}
+    notes = [
+        note("note1", 0, -420, 1900, 360, f"""# Coherent transmission: 32 GBd QPSK over 80 km
+
+A **coherent transmitter** (a narrow-linewidth laser and an IQ modulator, 100 kHz linewidth) sends **QPSK**: 2 bits per symbol in the phase of the light, 64 Gb/s on one polarization. After **80 km** of standard single-mode fiber (0.2 dB/km, {dl:.0f} ps/nm of dispersion at 1550 nm) an **EDFA** preamplifies and a **coherent receiver** mixes the light with a local oscillator laser (LO). The receiver's digital signal processing then does the rest:
+
+- **compensates the chromatic dispersion** of the whole span digitally, with no dispersion-compensating fiber;
+- **finds the frequency offset** between the two lasers and **tracks the carrier phase** (Viterbi–Viterbi);
+- **equalizes** and decides the symbols.
+
+The **constellation** on the receiver shows the four QPSK points: SNR {q['snr_db']:.1f} dB, EVM {q['evm_percent']:.1f} %, OSNR {q['osnr_db']:.1f} dB, BER {sci(q['ber'])}. The OSA shows the 32 GBd signal on the ASE of the amplifier. [What is validated]({DOCS}/examples.md)"""),
+        note("note2", 0, 760, 1700, 260, f"""### Try this
+
+- **16-QAM:** set the QAM source to 16-QAM (4 bits per symbol, 128 Gb/s): SNR {q16['snr_db']:.1f} dB, BER {sci(q16['ber'])}. With 20 dB more loss (the attenuator, OSNR {q16l['osnr_db']:.1f} dB) 16-QAM has BER {sci(q16l['ber'])}, QPSK still {sci(ql['ber'])}: 16-QAM needs about 7 dB more OSNR.
+- **No CD compensation:** set *CD compensation* on the receiver to off: BER {sci(qcd['ber'])}, each symbol is smeared over about {abs(dl) * (1550e-9 ** 2 / 2.998e8 * 1.1 * 32e9 * 1e9) * 1e-12 * 32e9:.0f} symbols (|D·L| times the signal's spectral width of (1 + β)·32 GHz).
+- **Laser linewidth:** raise the transmitter's and the LO's linewidth to 5 MHz and watch the constellation rotate apart; try the phase-recovery window.
+- **Frequency offset:** give the LO a 2 GHz offset: the DSP finds and removes it."""),
+    ]
+    cfg["layout"] = {
+        "positions": pos,
+        "sizes": sizes,
+        "frames": [{"id": "frame1", "label": "Coherent link, one polarization", "x": -20, "y": -40, "w": 1780, "h": 760}],
+        "notes": notes,
+        "example": {
+            "label": "Coherent 32 GBd QPSK / 16-QAM, 80 km",
+            "note": "IQ transmitter, 80 km SMF, EDFA, coherent receiver with DSP (CD compensation, phase recovery); constellation",
+            "describes": "Single-polarization coherent transmission at 32 GBd: QPSK (or 16-QAM) from an IQ modulator, 80 km of "
+                         "standard single-mode fiber, an EDFA preamplifier and an intradyne coherent receiver with digital CD "
+                         "compensation, frequency and carrier phase recovery and a constellation display.",
+            "from_standard": ["32 GBd, as 100G coherent (OIF 100G DP-QPSK, here one polarization)", "G.652 fiber dispersion"],
+            "lightstone_defaults": ["transmitter 0 dBm, 100 kHz linewidth, 25 GHz modulator bandwidth, RRC roll-off 0.1, drive swing Vpp/(2 Vpi) = 0.3",
+                                    "fiber 0.2 dB/km", "EDFA defaults (10 m, 100 mW at 980 nm)",
+                                    "receiver: LO 13 dBm, 100 kHz, 0.9 A/W, matched filter, 7-tap equalizer"],
+            "validated": "The coherent model is validated against closed forms (noise-free recovery, SNR from the noise PSD, BER "
+                         "vs SNR for QPSK and 16-QAM, the OSNR relation; V28); the link is an illustration.",
+        },
+    }
+    path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
+    print(f"{name}: QPSK SNR {q['snr_db']:.2f} dB BER {q['ber']:.1e} OSNR {q['osnr_db']:.1f}; 16-QAM {q16['snr_db']:.2f} dB "
+          f"BER {q16['ber']:.1e}, +20 dB {q16l['ber']:.1e} (QPSK {ql['ber']:.1e}); no CD comp {qcd['ber']:.2f}")
+
+
+coherent_link()
+
+
+# The same coherent link from its parts: laser + IQ DAC + IQ modulator, laser (LO) + coherent
+# front end + coherent DSP (docs/model/laser.md, iq-dac.md, iq-modulator.md, coherent-frontend.md,
+# coherent-dsp.md; V28 C4).
+def coherent_parts_link():
+    name = "coherent-parts-32gbd"
+    path = OUT / f"{name}.json"
+    length = 80e3
+    disp = {"zero_dispersion_wavelength": 1310e-9, "dispersion_slope": 92.0}
+
+    def build(fmt="qpsk", extra=0.0, lo=None, dac=None):
+        g = lightstone.Graph(settings={"baud": 32e9, "sps": 8, "level": "field"})
+        g.add("src", "qam_source", format=fmt).add("dac", "iq_dac", **(dac or {}))
+        g.add("las", "laser", power_dbm=16.0).add("mod", "iq_modulator")
+        g.add("fib", "smf", length=length, attenuation_db_per_km=0.2, dispersion=disp)
+        g.add("att", "attenuator", loss_db=extra).add("amp", "edfa", insertion_loss_db=1.0)
+        g.add("lo", "laser", **{"power_dbm": 13.0, "seed": 21, **(lo or {})})
+        g.add("fe", "coherent_frontend").add("dsp", "coherent_dsp")
+        g.add("esa", "electrical_spectrum_analyzer")
+        g.add("osa", "optical_spectrum_analyzer", start=1546e-9, stop=1554e-9, points=801, rbw=0.02e-9)
+        g.wire("src", "dac").wire("las", "mod").wire("dac.i", "mod.i").wire("dac.q", "mod.q")
+        g.chain("mod", "fib", "att", "amp").wire("amp", "fe.sig").wire("lo", "fe.lo")
+        g.wire("fe.i", "dsp.i").wire("fe.q", "dsp.q").wire("src", "dsp.ref")
+        g.wire("dac.i", "esa").wire("amp", "osa")
+        return g
+
+    def run(**kw):
+        r = lightstone.Graph(json.loads(json.dumps(build(**kw).config))).run()
+        return r.report("dsp"), r.report("fe"), r
+
+    cfg = build().config
+    q, fe, r = run()
+    p_mod = 10 * math.log10(r.report("mod")["levels"][0] / 1e-3)
+    q16, _, _ = run(fmt="16qam")
+    qoff, _, _ = run(lo={"frequency_offset": 2e9})
+    qsw, _, _ = run(fmt="16qam", dac={"v_pp": 4.8})
+    pos = {"src": [0, 0], "dac": [280, 0], "las": [280, 300], "mod": [560, 0], "fib": [840, 0], "att": [1120, 0],
+           "amp": [1400, 0], "fe": [1680, 0], "lo": [1680, 300], "dsp": [1960, 0], "esa": [560, 300], "osa": [1400, 300]}
+    sizes = {"dsp": [320, 380]}
+    pm = f", {p_mod:.1f} dBm into the fiber"
+    notes = [
+        note("note1", 0, -460, 2280, 400, f"""# Coherent transmission from its parts: 32 GBd QPSK over 80 km
+
+The same link as *Coherent 32 GBd*, built from the parts a real transponder is made of:
+
+- **Transmitter:** a narrow-linewidth **laser** (16 dBm, 100 kHz) feeds a nested Mach–Zehnder **IQ modulator** (V<sub>π</sub> 3 V, 5 dB insertion loss){pm}. An **IQ DAC** turns the QAM symbols into the two drive voltages, with root-raised-cosine pulses (roll-off 0.1) and 25 GHz bandwidth. The electrical spectrum analyzer shows the I drive: flat up to 14.4 GHz and nothing above 17.6 GHz, (1 ∓ β)·R<sub>s</sub>/2 of the RRC pulses.
+- **Receiver:** a second **laser** is the local oscillator (LO, 13 dBm). The **coherent front end** (90° hybrid, balanced photodiodes, TIAs) mixes signal and LO and outputs the in-phase and quadrature photocurrents. Received {fe['received_power_dbm']:.1f} dBm, OSNR {fe['osnr_db']:.1f} dB.
+- **DSP:** compensates {q['cd_compensated_ps_nm']:.0f} ps/nm of dispersion, removes the frequency offset, recovers the carrier phase, equalizes and decides: SNR {q['snr_db']:.1f} dB, EVM {q['evm_percent']:.1f} %, BER {sci(q['ber'])}.
+
+The parts give the same result as the combined transmitter and receiver (V28 C4). [Model docs]({DOCS}/model/coherent-dsp.md)"""),
+        note("note2", 0, 620, 1700, 260, f"""### Try this
+
+- **16-QAM:** set the QAM source to 16-QAM: SNR {q16['snr_db']:.1f} dB, BER {sci(q16['ber'])}.
+- **Drive harder:** with 16-QAM, raise the DAC's V<sub>pp</sub> from 1.8 V to 4.8 V (peaks at 0.8 V<sub>π</sub>): more power, but the sine of the modulator compresses the outer points; SNR {qsw['snr_db']:.1f} dB.
+- **Detune the LO:** give the LO laser a +2 GHz frequency offset: the signal then sits 2 GHz below the LO, the DSP estimates {qoff['frequency_offset_estimate'] / 1e9:.2f} GHz and removes it (SNR {qoff['snr_db']:.1f} dB).
+- **LO polarization:** turn the LO's polarization (its Stokes vector) to vertical: the front end then sees no signal, as a real single-polarization receiver."""),
+    ]
+    cfg["layout"] = {
+        "positions": pos,
+        "sizes": sizes,
+        "frames": [
+            {"id": "frame1", "label": "Transmitter", "x": -20, "y": -40, "w": 820, "h": 620},
+            {"id": "frame2", "label": "Receiver", "x": 1640, "y": -40, "w": 680, "h": 620},
+        ],
+        "notes": notes,
+        "example": {
+            "label": "Coherent 32 GBd from parts (laser, IQ DAC, IQ modulator, front end, DSP)",
+            "note": "Coherent link built from its parts: lasers, IQ DAC and modulator, 90° hybrid front end, DSP",
+            "describes": "The coherent 32 GBd link built from separate parts: a narrow-linewidth laser, an IQ DAC and a nested "
+                         "Mach–Zehnder IQ modulator; 80 km of SMF and an EDFA; a second laser as local oscillator, a coherent "
+                         "front end (90° hybrid, balanced photodiodes) and the coherent DSP.",
+            "from_standard": ["32 GBd, as 100G coherent (OIF 100G DP-QPSK, here one polarization)", "G.652 fiber dispersion"],
+            "lightstone_defaults": ["laser 16 dBm, 100 kHz; LO 13 dBm, 100 kHz", "IQ DAC 1.8 Vpp, 25 GHz, RRC 0.1",
+                                    "IQ modulator Vpi 3 V, 5 dB insertion loss", "fiber 0.2 dB/km", "EDFA defaults",
+                                    "front end 0.9 A/W, 15 pA/rtHz; DSP: matched filter, 7-tap equalizer"],
+            "validated": "The parts reproduce the combined transmitter and receiver (V28 C4), which are validated against closed "
+                         "forms (V28 C1–C3); the link is an illustration.",
+        },
+    }
+    path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
+    print(f"{name}: QPSK SNR {q['snr_db']:.2f} dB BER {q['ber']:.1e} OSNR {fe['osnr_db']:.1f} rx {fe['received_power_dbm']:.1f} dBm"
+          f"{pm}; 16-QAM {q16['snr_db']:.2f} dB BER {q16['ber']:.1e}; Vpp 4.8 V {qsw['snr_db']:.2f} dB; "
+          f"offset est {qoff['frequency_offset_estimate'] / 1e9:.3f} GHz SNR {qoff['snr_db']:.2f}")
+
+
+coherent_parts_link()
 
 # SWDM4 (hand-made layout, examples/graphs/links/swdm4-wdm-link.json): only its notes are generated.
 path = OUT / "swdm4-wdm-link.json"

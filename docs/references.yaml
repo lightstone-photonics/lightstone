@@ -384,3 +384,48 @@
   checked: 2026-12-17
   used_by: [smf]
   note: "doi:10.1073/pnas.97.9.4541 (open access). PMD vector and principal states of polarization, first-order PMD, Maxwell statistics of the DGD, random-section models."
+
+- id: seimetz-coherent-2009
+  title: "M. Seimetz, 'High-Order Modulation for Optical Fiber Transmission', Springer, 2009"
+  type: book
+  url: https://link.springer.com/book/10.1007/978-3-540-93771-5
+  access: paywalled
+  checked: 2026-12-17
+  used_by: [coherent-transmitter, coherent-receiver, laser, iq-dac, iq-modulator, coherent-frontend, coherent-dsp]
+  note: "IQ modulators (nested MZM transfer), 90-degree hybrids and balanced coherent receivers, laser phase noise."
+
+- id: ip-coherent-dsp-2008
+  title: "E. Ip, A. P. T. Lau, D. J. F. Barros, J. M. Kahn, 'Coherent detection in optical fiber systems', Optics Express 16(2), 753–791, 2008"
+  type: paper
+  url: https://ee.stanford.edu/~jmk/pubs/coherent.review.optics.express.pdf
+  access: open
+  checked: 2026-12-17
+  used_by: [coherent-transmitter, coherent-receiver, laser, iq-modulator, coherent-frontend, coherent-dsp]
+  note: "Coherent receiver front end, shot-noise and ASE-limited SNR, digital CD compensation, frequency and carrier phase recovery."
+
+- id: viterbi-viterbi-1983
+  title: "A. J. Viterbi, A. M. Viterbi, 'Nonlinear estimation of PSK-modulated carrier phase with application to burst digital transmission', IEEE Transactions on Information Theory 29(4), 543–551, 1983"
+  type: paper
+  url: null
+  access: paywalled
+  checked: 2026-12-17
+  used_by: [coherent-receiver, coherent-dsp]
+  note: "M-th power feedforward carrier phase estimation for M-PSK (here QPSK, 4th power)."
+
+- id: pfau-bps-2009
+  title: "T. Pfau, S. Hoffmann, R. Noé, 'Hardware-efficient coherent digital receiver concept with feedforward carrier recovery for M-QAM constellations', Journal of Lightwave Technology 27(8), 989–999, 2009"
+  type: paper
+  url: https://opg.optica.org/jlt/abstract.cfm?uri=jlt-27-8-989
+  access: paywalled
+  checked: 2026-12-17
+  used_by: [coherent-receiver, coherent-dsp]
+  note: "Blind phase search carrier recovery for square M-QAM."
+
+- id: proakis-digital-communications
+  title: "J. G. Proakis, M. Salehi, 'Digital Communications', 5th ed., McGraw-Hill, 2008"
+  type: book
+  url: null
+  access: paywalled
+  checked: 2026-12-17
+  used_by: [qam-source, coherent-receiver, iq-dac, coherent-dsp]
+  note: "Gray-coded square QAM, symbol and bit error probabilities in AWGN."

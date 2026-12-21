@@ -1,0 +1,267 @@
+{
+  "settings": {
+    "baud": 32000000000.0,
+    "sps": 8,
+    "pattern_periods": 1,
+    "pattern_length": 8191,
+    "resolution": "mode_group",
+    "level": "field",
+    "seed": 0,
+    "backward_waves": false
+  },
+  "nodes": [
+    {
+      "id": "src",
+      "kind": "qam_source",
+      "params": {
+        "format": "qpsk"
+      }
+    },
+    {
+      "id": "dac",
+      "kind": "iq_dac",
+      "params": {}
+    },
+    {
+      "id": "las",
+      "kind": "laser",
+      "params": {
+        "power_dbm": 16.0
+      }
+    },
+    {
+      "id": "mod",
+      "kind": "iq_modulator",
+      "params": {}
+    },
+    {
+      "id": "fib",
+      "kind": "smf",
+      "params": {
+        "length": 80000.0,
+        "attenuation_db_per_km": 0.2,
+        "dispersion": {
+          "zero_dispersion_wavelength": 1.31e-06,
+          "dispersion_slope": 92.0
+        }
+      }
+    },
+    {
+      "id": "att",
+      "kind": "attenuator",
+      "params": {
+        "loss_db": 0.0
+      }
+    },
+    {
+      "id": "amp",
+      "kind": "edfa",
+      "params": {
+        "insertion_loss_db": 1.0
+      }
+    },
+    {
+      "id": "lo",
+      "kind": "laser",
+      "params": {
+        "power_dbm": 13.0,
+        "seed": 21
+      }
+    },
+    {
+      "id": "fe",
+      "kind": "coherent_frontend",
+      "params": {}
+    },
+    {
+      "id": "dsp",
+      "kind": "coherent_dsp",
+      "params": {}
+    },
+    {
+      "id": "esa",
+      "kind": "electrical_spectrum_analyzer",
+      "params": {}
+    },
+    {
+      "id": "osa",
+      "kind": "optical_spectrum_analyzer",
+      "params": {
+        "start": 1.546e-06,
+        "stop": 1.554e-06,
+        "points": 801,
+        "rbw": 2e-11
+      }
+    }
+  ],
+  "wires": [
+    {
+      "from": "src.out",
+      "to": "dac.in"
+    },
+    {
+      "from": "las.out",
+      "to": "mod.in"
+    },
+    {
+      "from": "dac.i",
+      "to": "mod.i"
+    },
+    {
+      "from": "dac.q",
+      "to": "mod.q"
+    },
+    {
+      "from": "mod.out",
+      "to": "fib.in"
+    },
+    {
+      "from": "fib.out",
+      "to": "att.in"
+    },
+    {
+      "from": "att.out",
+      "to": "amp.in"
+    },
+    {
+      "from": "amp.out",
+      "to": "fe.sig"
+    },
+    {
+      "from": "lo.out",
+      "to": "fe.lo"
+    },
+    {
+      "from": "fe.i",
+      "to": "dsp.i"
+    },
+    {
+      "from": "fe.q",
+      "to": "dsp.q"
+    },
+    {
+      "from": "src.out",
+      "to": "dsp.ref"
+    },
+    {
+      "from": "dac.i",
+      "to": "esa.in"
+    },
+    {
+      "from": "amp.out",
+      "to": "osa.in"
+    }
+  ],
+  "layout": {
+    "positions": {
+      "src": [
+        0,
+        0
+      ],
+      "dac": [
+        280,
+        0
+      ],
+      "las": [
+        280,
+        300
+      ],
+      "mod": [
+        560,
+        0
+      ],
+      "fib": [
+        840,
+        0
+      ],
+      "att": [
+        1120,
+        0
+      ],
+      "amp": [
+        1400,
+        0
+      ],
+      "fe": [
+        1680,
+        0
+      ],
+      "lo": [
+        1680,
+        300
+      ],
+      "dsp": [
+        1960,
+        0
+      ],
+      "esa": [
+        560,
+        300
+      ],
+      "osa": [
+        1400,
+        300
+      ]
+    },
+    "sizes": {
+      "dsp": [
+        320,
+        380
+      ]
+    },
+    "frames": [
+      {
+        "id": "frame1",
+        "label": "Transmitter",
+        "x": -20,
+        "y": -40,
+        "w": 820,
+        "h": 620
+      },
+      {
+        "id": "frame2",
+        "label": "Receiver",
+        "x": 1640,
+        "y": -40,
+        "w": 680,
+        "h": 620
+      }
+    ],
+    "notes": [
+      {
+        "id": "note1",
+        "x": 0,
+        "y": -460,
+        "w": 2280,
+        "h": 400,
+        "text": "# Coherent transmission from its parts: 32 GBd QPSK over 80 km\n\nThe same link as *Coherent 32 GBd*, built from the parts a real transponder is made of:\n\n- **Transmitter:** a narrow-linewidth **laser** (16 dBm, 100 kHz) feeds a nested Mach–Zehnder **IQ modulator** (V<sub>π</sub> 3 V, 5 dB insertion loss), 0.6 dBm into the fiber. An **IQ DAC** turns the QAM symbols into the two drive voltages, with root-raised-cosine pulses (roll-off 0.1) and 25 GHz bandwidth. The electrical spectrum analyzer shows the I drive: flat up to 14.4 GHz and nothing above 17.6 GHz, (1 ∓ β)·R<sub>s</sub>/2 of the RRC pulses.\n- **Receiver:** a second **laser** is the local oscillator (LO, 13 dBm). The **coherent front end** (90° hybrid, balanced photodiodes, TIAs) mixes signal and LO and outputs the in-phase and quadrature photocurrents. Received 8.9 dBm, OSNR 38.7 dB.\n- **DSP:** compensates 1397 ps/nm of dispersion, removes the frequency offset, recovers the carrier phase, equalizes and decides: SNR 32.7 dB, EVM 2.3 %, BER below the analysis floor.\n\nThe parts give the same result as the combined transmitter and receiver (V28 C4). [Model docs](https://github.com/lightstone-photonics/lightstone/blob/main/docs/model/coherent-dsp.md)"
+      },
+      {
+        "id": "note2",
+        "x": 0,
+        "y": 620,
+        "w": 1700,
+        "h": 260,
+        "text": "### Try this\n\n- **16-QAM:** set the QAM source to 16-QAM: SNR 30.8 dB, BER below the analysis floor.\n- **Drive harder:** with 16-QAM, raise the DAC's V<sub>pp</sub> from 1.8 V to 4.8 V (peaks at 0.8 V<sub>π</sub>): more power, but the sine of the modulator compresses the outer points; SNR 19.1 dB.\n- **Detune the LO:** give the LO laser a +2 GHz frequency offset: the signal then sits 2 GHz below the LO, the DSP estimates -2.00 GHz and removes it (SNR 32.5 dB).\n- **LO polarization:** turn the LO's polarization (its Stokes vector) to vertical: the front end then sees no signal, as a real single-polarization receiver."
+      }
+    ],
+    "example": {
+      "label": "Coherent 32 GBd from parts (laser, IQ DAC, IQ modulator, front end, DSP)",
+      "note": "Coherent link built from its parts: lasers, IQ DAC and modulator, 90° hybrid front end, DSP",
+      "describes": "The coherent 32 GBd link built from separate parts: a narrow-linewidth laser, an IQ DAC and a nested Mach–Zehnder IQ modulator; 80 km of SMF and an EDFA; a second laser as local oscillator, a coherent front end (90° hybrid, balanced photodiodes) and the coherent DSP.",
+      "from_standard": [
+        "32 GBd, as 100G coherent (OIF 100G DP-QPSK, here one polarization)",
+        "G.652 fiber dispersion"
+      ],
+      "lightstone_defaults": [
+        "laser 16 dBm, 100 kHz; LO 13 dBm, 100 kHz",
+        "IQ DAC 1.8 Vpp, 25 GHz, RRC 0.1",
+        "IQ modulator Vpi 3 V, 5 dB insertion loss",
+        "fiber 0.2 dB/km",
+        "EDFA defaults",
+        "front end 0.9 A/W, 15 pA/rtHz; DSP: matched filter, 7-tap equalizer"
+      ],
+      "validated": "The parts reproduce the combined transmitter and receiver (V28 C4), which are validated against closed forms (V28 C1–C3); the link is an illustration."
+    }
+  }
+}

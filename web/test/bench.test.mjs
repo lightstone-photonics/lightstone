@@ -1,0 +1,96 @@
+// 3D bench (docs/bench-3d.md): layout of parts and cables from a graph, and the three.js scene
+// built from it (no WebGL needed: geometry and raycasting run in Node).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { benchLayout, partsList, glow, SHELF_Y, placeOf } from '../src/lib/bench/layout.js';
+
+const parts = JSON.parse(readFileSync(new URL('../../examples/graphs/links/coherent-parts-32gbd.json', import.meta.url), 'utf8'));
+const edfa = JSON.parse(readFileSync(new URL('../../examples/graphs/links/edfa-pumps.json', import.meta.url), 'utf8'));
+
+/** Port lists from the wires (names), with the types of the coherent parts. */
+function portsFrom(g) {
+  const kind = Object.fromEntries(g.nodes.map((n) => [n.id, n.kind]));
+  const ty = (id, port) => {
+    const k = kind[id];
+    if (port === 'ref' || k === 'qam_source' || k === 'prbs13q' || (k === 'iq_dac' && port === 'in')) return 'data';
+    if (['i', 'q'].includes(port)) return k === 'coherent_frontend' || k === 'coherent_dsp' ? 'electrical (current)' : 'electrical (voltage)';
+    if (k === 'electrical_spectrum_analyzer') return 'electrical';
+    return 'optical';
+  };
+  const p = Object.fromEntries(g.nodes.map((n) => [n.id, { inputs: [], outputs: [] }]));
+  for (const w of g.wires) {
+    const [s, sp] = w.from.split('.');
+    const [t, tp] = w.to.split('.');
+    if (!p[s].outputs.some((x) => x.name === sp)) p[s].outputs.push({ name: sp, type: ty(s, sp) });
+    if (!p[t].inputs.some((x) => x.name === tp)) p[t].inputs.push({ name: tp, type: ty(t, tp) });
+  }
+  return p;
+}
+
+const overlap = (a, b, gap = 0) => Math.abs(a.x - b.x) < (a.w + b.w) / 2 + gap - 1e-9 && Math.abs(a.z - b.z) < (a.d + b.d) / 2 + gap - 1e-9;
+
+for (const [name, g] of [['coherent-parts-32gbd', parts], ['edfa-pumps', edfa]]) {
+  test(`bench layout of ${name}: every node placed, nothing overlaps, cables end at the connectors`, () => {
+    const ports = portsFrom(g);
+    const L = benchLayout(g, ports, {});
+    assert.equal(L.parts.length, g.nodes.length);
+    const table = L.parts.filter((p) => p.place === 'table');
+    const shelf = L.parts.filter((p) => p.place === 'shelf');
+    for (const p of L.parts) assert.equal(p.place, placeOf(p.kind));
+    for (const p of shelf) assert.equal(p.y, SHELF_Y);
+    for (let i = 0; i < table.length; i++) for (let j = i + 1; j < table.length; j++) assert.ok(!overlap(table[i], table[j]), `${table[i].id} overlaps ${table[j].id}`);
+    for (let i = 0; i < shelf.length; i++) for (let j = i + 1; j < shelf.length; j++) {
+      assert.ok(Math.abs(shelf[i].x - shelf[j].x) >= (shelf[i].w + shelf[j].w) / 2 - 1e-9, `${shelf[i].id} overlaps ${shelf[j].id} on the shelf`);
+    }
+    // The table holds its parts and comes in 300 mm steps.
+    const t = L.table;
+    for (const p of table) assert.ok(p.x - p.w / 2 >= t.x0 && p.x + p.w / 2 <= t.x1 && p.z - p.d / 2 >= t.z0 && p.z + p.d / 2 <= t.z1, p.id);
+    for (const v of [t.x1 - t.x0, t.z1 - t.z0]) assert.ok(Math.abs(v / 0.3 - Math.round(v / 0.3)) < 1e-9, `table size ${v}`);
+    if (shelf.length) for (const p of shelf) assert.ok(p.z + p.d / 2 <= t.z0, `${p.id} stands behind the table`);
+    // One cable per wire, from the source connector to the target connector.
+    assert.equal(L.cables.length, g.wires.length);
+    const byId = Object.fromEntries(L.parts.map((p) => [p.id, p]));
+    for (const c of L.cables) {
+      const [s, sp] = c.from.split('.');
+      const [d, dp] = c.to.split('.');
+      assert.deepEqual(c.points[0], byId[s].pos[`out:${sp}`]);
+      assert.deepEqual(c.points.at(-1), byId[d].pos[`in:${dp}`]);
+      for (const q of c.points) assert.ok(q[1] >= 0, `${c.from} → ${c.to} goes below the table`);
+    }
+  });
+}
+
+test('bench cables: signal types, jacket colours and glow from the port power', () => {
+  const ports = portsFrom(parts);
+  const L = benchLayout(parts, ports, { las: { out: { type: 'optical', average_power: 0.04 } } });
+  const c = (from, to) => L.cables.find((x) => x.from === from && x.to === to);
+  assert.equal(c('las.out', 'mod.in').domain, 'optical');
+  assert.equal(c('las.out', 'mod.in').jacket, 'singlemode');
+  assert.equal(c('las.out', 'mod.in').power, 0.04);
+  assert.equal(c('dac.i', 'mod.i').domain, 'electrical');
+  assert.equal(c('src.out', 'dsp.ref').domain, 'data');
+  assert.equal(glow(1e-6), 0); // −30 dBm
+  assert.equal(glow(0.1), 1); // +20 dBm
+  assert.ok(Math.abs(glow(1e-3) - 0.6) < 1e-12); // 0 dBm
+  const list = partsList(L);
+  assert.equal(list.find((x) => x.kind === 'laser').count, 2);
+  assert.equal(list.reduce((a, x) => a + x.count, 0), parts.nodes.length);
+});
+
+test('bench scene: one pickable group per node; a ray from above picks the part under it', async () => {
+  const { createBench, pick, THREE } = await import('../src/lib/bench/scene.js');
+  const ports = portsFrom(parts);
+  const b = createBench(parts, { ports, reports: {}, showLabels: false });
+  assert.equal(b.pickables.length, parts.nodes.length);
+  const ray = new THREE.Raycaster();
+  for (const id of ['mod', 'fe', 'dsp', 'fib', 'lo']) {
+    const p = b.layout.parts.find((x) => x.id === id);
+    ray.set(new THREE.Vector3(p.x, p.y + 1.5, p.z), new THREE.Vector3(0, -1, 0));
+    assert.equal(pick(ray, b.pickables), id);
+  }
+  b.select('fe');
+  assert.ok(b.scene.children.some((o) => o.type === 'Box3Helper'));
+  assert.ok(b.bounds.max.x > b.bounds.min.x);
+  b.dispose();
+});

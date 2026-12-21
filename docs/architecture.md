@@ -4,7 +4,7 @@ How Lightstone is built: the reference link, the code structure, the physical mo
 
 Companion documents: [`signal-spec.md`](signal-spec.md) (signal definitions), [`tutorial-reference-link.md`](tutorial-reference-link.md) (the reference graph node by node), [`tutorial-signals-and-math.md`](tutorial-signals-and-math.md) (introduction), [`tutorial-component-graph.md`](tutorial-component-graph.md) (Python graph API and custom components), [`model/`](model/) (per-component math, limits, validation), [`references.yaml`](references.yaml).
 
-**Scope:** 850–950 nm VCSELs, multimode fiber; since stage 2 also 1260–1360 nm EMLs over G.652 single-mode fiber (small-signal and field-level chirp–dispersion models, V22, V23) and polarization optics with a Poincaré analyzer (V24); (OM3/OM4/OM5 presets and custom fibers), WDM over multimode fiber, PIN/TIA receivers with FFE, PAM-4 and NRZ analysis including TDECQ. Single-mode, amplified, coherent and nonlinear links are not covered yet.
+**Scope:** 850–950 nm VCSELs, multimode fiber; since stage 2 also 1260–1360 nm EMLs over G.652 single-mode fiber (small-signal and field-level chirp–dispersion models, V22, V23) and polarization optics with a Poincaré analyzer (V24); (OM3/OM4/OM5 presets and custom fibers), WDM over multimode fiber, PIN/TIA receivers with FFE, PAM-4 and NRZ analysis including TDECQ. Since then also polarization-mode dispersion (V27), few-mode fiber with mode-group multiplexing (V25), erbium-doped fiber amplifiers (V26) and single-polarization coherent QPSK/16-QAM links (V28, combined nodes or parts). Dual-polarization coherent and nonlinear links are not covered yet.
 
 ---
 

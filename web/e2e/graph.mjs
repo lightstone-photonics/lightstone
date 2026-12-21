@@ -1086,6 +1086,71 @@ await p4.screenshot({ path: `${process.env.SCREENSHOT ?? 'graph'}-pmd-full.png` 
 await p4.locator('.scope.full button.runstop').click();
 await p4.keyboard.press('Escape');
 check(states.size >= 4, `PMD: ▶ Play moves the polarization in time (${states.size} different states, e.g. ${[...states][0]})`);
+// Coherent link: the constellation on the receiver node, QPSK → 16-QAM, inspector and fullscreen.
+await p4.goto('http://localhost:4175/?example=coherent-32gbd');
+await p4.waitForFunction(() => /BER/.test(document.querySelector('.svelte-flow__node[data-id="rx"] .lcd')?.textContent ?? '')
+  && document.querySelector('.svelte-flow__node[data-id="rx"] canvas.iq'), null, { timeout: 90000 });
+const litIq = (sel) => p4.$eval(sel, (c) => {
+  const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+  let n = 0;
+  for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] > 250) n++;
+  return n;
+});
+const rxText = (await p4.locator('.svelte-flow__node[data-id="rx"]').textContent()).replace(/\s+/g, ' ');
+const lit4 = await litIq('.svelte-flow__node[data-id="rx"] canvas.iq');
+await p4.locator('.svelte-flow__node[data-id="src"]').click();
+await p4.selectOption('.inspector select.qamfmt', '16qam');
+await p4.waitForFunction(() => /16-QAM/.test(document.querySelector('.svelte-flow__node[data-id="rx"]')?.textContent ?? ''), null, { timeout: 60000 });
+await p4.locator('.svelte-flow__node[data-id="rx"]').click();
+await p4.waitForSelector('.inspector .cons canvas.iq', { timeout: 30000 });
+const tbl = (await p4.locator('.inspector .cons table.results').textContent()).replace(/\s+/g, ' ');
+await p4.locator('.inspector .cons button.open2').click();
+await p4.waitForSelector('.cons.full canvas.iq', { timeout: 5000 });
+await p4.waitForTimeout(300);
+const fullBox = await p4.locator('.cons.full canvas.iq').boundingBox();
+await p4.screenshot({ path: `${process.env.SCREENSHOT ?? 'graph'}-coherent-full.png` });
+await p4.keyboard.press('Escape');
+check(/QPSK/.test(rxText) && /BER/.test(rxText) && lit4 > 30 && /CD compensated\s*1397 ps\/nm/.test(tbl) && fullBox.width > 700,
+  `?example=coherent-32gbd: constellation on the node (${lit4} px), 16-QAM in the inspector table, fullscreen ${Math.round(fullBox.width)} px`);
+// Coherent link from parts: laser + IQ DAC + IQ modulator, LO laser + front end + DSP.
+await p4.goto('http://localhost:4175/?example=coherent-parts-32gbd');
+await p4.waitForFunction(() => /BER/.test(document.querySelector('.svelte-flow__node[data-id="dsp"] .lcd')?.textContent ?? '')
+  && document.querySelector('.svelte-flow__node[data-id="dsp"] canvas.iq'), null, { timeout: 90000 });
+const feText = (await p4.locator('.svelte-flow__node[data-id="fe"]').textContent()).replace(/\s+/g, ' ');
+const modText = (await p4.locator('.svelte-flow__node[data-id="mod"]').textContent()).replace(/\s+/g, ' ');
+const litParts = await litIq('.svelte-flow__node[data-id="dsp"] canvas.iq');
+await p4.locator('.svelte-flow__node[data-id="dac"]').click();
+const hasPulse = await p4.locator('.inspector select.dacpulse').count();
+check(/OSNR \d/.test(feText) && /LO 13\.0 dBm/.test(feText) && /dBm out/.test(modText) && litParts > 30 && hasPulse === 1,
+  `?example=coherent-parts-32gbd: front end “${feText.slice(0, 80)}”, modulator “${modText.slice(0, 60)}”, constellation ${litParts} px, DAC pulse select`);
+// The 3D bench of the same graph (WebGL; illustrative): all parts and cables, a rendered
+// picture, selection from the parts list, Escape closes with the part selected in the editor.
+await p4.click('button.bench3d');
+await p4.waitForSelector('.bench canvas.gl[data-ready="1"]', { timeout: 60000 });
+await p4.waitForTimeout(1500);
+const benchParts = Number(await p4.getAttribute('.bench canvas.gl', 'data-parts'));
+const benchCables = Number(await p4.getAttribute('.bench canvas.gl', 'data-cables'));
+const lit3d = await p4.$eval('.bench canvas.gl', async (c) => {
+  const img = new Image();
+  img.src = c.toDataURL('image/png');
+  await img.decode();
+  const k = document.createElement('canvas');
+  [k.width, k.height] = [img.width, img.height];
+  const g = k.getContext('2d');
+  g.drawImage(img, 0, 0);
+  const d = g.getImageData(0, 0, k.width, k.height).data;
+  let n = 0;
+  for (let i = 0; i < d.length; i += 16) if (d[i] + d[i + 1] + d[i + 2] > 120) n++;
+  return n / (d.length / 16);
+});
+await p4.locator('.bench .parts button.pid:text-is("fe")').click();
+const selTitle = (await p4.locator('.bench .sel h3').textContent()).replace(/\s+/g, ' ');
+await p4.screenshot({ path: `${process.env.SCREENSHOT ?? 'graph'}-bench.png` });
+await p4.keyboard.press('Escape');
+await p4.waitForSelector('.bench', { state: 'detached', timeout: 5000 });
+const feSelected = await p4.locator('.svelte-flow__node[data-id="fe"].selected').count();
+check(benchParts === 12 && benchCables === 14 && lit3d > 0.05 && /Coherent front end/.test(selTitle) && feSelected === 1,
+  `3D bench: ${benchParts} parts, ${benchCables} cables, ${(100 * lit3d).toFixed(0)} % of the picture lit, “${selTitle.trim()}” selected from the parts list and in the editor after Escape`);
 // Mode-group multiplexing over few-mode fiber: badges of the new kinds, three receivers analyzed.
 await p4.goto('http://localhost:4175/?example=mgdm-3x100g-fmf');
 await p4.waitForFunction(() => /Opened the example “Mode-group multiplexing/.test(document.querySelector('.message')?.textContent ?? '')

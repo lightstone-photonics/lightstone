@@ -1021,6 +1021,7 @@ fn add_ase(
         chirp: None,
         ase: Some(AseInfo { bandwidth: bw }),
         pump: None,
+        field: None,
     });
     out.contributions.push(Contribution {
         source,
@@ -1227,6 +1228,7 @@ impl Component for PumpLaser {
             pump: Some(crate::signal::PumpInfo {
                 cladding: p.cladding,
             }),
+            field: None,
         });
         Ok(one_optical(OpticalSignal {
             level: ctx.settings.level,

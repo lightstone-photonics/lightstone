@@ -6,6 +6,7 @@
   import TraceThumb from './TraceThumb.svelte';
   import InstrumentDisplay from './InstrumentDisplay.svelte';
   import PoincareSphere from './PoincareSphere.svelte';
+  import ConstellationView from './ConstellationView.svelte';
 
   /**
    * Graph editor node. data: { label, kind, inputs, outputs, badge, issue, warning, linear,
@@ -69,6 +70,9 @@
   {#if data.display}<InstrumentDisplay display={data.display} />{/if}
   {#if data.trace}
     <TraceThumb {...data.trace} label="Spectrum of {id} from the last run" onopen={data.onscope ? () => data.onscope(id) : null} />
+  {/if}
+  {#if data.constellation?.density}
+    <ConstellationView report={data.constellation} compact nodeId={id} onopen={data.onscope ? () => data.onscope(id) : null} />
   {/if}
   {#if data.poincare}
     <PoincareSphere report={data.poincare} compact label="Poincaré sphere of {id}" onopen={data.onscope ? () => data.onscope(id) : null} />

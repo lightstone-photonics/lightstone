@@ -3118,3 +3118,436 @@ mod edfa_parts {
         );
     }
 }
+
+// Coherent transmission, single polarization (docs/model/coherent-receiver.md; V28)
+mod coherent {
+    use super::*;
+    use crate::coherent::Format;
+    use serde_json::Value;
+
+    struct Opt {
+        fmt: &'static str,
+        length: f64,
+        att: f64,
+        amp: bool,
+        tx: Value,
+        rx: Value,
+        periods: usize,
+    }
+
+    impl Default for Opt {
+        fn default() -> Self {
+            Self {
+                fmt: "qpsk",
+                length: 80e3,
+                att: 0.0,
+                amp: true,
+                tx: json!({}),
+                rx: json!({}),
+                periods: 1,
+            }
+        }
+    }
+
+    fn ideal_tx() -> Value {
+        json!({ "linewidth": 0.0, "drive_swing": 0.0, "bandwidth": 1e14 })
+    }
+
+    fn run(o: Opt) -> Value {
+        let mut g = GraphConfig::default();
+        g.settings.baud = 32e9;
+        g.settings.sps = 8;
+        g.settings.level = Level::Field;
+        g.settings.pattern_periods = o.periods;
+        g.node("src", "qam_source", json!({ "format": o.fmt }))
+            .node("tx", "coherent_transmitter", o.tx)
+            .node(
+                "fib",
+                "smf",
+                json!({ "length": o.length, "attenuation_db_per_km": 0.2,
+                        "dispersion": { "zero_dispersion_wavelength": 1310e-9, "dispersion_slope": 92.0 } }),
+            )
+            .node("att", "attenuator", json!({ "loss_db": o.att }))
+            .node("rx", "coherent_receiver", o.rx)
+            .wire("src.out", "tx.in")
+            .wire("tx.out", "fib.in")
+            .wire("fib.out", "att.in")
+            .wire("src.out", "rx.ref");
+        if o.amp {
+            g.node("amp", "edfa", json!({ "insertion_loss_db": 1.0 }))
+                .wire("att.out", "amp.in")
+                .wire("amp.out", "rx.in");
+        } else {
+            g.wire("att.out", "rx.in");
+        }
+        let mut e = GraphEngine::new(g);
+        e.run().unwrap();
+        let Some(Report::Data { value, .. }) = e.report("rx") else {
+            panic!()
+        };
+        (**value).clone()
+    }
+
+    fn f(r: &Value, k: &str) -> f64 {
+        r[k].as_f64().unwrap_or_else(|| panic!("{k}: {}", r[k]))
+    }
+
+    /// C0 Gray mapping: every symbol maps to its point and back; neighbours differ in one bit.
+    #[test]
+    fn c0_gray_mapping() {
+        for fmt in [Format::Qpsk, Format::Qam16] {
+            let m = fmt.points() as u8;
+            let e: f64 = (0..m).map(|s| fmt.point(s).norm_sqr()).sum::<f64>() / m as f64;
+            assert!((e - 1.0).abs() < 1e-12);
+            for s in 0..m {
+                assert_eq!(fmt.decide(fmt.point(s)), s);
+                for t in 0..m {
+                    let d = (fmt.point(s) - fmt.point(t)).norm();
+                    let dmin = if fmt == Format::Qpsk {
+                        2f64.sqrt()
+                    } else {
+                        2.0 / 10f64.sqrt()
+                    };
+                    if (d - dmin).abs() < 1e-9 {
+                        assert_eq!((s ^ t).count_ones(), 1, "{fmt:?} {s} {t}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// C1 noise-free: back to back and after 80 km with ideal CD compensation, both formats:
+    /// the constellation is recovered exactly (EVM < 10⁻³ %); without CD compensation it is lost.
+    #[test]
+    fn c1_noise_free_and_cd_compensation() {
+        let quiet = json!({ "shot_noise": false, "thermal_noise": false, "lo_linewidth": 0.0 });
+        for fmt in ["qpsk", "16qam"] {
+            for length in [1.0, 80e3] {
+                let r = run(Opt {
+                    fmt,
+                    length,
+                    amp: false,
+                    tx: ideal_tx(),
+                    rx: quiet.clone(),
+                    ..Default::default()
+                });
+                assert!(
+                    f(&r, "evm_percent") < 1e-3,
+                    "{fmt} {length}: EVM {}",
+                    r["evm_percent"]
+                );
+                assert_eq!(f(&r, "ber"), 0.0);
+            }
+            let mut rx = quiet.clone();
+            rx["cd_compensation_ps_nm"] = json!(0.0);
+            let r = run(Opt {
+                fmt,
+                amp: false,
+                tx: ideal_tx(),
+                rx,
+                ..Default::default()
+            });
+            assert!(
+                f(&r, "ber") > 0.1,
+                "{fmt}: no CD compensation, BER {}",
+                r["ber"]
+            );
+        }
+        // The compensated D·L: 17.45 ps/(nm·km) at 1550 nm × 80 km.
+        let r = run(Opt {
+            amp: false,
+            tx: ideal_tx(),
+            ..Default::default()
+        });
+        let d = 92.0 / 4.0 * (1550e-9 - 1310e-9f64.powi(4) / 1550e-9f64.powi(3)) * 80e3 * 1e3;
+        assert!(
+            (f(&r, "cd_compensated_ps_nm") - d).abs() < 1e-6 * d,
+            "{} vs {d}",
+            r["cd_compensated_ps_nm"]
+        );
+    }
+
+    /// C2 AWGN (ASE-limited, ideal transmitter, no phase noise, matched filter, gain-only
+    /// equalizer, 65 536 symbols): the measured SNR equals the analytic SNR of ASE, shot and
+    /// thermal noise within 0.1 dB, the SNR equals 2·B_ref·OSNR/R_s, and the counted BER equals
+    /// the theoretical BER at the analytic SNR within the statistical error.
+    #[test]
+    fn c2_awgn_snr_osnr_ber() {
+        for (fmt, att) in [("qpsk", 26.0), ("16qam", 19.0)] {
+            let r = run(Opt {
+                fmt,
+                att,
+                tx: ideal_tx(),
+                rx: json!({ "lo_linewidth": 0.0, "cpr": "off", "ffe_taps": 1 }),
+                periods: 8,
+                ..Default::default()
+            });
+            let (snr, snr_a) = (f(&r, "snr_db"), f(&r, "snr_noise_db"));
+            assert!(
+                (snr - snr_a).abs() < 0.1,
+                "{fmt}: SNR {snr:.3} vs analytic {snr_a:.3} dB"
+            );
+            let ber_th = Format::from_levels(if fmt == "qpsk" { 4 } else { 16 })
+                .unwrap()
+                .ber_theory(10f64.powf(snr_a / 10.0));
+            let bits = f(&r, "symbols") * if fmt == "qpsk" { 2.0 } else { 4.0 };
+            let (got, want) = (f(&r, "bit_errors"), ber_th * bits);
+            assert!(
+                (got - want).abs() < 4.0 * want.sqrt() + 3.0,
+                "{fmt}: {got} bit errors vs {want:.1} expected"
+            );
+            // Without receiver noise, the SNR is the OSNR relation.
+            let q = run(Opt {
+                fmt,
+                att,
+                tx: ideal_tx(),
+                rx: json!({ "lo_linewidth": 0.0, "cpr": "off", "ffe_taps": 1, "shot_noise": false, "thermal_noise": false }),
+                ..Default::default()
+            });
+            let osnr = f(&q, "osnr_db");
+            let rel = osnr + 10.0 * (2.0 * 12.5e9 / 32e9f64).log10();
+            assert!(
+                (f(&q, "snr_noise_db") - rel).abs() < 1e-9 && (f(&q, "snr_db") - rel).abs() < 0.15,
+                "{fmt}: SNR {} vs OSNR relation {rel:.3}",
+                q["snr_db"]
+            );
+        }
+    }
+
+    /// C3 frequency offset and phase noise: a 1 GHz LO offset is estimated within 5 MHz and
+    /// costs < 0.4 dB at 37 dB SNR (the residual, below the estimate's resolution, is tracked by
+    /// the phase recovery); laser phase noise costs SNR that grows with the linewidth, and
+    /// phase tracking beats a fixed phase.
+    #[test]
+    fn c3_frequency_offset_and_phase_noise() {
+        let base = run(Opt {
+            tx: ideal_tx(),
+            rx: json!({ "lo_linewidth": 0.0 }),
+            ..Default::default()
+        });
+        let off = run(Opt {
+            tx: ideal_tx(),
+            rx: json!({ "lo_linewidth": 0.0, "lo_frequency_offset": 1e9 }),
+            ..Default::default()
+        });
+        assert!(
+            (f(&off, "frequency_offset_estimate") + 1e9).abs() < 5e6,
+            "{}",
+            off["frequency_offset_estimate"]
+        );
+        assert!(
+            f(&base, "snr_db") - f(&off, "snr_db") < 0.4,
+            "{} vs {}",
+            base["snr_db"],
+            off["snr_db"]
+        );
+        let lw = |dnu: f64, cpr: &str| {
+            let mut tx = ideal_tx();
+            tx["linewidth"] = json!(dnu);
+            f(
+                &run(Opt {
+                    tx,
+                    rx: json!({ "lo_linewidth": dnu, "cpr": cpr }),
+                    ..Default::default()
+                }),
+                "snr_db",
+            )
+        };
+        let (a, b, c) = (lw(0.0, "auto"), lw(1e6, "auto"), lw(10e6, "auto"));
+        assert!(
+            a > b && b > c,
+            "SNR {a:.2} / {b:.2} / {c:.2} dB for 0 / 1 / 10 MHz"
+        );
+        assert!(lw(1e6, "auto") > lw(1e6, "off") + 3.0);
+    }
+
+    /// C4 parts = combined: laser + IQ DAC + IQ modulator and laser (LO) + front end + DSP give
+    /// the combined transmitter's and receiver's results (same seeds, same launch power), with
+    /// phase noise, modulator compression, EDFA noise and receiver noise; the front end's
+    /// information survives linear electrical filters.
+    #[test]
+    fn c4_parts_equal_combined() {
+        use crate::coherent::{LASER_PHASE_SEED, LO_PHASE_SEED};
+        for fmt in ["qpsk", "16qam"] {
+            let mut g = GraphConfig::default();
+            g.settings.baud = 32e9;
+            g.settings.sps = 8;
+            g.settings.level = Level::Field;
+            let fiber = json!({ "length": 80e3, "attenuation_db_per_km": 0.2,
+                "dispersion": { "zero_dispersion_wavelength": 1310e-9, "dispersion_slope": 92.0 } });
+            g.node("src", "qam_source", json!({ "format": fmt }))
+                .node("dac", "iq_dac", json!({ "v_pp": 2.4, "bandwidth": 25e9 }))
+                .node(
+                    "las",
+                    "laser",
+                    json!({ "power_dbm": 16.0, "linewidth": 1e6, "seed": 7 }),
+                )
+                .node(
+                    "mod",
+                    "iq_modulator",
+                    json!({ "v_pi": 3.0, "insertion_loss_db": 5.0 }),
+                )
+                .node("fib", "smf", fiber.clone())
+                .node("att", "attenuator", json!({ "loss_db": 18.0 }))
+                .node("amp", "edfa", json!({ "insertion_loss_db": 1.0 }))
+                .node(
+                    "lo",
+                    "laser",
+                    json!({ "power_dbm": 13.0, "linewidth": 1e6,
+                    "frequency_offset": 300e6, "seed": 11 ^ LO_PHASE_SEED ^ LASER_PHASE_SEED }),
+                )
+                .node("fe", "coherent_frontend", json!({ "seed": 11 }))
+                .node("bt", "bessel_thomson", json!({ "f3db_rel": 6.0 }))
+                .node("bti", "bessel_thomson", json!({ "f3db_rel": 6.0 }))
+                .node("dsp", "coherent_dsp", json!({}))
+                .wire("src.out", "dac.in")
+                .wire("las.out", "mod.in")
+                .wire("dac.i", "mod.i")
+                .wire("dac.q", "mod.q")
+                .wire("mod.out", "fib.in")
+                .wire("fib.out", "att.in")
+                .wire("att.out", "amp.in")
+                .wire("amp.out", "fe.sig")
+                .wire("lo.out", "fe.lo")
+                .wire("fe.i", "bti.in")
+                .wire("bti.out", "dsp.i")
+                .wire("fe.q", "bt.in")
+                .wire("bt.out", "dsp.q")
+                .wire("src.out", "dsp.ref");
+            let mut e = GraphEngine::new(g);
+            e.run().unwrap();
+            let Some(Report::Data { value, .. }) = e.report("dsp") else {
+                panic!("{:?}", e.report("dsp"))
+            };
+            let parts = (**value).clone();
+            let Some(Report::Transmitter { tx }) = e.report("mod") else {
+                panic!()
+            };
+            let p_mod = 10.0 * (tx.levels[0] / 1e-3).log10();
+            // 0 … 3 dBm: 16 dBm laser, 5 dB insertion loss and the modulation loss at
+            // x = V_pp/(2V_π) = 0.4 (−7.6 dB at the outer points, |½(sin 0.2π + j sin 0.2π)|²;
+            // more for 16-QAM, whose inner points carry less power).
+            assert!(
+                (-1.0..5.0).contains(&p_mod),
+                "{fmt}: modulator output {p_mod:.2} dBm"
+            );
+            // The filters on `i` and `q` (6 × baud; equal, so no I/Q skew) must not hide the
+            // front-end information.
+            assert!(parts["osnr_db"].is_number(), "{}", parts["osnr_db"]);
+            let mut b = GraphConfig::default();
+            b.settings.baud = 32e9;
+            b.settings.sps = 8;
+            b.settings.level = Level::Field;
+            b.node("src", "qam_source", json!({ "format": fmt }))
+                .node(
+                    "tx",
+                    "coherent_transmitter",
+                    json!({ "p_avg_dbm": p_mod, "linewidth": 1e6,
+                    "drive_swing": 0.4, "bandwidth": 25e9, "seed": 7 }),
+                )
+                .node("fib", "smf", fiber)
+                .node("att", "attenuator", json!({ "loss_db": 18.0 }))
+                .node("amp", "edfa", json!({ "insertion_loss_db": 1.0 }))
+                .node(
+                    "rx",
+                    "coherent_receiver",
+                    json!({ "lo_linewidth": 1e6,
+                    "lo_frequency_offset": 300e6, "seed": 11 }),
+                )
+                .wire("src.out", "tx.in")
+                .wire("tx.out", "fib.in")
+                .wire("fib.out", "att.in")
+                .wire("att.out", "amp.in")
+                .wire("amp.out", "rx.in")
+                .wire("src.out", "rx.ref");
+            let mut e = GraphEngine::new(b);
+            e.run().unwrap();
+            let Some(Report::Data { value, .. }) = e.report("rx") else {
+                panic!()
+            };
+            let comb = (**value).clone();
+            for k in [
+                "snr_db",
+                "osnr_db",
+                "snr_noise_db",
+                "received_power_dbm",
+                "cd_compensated_ps_nm",
+            ] {
+                assert!(
+                    (f(&parts, k) - f(&comb, k)).abs() < 0.02,
+                    "{fmt} {k}: parts {} vs combined {}",
+                    parts[k],
+                    comb[k]
+                );
+            }
+            assert_eq!(parts["bit_errors"], comb["bit_errors"], "{fmt}");
+            assert!((f(&parts, "frequency_offset_estimate") + 300e6).abs() < 5e6);
+        }
+    }
+
+    /// C5 noise-free parts: the DSP recovers the constellation exactly (EVM < 10⁻³ %); `i` and
+    /// `q` from two different front ends are refused.
+    #[test]
+    fn c5_parts_noise_free_and_mismatched_frontends() {
+        let graph = |q_from: &str| {
+            let mut g = GraphConfig::default();
+            g.settings.baud = 32e9;
+            g.settings.sps = 8;
+            g.settings.level = Level::Field;
+            g.node("src", "qam_source", json!({ "format": "16qam" }))
+                .node("dac", "iq_dac", json!({ "bandwidth": 1e14 }))
+                .node("las", "laser", json!({ "linewidth": 0.0 }))
+                .node("mod", "iq_modulator", json!({}))
+                .node("fib", "smf", json!({ "length": 80e3 }))
+                .node("lo", "laser", json!({ "linewidth": 0.0 }))
+                .node("spl", "splitter", json!({}))
+                .node("lspl", "splitter", json!({}))
+                .node(
+                    "fe",
+                    "coherent_frontend",
+                    json!({ "shot_noise": false, "thermal_noise": false }),
+                )
+                .node(
+                    "fe2",
+                    "coherent_frontend",
+                    json!({ "shot_noise": false, "thermal_noise": false }),
+                )
+                .node("dsp", "coherent_dsp", json!({}))
+                .wire("src.out", "dac.in")
+                .wire("las.out", "mod.in")
+                .wire("dac.i", "mod.i")
+                .wire("dac.q", "mod.q")
+                .wire("mod.out", "fib.in")
+                .wire("fib.out", "spl.in")
+                .wire("lo.out", "lspl.in")
+                .wire("spl.out0", "fe.sig")
+                .wire("lspl.out0", "fe.lo")
+                .wire("spl.out1", "fe2.sig")
+                .wire("lspl.out1", "fe2.lo")
+                .wire("fe.i", "dsp.i")
+                .wire(&format!("{q_from}.q"), "dsp.q")
+                .wire("src.out", "dsp.ref");
+            GraphEngine::new(g)
+        };
+        let mut e = graph("fe");
+        e.run().unwrap();
+        let Some(Report::Data { value, .. }) = e.report("dsp") else {
+            panic!()
+        };
+        // The modulator's compression is equalized away only partly: a 16-QAM constellation
+        // through sin() is not square any more. Noise-free, it is still error-free.
+        assert_eq!(f(value, "ber"), 0.0);
+        assert!(f(value, "snr_db") > 25.0, "{}", value["snr_db"]);
+        // Default SMF: 16.4 ps/(nm·km) at 1550 nm, 80 km.
+        assert!(
+            (f(value, "cd_compensated_ps_nm") - 1312.0).abs() < 5.0,
+            "{}",
+            value["cd_compensated_ps_nm"]
+        );
+        let err = graph("fe2").run().unwrap_err();
+        assert!(
+            err.to_string().contains("different coherent front ends"),
+            "{err}"
+        );
+    }
+}

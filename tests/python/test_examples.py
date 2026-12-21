@@ -49,7 +49,7 @@ def test_examples_have_notes_with_their_numbers():
 def test_example_runs_and_channels_meet_kp4(name):
     g = lightstone.Graph.from_json((EXAMPLES / name).read_text()).run()
     kinds = {n["id"]: n["kind"] for n in g.config["nodes"]}
-    analyzers = [i for i, k in kinds.items() if k == "pam4_analyzer"]
+    analyzers = [i for i, k in kinds.items() if k in ("pam4_analyzer", "coherent_receiver", "coherent_dsp")]
     if not analyzers:
         # Transmitter-only examples (e.g. the V21 validation graph) measure TDECQ instead.
         tq = [i for i, k in kinds.items() if k == "tdecq"]
@@ -83,7 +83,7 @@ def test_large_seeds_survive_javascript():
 
 
 @pytest.mark.parametrize("name", ["links/100g-sr-lane.json", "links/25g-sr-nrz.json", "links/200g-lane-preview.json",
-                                  "links/400g-fr4-lane.json", "links/polmux-2x100g.json", "links/mgdm-3x100g-fmf.json", "links/fm-edfa-mgdm.json", "links/edfa-pumps.json", "links/pmd-10km.json",
+                                  "links/400g-fr4-lane.json", "links/polmux-2x100g.json", "links/mgdm-3x100g-fmf.json", "links/fm-edfa-mgdm.json", "links/edfa-pumps.json", "links/pmd-10km.json", "links/coherent-32gbd.json",
                                   "validation/v20-broadcom.json", "validation/v21-marvell.json"])
 def test_link_type_examples_document_source_and_validation(name):
     ex = load(name)["layout"]["example"]

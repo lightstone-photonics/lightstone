@@ -39,6 +39,7 @@ The references are analytic results, an independent NumPy implementation (`refer
 | V25 | Mode-group multiplexing | Few-mode fiber, mode-group multiplexer and demultiplexer, distributed coupling between groups | Closed forms; exact coupled-power equations | < 10⁻¹² (lumped), < 10⁻⁸ (box transfer), O((κL)²) (first order) |
 | V26 | Optical amplifier | Erbium-doped fiber amplifier, single- and few-mode: gain, saturation, ASE, noise figure, overlap integrals per mode group, beat noise | Closed forms (unpumped, fully inverted, saturated two-level solution, quantum-limit NF) | 0.01–0.05 dB; beat noise 10⁻⁶ |
 | V27 | Polarization-mode dispersion | Random-section PMD of single-mode fiber: first order at the power/stokes levels, exact at the field level; DGD statistics | Exact two-path response (one section); Maxwell statistics; field model vs first order | < 10⁻⁸; 3 %; 2 × 10⁻³ |
+| V28 | Coherent transmission | QAM source, IQ transmitter, coherent receiver with DSP (CD compensation, frequency and phase recovery, equalizer), single polarization, QPSK and 16-QAM | Noise-free recovery; SNR from the noise PSD; BER vs SNR (Gray QAM); OSNR relation | EVM < 10⁻³ %; 0.1 dB; statistics; 0.15 dB |
 | V18 | Fiber | OM3/OM4 effective bandwidth 844–918 nm (presets, modes at each λ, same dispersion term) | IEEE 802.3cm table (TIA worst-case EMB + 10G-model dispersion) | 850 nm within 1 %; gap pinned: OM4 +20…28 %, OM3 +6…12 % at 918 nm (documented, not a pass criterion) |
 | S1/S2 | Analysis | Electrical / optical spectrum analyzer | Parseval (signal variance, mean σ²), Bessel–Thomson −3 dB point; OSA total power and line shape | 10⁻⁹ / 10⁻³ |
 | S3 | Analysis | Electrical analyzer transfer function CH2/CH1 across the receive filter (TIA output → Bessel–Thomson output) | Analytic 4th-order Bessel–Thomson H(f): gain, group delay, −3 dB frequency, delay | gain < 0.02 dB; group delay < 0.01 ps (≤ f_3dB), < 0.15 ps (≤ 1.2 baud); f_3dB < 0.5 % |
@@ -268,7 +269,22 @@ Not compared with a measured amplifier: the cross sections are a typical shape, 
 
 Not compared with a measured fiber. The section model and its Maxwell statistics are standard (Gordon & Kogelnik 2000); time drift of PMD is not modeled.
 
-## 12. Results by test
+## 12. V28: coherent transmission (QPSK, 16-QAM, one polarization)
+
+**Model** (`docs/model/qam-source.md`, `coherent-transmitter.md`, `coherent-receiver.md`, and the parts `laser.md`, `iq-dac.md`, `iq-modulator.md`, `coherent-frontend.md`, `coherent-dsp.md`). The coherent transmitter puts the QAM symbols onto the optical field (RRC or NRZ drive, nested-MZM transfer, laser phase noise). The channel acts on the field (dispersion, delays, polarization and PMD, loss, EDFA gain; ASE as complex field noise). The receiver mixes the component along its LO polarization with the LO (balanced detection, LO shot and thermal noise) and runs a DSP chain: CD compensation, frequency offset, timing, carrier phase (Viterbi–Viterbi or blind phase search), a least-squares equalizer and decisions. It reports counted BER and SER, SNR and EVM, the BER from the SNR, and the OSNR. Transmitter and receiver also exist as parts: laser, IQ DAC and IQ modulator; laser (LO), coherent front end (90° hybrid, balanced photodiodes; currents `i` and `q`) and coherent DSP. The parts run the same code as the combined nodes.
+
+**Tests** (`graph_tests.rs`, `coherent`; `tests/python/test_v28_coherent.py`):
+- **C0**, mapping: Gray coding (neighbours one bit apart), unit mean energy, decisions invert the mapping.
+- **C1**, noise-free: QPSK and 16-QAM back to back and after 80 km with ideal CD compensation: EVM < 10⁻³ %; without compensation BER > 0.1; the compensated D·L is the G.652 formula.
+- **C2**, Gaussian noise (ASE-limited, ideal transmitter, 65 536 symbols): measured SNR = analytic SNR of ASE, shot and thermal noise within 0.1 dB; counted BER = theory at that SNR within the statistical error (QPSK 11 dB, 16-QAM 18 dB); SNR = 2·12.5 GHz·OSNR/R_s within 0.15 dB.
+- **C3**, impairments: a 1 GHz LO offset is found within 5 MHz (< 0.4 dB at 37 dB SNR); phase noise of 1 and 10 MHz linewidth lowers the SNR; phase recovery beats a fixed phase by > 3 dB at 1 MHz.
+- **C4**, parts = combined: laser + IQ DAC + IQ modulator and laser + front end + DSP (with Bessel–Thomson filters on `i` and `q`) give the combined nodes' SNR, OSNR, analytic SNR, received power and compensated D·L within 0.02 dB and the same bit errors, with 1 MHz linewidths, a 300 MHz LO offset, modulator compression, EDFA and receiver noise.
+- **C5**, parts noise-free: 16-QAM through the parts and 80 km is error-free and the default SMF's 1312 ps/nm are compensated; `i` and `q` from two front ends are refused.
+- **Link** (`links/coherent-32gbd.json`, Python): BER vs OSNR for QPSK and 16-QAM, with the BER from the SNR; 16-QAM needs about 7 dB more OSNR. Parts link (`links/coherent-parts-32gbd.json`): the DSP reports the front end's OSNR, power and D·L; a 1 GHz LO offset is found; an LO orthogonal to the signal detects nothing.
+
+Not compared with a measured transceiver. Not modeled yet: dual polarization, IQ imbalance and skew, ADC resolution, fiber nonlinearity.
+
+## 13. Results by test
 
 | ID | Where | Result |
 |---|---|---|
@@ -293,11 +309,12 @@ Not compared with a measured fiber. The section model and its Maxwell statistics
 | V25 | `graph_tests.rs` (`sdm`), `tests/python/test_v25_mgdm.py` | Pass. Lumped and distributed crosstalk exact; first order within 1.5·(κL)² of the exact coupled-power solution; power conserved (Section 9) |
 | V26 | `graph_tests.rs` (`edfa`, `edfa_parts`), `tests/python/test_v26_edfa.py` | Pass. Gain unpumped, fully inverted and saturated within 0.01–0.05 dB of the closed forms; NF at the quantum limit; few-mode overlap integrals; beat noise exact (Section 10) |
 | V27 | `graph_tests.rs` (`pmd`), `tests/python/test_v27_pmd.py` | Pass. One section exact; mean DGD and Maxwell ratio within 3 %; field and first order within 2 × 10⁻³ at ⟨Δτ⟩ ≈ 1 ps (Section 11) |
+| V28 | `graph_tests.rs` (`coherent`), `tests/python/test_v28_coherent.py` | Pass. Noise-free recovery after 80 km, SNR and BER against theory for QPSK and 16-QAM, OSNR relation, frequency offset and phase noise; the parts reproduce the combined nodes within 0.02 dB (Section 12) |
 | V15 | `tests/python` | Pass, with the tolerances in Section 1. The original 10⁻⁹ target was not reachable: finite-difference derivatives of n_eff(λ) amplify the ~10⁻¹³ eigenvalue differences between the two solvers |
 
 ---
 
-## 13. Known limitations
+## 14. Known limitations
 
 - TDECQ uses MMSE taps and symbol-aware histograms; V19 sizes the deviations against an independent implementation of the IEEE method (0.02–0.09 dB conservative). Not compared with a commercial scope or measured TDECQ.
 - α is a calibrated parameter, not a measured profile. Profile dispersion is modeled since v0.12 (germania-doped core).
@@ -313,6 +330,6 @@ Not compared with a measured fiber. The section model and its Maxwell statistics
 
 ---
 
-## 14. Browser performance
+## 15. Browser performance
 
 Measured in headless Chromium in a development VM (software rendering), not on a laptop: a fiber-length change ≈ 95–100 ms engine time (≈ 125 ms until painted), a connector-offset change ≈ 150 ms (includes re-coupling); TDECQ runs only on slider release (≈ 70 ms).

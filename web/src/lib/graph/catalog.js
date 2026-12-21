@@ -10,6 +10,7 @@ export const GROUPS = [
   { name: 'WDM', kinds: ['wdm_mux', 'wdm_demux', 'bandpass_filter'] },
   { name: 'Mode groups', kinds: ['mode_mux', 'mode_demux'] },
   { name: 'Amplifier', kinds: ['edfa', 'erbium_fiber', 'pump_laser'] },
+  { name: 'Coherent', kinds: ['qam_source', 'coherent_transmitter', 'coherent_receiver', 'laser', 'iq_dac', 'iq_modulator', 'coherent_frontend', 'coherent_dsp'] },
   { name: 'Polarization', kinds: ['polarizer', 'waveplate', 'polarization_controller', 'pbs', 'pbc'] },
   { name: 'Receiver', kinds: ['pin', 'tia', 'bessel_thomson', 'ffe', 'receiver_output'] },
   { name: 'Analysis', kinds: ['pam4_analyzer', 'eye_diagram', 'tdecq', 'power_meter', 'poincare_analyzer', 'optical_spectrum_analyzer', 'electrical_spectrum_analyzer'] },
@@ -42,6 +43,14 @@ export const LABEL = {
   wdm_mux: 'WDM multiplexer',
   fmf: 'Few-mode fiber',
   edfa: 'Erbium-doped fiber amplifier',
+  qam_source: 'QAM symbol source',
+  coherent_transmitter: 'Coherent transmitter (IQ modulator)',
+  coherent_receiver: 'Coherent receiver with DSP',
+  laser: 'Narrow-linewidth laser',
+  iq_dac: 'IQ DAC and driver',
+  iq_modulator: 'IQ modulator (nested MZM)',
+  coherent_frontend: 'Coherent front end (90° hybrid)',
+  coherent_dsp: 'Coherent DSP',
   erbium_fiber: 'Erbium-doped fiber',
   pump_laser: 'Pump laser',
   mode_mux: 'Mode-group multiplexer',
@@ -60,7 +69,7 @@ export const LABEL = {
 
 /** Shorter names in the palette, where the group heading already says what they are. */
 export const PALETTE_LABEL = {
-  mmf: 'Multimode', smf: 'Single-mode', fmf: 'Few-mode', custom_fiber: 'Custom', mode_mux: 'Multiplexer (photonic lantern)', mode_demux: 'Demultiplexer', edfa: 'EDFA (single- or few-mode)', erbium_fiber: 'Doped fiber (no pump)', pump_laser: 'Pump laser (980/1480 nm)', eml: 'EML', wdm_mux: 'Multiplexer', wdm_demux: 'Demultiplexer', bandpass_filter: 'Bandpass filter',
+  mmf: 'Multimode', smf: 'Single-mode', fmf: 'Few-mode', custom_fiber: 'Custom', mode_mux: 'Multiplexer (photonic lantern)', mode_demux: 'Demultiplexer', edfa: 'EDFA (single- or few-mode)', erbium_fiber: 'Doped fiber (no pump)', pump_laser: 'Pump laser (980/1480 nm)', qam_source: 'QAM symbols (QPSK, 16-QAM)', coherent_transmitter: 'IQ transmitter (all in one)', coherent_receiver: 'Receiver + DSP (all in one)', laser: 'Laser (CW, LO)', iq_dac: 'IQ DAC', iq_modulator: 'IQ modulator', coherent_frontend: 'Front end (hybrid + photodiodes)', coherent_dsp: 'DSP (constellation)', eml: 'EML', wdm_mux: 'Multiplexer', wdm_demux: 'Demultiplexer', bandpass_filter: 'Bandpass filter',
   optical_spectrum_analyzer: 'Optical spectrum', electrical_spectrum_analyzer: 'Electrical spectrum',
   rust_example: 'Rust example (gain & delay)',
   pbs: 'Beam splitter (PBS)', pbc: 'Beam combiner (PBC)', poincare_analyzer: 'Poincaré sphere',
@@ -71,7 +80,7 @@ export const PREFIX = {
   prbs13q: 'src', driver: 'drv', vcsel: 'vcsel', eml: 'eml', connector: 'con', mmf: 'fib', smf: 'fib', custom_fiber: 'fib', attenuator: 'att',
   splitter: 'spl', combiner: 'cmb', probe: 'prb', pin: 'pin', tia: 'tia', bessel_thomson: 'rxf',
   ffe: 'ffe', receiver_output: 'rx', pam4_analyzer: 'ana', eye_diagram: 'eye', tdecq: 'tq', power_meter: 'pm',
-  bandpass_filter: 'bpf', wdm_mux: 'mux', wdm_demux: 'dmx', fmf: 'fmf', mode_mux: 'mgm', mode_demux: 'mgd', edfa: 'amp', erbium_fiber: 'edf', pump_laser: 'pump', optical_spectrum_analyzer: 'osa', electrical_spectrum_analyzer: 'esa',
+  bandpass_filter: 'bpf', wdm_mux: 'mux', wdm_demux: 'dmx', fmf: 'fmf', mode_mux: 'mgm', mode_demux: 'mgd', edfa: 'amp', erbium_fiber: 'edf', pump_laser: 'pump', qam_source: 'qam', coherent_transmitter: 'ctx', coherent_receiver: 'crx', laser: 'las', iq_dac: 'dac', iq_modulator: 'iqm', coherent_frontend: 'fe', coherent_dsp: 'dsp', optical_spectrum_analyzer: 'osa', electrical_spectrum_analyzer: 'esa',
   rust_example: 'ex',
   polarizer: 'pol', waveplate: 'wp', polarization_controller: 'fpc', pbs: 'pbs', pbc: 'pbc', poincare_analyzer: 'poi',
 };
@@ -82,7 +91,8 @@ export const DOC = {
   attenuator: 'attenuator', splitter: 'splitter', combiner: 'combiner', probe: 'probe', power_meter: 'power-meter',
   pin: 'pin', tia: 'tia', bessel_thomson: 'bessel-thomson', ffe: 'ffe', receiver_output: 'receiver-output',
   pam4_analyzer: 'pam4-analysis', eye_diagram: 'eye-diagram', tdecq: 'tdecq',
-  bandpass_filter: 'bandpass-filter', wdm_mux: 'wdm-mux', wdm_demux: 'wdm-demux', fmf: 'fmf', mode_mux: 'mode-mux', mode_demux: 'mode-demux', edfa: 'edfa', erbium_fiber: 'erbium-fiber', pump_laser: 'pump-laser',
+  bandpass_filter: 'bandpass-filter', wdm_mux: 'wdm-mux', wdm_demux: 'wdm-demux', fmf: 'fmf', mode_mux: 'mode-mux', mode_demux: 'mode-demux', edfa: 'edfa', erbium_fiber: 'erbium-fiber', pump_laser: 'pump-laser', qam_source: 'qam-source', coherent_transmitter: 'coherent-transmitter', coherent_receiver: 'coherent-receiver',
+  laser: 'laser', iq_dac: 'iq-dac', iq_modulator: 'iq-modulator', coherent_frontend: 'coherent-frontend', coherent_dsp: 'coherent-dsp',
   optical_spectrum_analyzer: 'optical-spectrum-analyzer', electrical_spectrum_analyzer: 'electrical-spectrum-analyzer',
   rust_example: 'rust-example',
   polarizer: 'polarizer', waveplate: 'waveplate', polarization_controller: 'polarization-controller', pbs: 'pbs', pbc: 'pbc', poincare_analyzer: 'poincare-analyzer',
@@ -239,6 +249,49 @@ export const SPECS = {
     s('filter_bandwidth', 'Output filter bandwidth', 'GHz', 10, 1000, 5, 0, 1e9, 125),
     s('insertion_loss_db', 'Insertion loss', 'dB', 0, 3, 0.05, 2, undefined, 1),
   ],
+  coherent_transmitter: [
+    s('p_avg_dbm', 'Average power', 'dBm', -10, 10, 0.1, 1, undefined, 0),
+    s('wavelength', 'Wavelength', 'nm', 1500, 1625, 0.01, 2, 1e-9, 1550),
+    s('linewidth', 'Laser linewidth', 'kHz', 0, 10000, 10, 0, 1e3, 100),
+    s('bandwidth', 'Driver/modulator bandwidth', 'GHz', 5, 100, 0.5, 1, 1e9, 25),
+    s('drive_swing', 'Drive swing (Vpp/2Vπ, 0 = linear)', '', 0, 1.5, 0.01, 2, undefined, 0.3),
+    s('rolloff', 'RRC roll-off', '', 0, 1, 0.01, 2, undefined, 0.1),
+  ],
+  coherent_receiver: [
+    s('lo_power_dbm', 'LO power', 'dBm', -5, 20, 0.1, 1, undefined, 13),
+    s('lo_wavelength', 'LO wavelength', 'nm', 1500, 1625, 0.01, 2, 1e-9, 1550),
+    s('lo_frequency_offset', 'LO frequency offset', 'MHz', -4000, 4000, 10, 0, 1e6, 0),
+    s('lo_linewidth', 'LO linewidth', 'kHz', 0, 10000, 10, 0, 1e3, 100),
+    s('responsivity', 'Responsivity', 'A/W', 0.3, 1.2, 0.01, 2, undefined, 0.9),
+    s('rolloff', 'Matched filter roll-off', '', 0, 1, 0.01, 2, undefined, 0.1),
+    s('noise_density', 'Thermal noise (per quadrature)', 'pA/√Hz', 0, 100, 0.5, 1, 1e-12, 15),
+    s('cpr_window', 'Phase recovery window', 'symbols', 1, 256, 1, 0, undefined, 32),
+    s('ffe_taps', 'Equalizer taps', '', 1, 31, 2, 0, undefined, 7),
+  ],
+  laser: [
+    s('power_dbm', 'Power', 'dBm', -10, 20, 0.1, 1, undefined, 13),
+    s('wavelength', 'Wavelength', 'nm', 1500, 1625, 0.01, 2, 1e-9, 1550),
+    s('frequency_offset', 'Frequency offset', 'MHz', -4000, 4000, 10, 0, 1e6, 0),
+    s('linewidth', 'Linewidth', 'kHz', 0, 10000, 10, 0, 1e3, 100),
+  ],
+  iq_dac: [
+    s('v_pp', 'Drive voltage (peak to peak)', 'V', 0, 6, 0.05, 2, undefined, 1.8),
+    s('bandwidth', 'DAC/driver bandwidth', 'GHz', 5, 100, 0.5, 1, 1e9, 25),
+    s('rolloff', 'RRC roll-off', '', 0, 1, 0.01, 2, undefined, 0.1),
+  ],
+  iq_modulator: [
+    s('v_pi', 'Half-wave voltage Vπ', 'V', 0.5, 8, 0.05, 2, undefined, 3),
+    s('insertion_loss_db', 'Insertion loss', 'dB', 0, 15, 0.1, 1, undefined, 5),
+  ],
+  coherent_frontend: [
+    s('responsivity', 'Responsivity', 'A/W', 0.3, 1.2, 0.01, 2, undefined, 0.9),
+    s('noise_density', 'Thermal noise (per quadrature)', 'pA/√Hz', 0, 100, 0.5, 1, 1e-12, 15),
+  ],
+  coherent_dsp: [
+    s('rolloff', 'Matched filter roll-off', '', 0, 1, 0.01, 2, undefined, 0.1),
+    s('cpr_window', 'Phase recovery window', 'symbols', 1, 256, 1, 0, undefined, 32),
+    s('ffe_taps', 'Equalizer taps', '', 1, 31, 2, 0, undefined, 7),
+  ],
   pump_laser: [
     s('power', 'Pump power', 'mW', 0, 5000, 5, 0, 1e-3, 100),
     s('wavelength', 'Wavelength', 'nm', 965, 1495, 0.5, 1, 1e-9, 980),
@@ -291,6 +344,9 @@ export const SWITCHES = {
   edfa: [['cladding_pump', 'Cladding pump (uniform over the cladding)', false], ['ase', 'ASE (spontaneous emission noise)', true]],
   erbium_fiber: [['forward_pump', 'Forward pump port (pump light entering with the signals)', true], ['backward_pump', 'Backward pump port (pump light entering at the output end)', false], ['ase', 'ASE (spontaneous emission noise)', true]],
   pump_laser: [['cladding', 'Cladding pump (multimode diode into the inner cladding)', false]],
+  coherent_frontend: [['shot_noise', 'LO shot noise', true], ['thermal_noise', 'Thermal noise', true]],
+  coherent_dsp: [['matched_filter', 'Matched RRC filter (else Bessel–Thomson)', true], ['frequency_recovery', 'Frequency-offset recovery', true]],
+  coherent_receiver: [['matched_filter', 'Matched RRC filter (else Bessel–Thomson)', true], ['frequency_recovery', 'Frequency-offset recovery', true], ['shot_noise', 'LO shot noise', true], ['thermal_noise', 'Thermal noise', true]],
 };
 
 const fmt = (v, d = 2) => (v === null || v === undefined || !isFinite(v) ? '—' : Number(v).toFixed(d));
@@ -443,6 +499,17 @@ export function display(kind, params, r) {
         ],
       };
     }
+    case 'coherent_receiver':
+    case 'coherent_dsp':
+      return {
+        main: { label: 'BER', value: r.ber === 0 ? '0' : r.ber.toExponential(1), unit: '' },
+        rows: [
+          ['SNR', `${fmt(r.snr_db, 1)} dB`],
+          ['EVM', `${fmt(r.evm_percent, 1)} %`],
+          ['OSNR', r.osnr_db === null || r.osnr_db === undefined ? '—' : `${fmt(r.osnr_db, 1)} dB`],
+          ['Format', r.format],
+        ],
+      };
     case 'optical_spectrum_analyzer':
       return {
         main: { label: 'PEAK', value: fmt(r.peak?.power_dbm), unit: 'dBm' },
@@ -529,6 +596,23 @@ export function badge(kind, params, r) {
       const x = params.crosstalk_db_per_km;
       return `${fmt((params.length ?? 2000) / 1e3, 2)} km · FMF · ${x === undefined || x === null ? 'no group coupling' : `${fmt(x, 1)} dB/km`}`;
     }
+    case 'qam_source':
+      return params.format === '16qam' ? '16-QAM, random symbols' : 'QPSK, random symbols';
+    case 'coherent_transmitter':
+      return `${fmt(params.p_avg_dbm ?? 0, 1)} dBm · ${nm(params.wavelength ?? 1550e-9, 1)} · Δν ${fmt((params.linewidth ?? 100e3) / 1e3, 0)} kHz`;
+    case 'laser':
+      return `${fmt(params.power_dbm ?? 13, 1)} dBm · ${nm(params.wavelength ?? 1550e-9, 2)}${params.frequency_offset ? ` ${params.frequency_offset > 0 ? '+' : '−'}${fmt(Math.abs(params.frequency_offset) / 1e6, 0)} MHz` : ''} · Δν ${fmt((params.linewidth ?? 100e3) / 1e3, 0)} kHz`;
+    case 'iq_dac':
+      return `${fmt(params.v_pp ?? 1.8, 2)} Vpp · ${fmt((params.bandwidth ?? 25e9) / 1e9, 0)} GHz · ${params.pulse === 'nrz' ? 'NRZ' : `RRC ${fmt(params.rolloff ?? 0.1, 2)}`}`;
+    case 'iq_modulator':
+      return r ? `${dbm(r.average_power)} out · Vπ ${fmt(params.v_pi ?? 3, 2)} V` : `Vπ ${fmt(params.v_pi ?? 3, 2)} V · IL ${fmt(params.insertion_loss_db ?? 5, 1)} dB`;
+    case 'coherent_frontend':
+      return r
+        ? [`Rx ${fmt(r.received_power_dbm, 1)} dBm · LO ${fmt(r.lo_power_dbm, 1)} dBm`, r.osnr_db === null || r.osnr_db === undefined ? `${fmt(params.responsivity ?? 0.9, 2)} A/W` : `OSNR ${fmt(r.osnr_db, 1)} dB`]
+        : `${fmt(params.responsivity ?? 0.9, 2)} A/W`;
+    case 'coherent_dsp':
+    case 'coherent_receiver':
+      return r ? `BER ${r.ber === 0 ? '0' : r.ber.toExponential(1)} · SNR ${fmt(r.snr_db, 1)} dB` : `LO ${fmt(params.lo_power_dbm ?? 13, 1)} dBm`;
     case 'pump_laser':
       return `${fmt((params.power ?? 0.1) * 1e3, 0)} mW · ${nm(params.wavelength ?? 980e-9, 0)} · ${params.cladding ? 'cladding' : `group ${params.group ?? 1}`}`;
     case 'erbium_fiber':
@@ -710,5 +794,5 @@ export const ZONE_OF = {
   connector: 'Channel', mmf: 'Channel', smf: 'Channel', custom_fiber: 'Channel', attenuator: 'Channel', splitter: 'Channel', combiner: 'Channel', probe: 'Channel', power_meter: 'Channel',
   pin: 'Receiver front end', tia: 'Receiver front end', bessel_thomson: 'Receiver front end',
   ffe: 'Data recovery', receiver_output: 'Data recovery', pam4_analyzer: 'Data recovery', eye_diagram: 'Data recovery', tdecq: 'Data recovery',
-  bandpass_filter: 'Channel', wdm_mux: 'Channel', wdm_demux: 'Channel', fmf: 'Channel', mode_mux: 'Channel', mode_demux: 'Channel', edfa: 'Channel', erbium_fiber: 'Channel', pump_laser: 'Channel', polarizer: 'Channel', waveplate: 'Channel', polarization_controller: 'Channel', pbs: 'Channel', pbc: 'Channel', poincare_analyzer: 'Channel', optical_spectrum_analyzer: 'Channel', electrical_spectrum_analyzer: 'Data recovery',
+  bandpass_filter: 'Channel', wdm_mux: 'Channel', wdm_demux: 'Channel', fmf: 'Channel', mode_mux: 'Channel', mode_demux: 'Channel', edfa: 'Channel', erbium_fiber: 'Channel', pump_laser: 'Channel', qam_source: 'Transmitter', coherent_transmitter: 'Transmitter', coherent_receiver: 'Data recovery', laser: 'Transmitter', iq_dac: 'Transmitter', iq_modulator: 'Transmitter', coherent_frontend: 'Receiver front end', coherent_dsp: 'Data recovery', polarizer: 'Channel', waveplate: 'Channel', polarization_controller: 'Channel', pbs: 'Channel', pbc: 'Channel', poincare_analyzer: 'Channel', optical_spectrum_analyzer: 'Channel', electrical_spectrum_analyzer: 'Data recovery',
 };

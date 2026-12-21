@@ -154,6 +154,9 @@ pub struct DataSignal {
     pub symbols: Arc<Vec<u8>>,
     /// Alphabet size (4 for PAM-4).
     pub levels: u8,
+    /// QAM symbols for a coherent transmitter (Gray-mapped square constellation of `levels`
+    /// points, `coherent.md`) instead of intensity levels.
+    pub qam: bool,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -235,6 +238,34 @@ pub struct ElectricalSignal {
     /// NRZ, 4 for PAM-4; kept through linear blocks), `None` if unknown. Informational: the
     /// transmitter uses it to report its M power levels.
     pub symbol_levels: Option<u8>,
+    /// Set by a coherent front end (`coherent-frontend.md`) on its `i` and `q` outputs and kept
+    /// through linear blocks: what the coherent DSP needs to know about the optical side.
+    /// Informational, `None` for all other signals.
+    pub coherent: Option<Arc<CoherentInfo>>,
+}
+
+/// What a coherent front end knows about the light it detected (`coherent-frontend.md`): the
+/// coherent DSP uses it for ideal CD compensation and the analytic SNR and OSNR.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CoherentInfo {
+    /// Node id of the front end (`i` and `q` of one front end belong together).
+    pub frontend: String,
+    /// Accumulated dispersion D·L of the strongest received signal \[s/m\].
+    pub dl: f64,
+    /// LO wavelength \[m\].
+    pub wavelength: f64,
+    /// Received signal power along the LO polarization \[W\] (what the front end detects).
+    pub p_sig: f64,
+    /// Received signal power, both polarizations \[W\].
+    pub p_total: f64,
+    /// ASE density per polarization at the input \[W/Hz\].
+    pub ase_psd: f64,
+    /// One-sided PSD of the electrical noise per quadrature (LO shot and thermal) \[A²/Hz\].
+    pub s_el: f64,
+    /// Conversion gain R·√P_LO \[A/√W\]: current per field amplitude.
+    pub gain: f64,
+    /// LO power \[W\].
+    pub lo_power: f64,
 }
 
 /// Explicit receiver waveforms.
@@ -279,6 +310,7 @@ impl ElectricalSignal {
             noise,
             gaussian_exact: !has_noise,
             symbol_levels: None,
+            coherent: None,
         }
     }
 
@@ -642,6 +674,9 @@ pub struct SourceInfo {
     /// Pump light of an optical amplifier (`pump_laser`): continuous, no data; absorbed in an
     /// `erbium_fiber`, detected like any light elsewhere.
     pub pump: Option<PumpInfo>,
+    /// Complex envelope E(t) \[√W\] of a coherent source (`coherent-transmitter.md`): the
+    /// field the channel acts on; `power_spec` is the spectrum of |E|².
+    pub field: Option<Arc<Vec<Complex64>>>,
 }
 
 /// Pump light (`pump-laser.md`).
@@ -1477,6 +1512,7 @@ mod tests {
             stokes: [1.0, 0.0, 0.0, 0.0],
             ase: None,
             pump: None,
+            field: None,
             chirp: None,
             tx_noise: vec![],
         };

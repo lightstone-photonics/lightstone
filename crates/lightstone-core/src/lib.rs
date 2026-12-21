@@ -17,6 +17,7 @@
 //!   (signal-spec 3.3).
 
 pub mod align;
+pub mod coherent;
 pub mod component;
 pub mod components;
 pub mod config;

@@ -362,6 +362,7 @@ impl Component for TdecqNode {
             noise,
             gaussian_exact: true,
             symbol_levels: None,
+            coherent: None,
         }
         .noise_sigma(&ctx.spectral, fs);
         let st = WaveformStats {

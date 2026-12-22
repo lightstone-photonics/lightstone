@@ -1213,19 +1213,15 @@ export function createBench(graph, opts = {}) {
   /**
    * Live instruments (only the motion is staged, the data is the simulation result). t in seconds.
    *  sweep:  OSA and ESA redraw their stored trace with a looping 3 s sweep line.
-   *  acq:    eye and constellation build up over 2.5 s after the part appears or changes, then stay.
+   *  acq:    eye and constellation build up over 2.5 s, hold for 3.5 s, then the display clears and repeats.
    *  cursor: the polarimeter's state runs along its trajectory in a loop.
    * Optical patch cords carry small light pulses in the direction of the light.
    */
   function tick(t) {
     for (const e of liveScreens.values()) {
       let ph;
-      if (e.mode === 'acq') {
-        if (e.done) continue;
-        e.t0 ??= t;
-        ph = Math.min(1, (t - e.t0) / 2.5);
-        if (ph >= 1) e.done = true;
-      } else if (e.mode === 'cursor') ph = (t % e.period) / e.period;
+      if (e.mode === 'acq') ph = Math.min(1, (t % 6) / 2.5);
+      else if (e.mode === 'cursor') ph = (t % e.period) / e.period;
       else ph = (t % 3) / 3;
       e.draw(e.canvas.getContext('2d'), e.canvas.width, e.canvas.height, ph);
       if (e.mesh.material.map) e.mesh.material.map.needsUpdate = true;

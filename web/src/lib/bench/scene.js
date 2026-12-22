@@ -1198,7 +1198,7 @@ export function createBench(graph, opts = {}) {
   /** Live instruments: each OSA redraws its stored trace as a looping left-to-right sweep (t in seconds). */
   function tick(t) {
     for (const e of liveScreens.values()) {
-      const sweep = Math.min(1, (t % 7) / 5);
+      const sweep = Math.min(1, (t % 3) / 2);
       e.draw(e.canvas.getContext('2d'), e.canvas.width, e.canvas.height, sweep);
       if (e.mesh.material.map) e.mesh.material.map.needsUpdate = true;
     }

@@ -3,6 +3,8 @@
 // editor's nodes (constellation, optical and electrical spectra, eye, Poincaré sphere,
 // readouts); nothing here is invented data.
 import { EYE_LUT, eyeIndex, CH_COLORS } from '../colormap.js';
+import { dbRange } from '../view2d.js';
+import { siu } from '../scope.js';
 
 const BG = '#06110d';
 const INK = '#d8f5e6';
@@ -65,79 +67,249 @@ export function drawReadout(g, w, h, title, disp, lines = []) {
   }
 }
 
+// ---- scope-style analyzer screens: the same look as the graph-mode views --------------------------
+// (ElectricalScope, ScopeEye, ConstellationView, OsaView): black plot area, dotted 10 × 8
+// graticule with centre ticks, grey frame, axis readouts every second division, the channel
+// colours of the editor.
+const SC = { bg: '#05070a', plot: '#000', grid: 'rgba(170,170,170,0.28)', tick: 'rgba(190,190,190,0.45)', frame: '#5b6378', label: '#aab3c5' };
+const SANS = (px, bold = false) => `${bold ? 'bold ' : ''}${px}px system-ui, "Helvetica Neue", Arial, sans-serif`;
+
+/**
+ * Draw the scope frame and return the plot rectangle { L, T, pw, ph }.
+ * opts: { left, right, top, bottom (margins in px), font, xLabels, yLabels (strings at the even
+ * divisions), divx, divy, ticks }
+ */
+function scopeFrame(g, w, h, o = {}) {
+  const f = o.font ?? 13;
+  const L = o.left ?? 66, T = o.top ?? 8, pw = w - L - (o.right ?? 12), ph = h - T - (o.bottom ?? 28);
+  const dx = o.divx ?? 10, dy = o.divy ?? 8;
+  g.fillStyle = SC.bg;
+  g.fillRect(0, 0, w, h);
+  g.fillStyle = SC.plot;
+  g.fillRect(L, T, pw, ph);
+  g.lineWidth = 1;
+  g.strokeStyle = SC.grid;
+  g.setLineDash([1, 3]);
+  for (let i = 1; i < dx; i++) { const x = Math.round(L + (i / dx) * pw) + 0.5; g.beginPath(); g.moveTo(x, T); g.lineTo(x, T + ph); g.stroke(); }
+  for (let i = 1; i < dy; i++) { const y = Math.round(T + (i / dy) * ph) + 0.5; g.beginPath(); g.moveTo(L, y); g.lineTo(L + pw, y); g.stroke(); }
+  g.setLineDash([]);
+  if (o.ticks !== false) {
+    g.strokeStyle = SC.tick;
+    for (let i = 0; i <= dx * 5; i++) { const x = Math.round(L + (i / (dx * 5)) * pw) + 0.5, len = i % 5 ? 3 : 6; g.beginPath(); g.moveTo(x, T + ph / 2 - len); g.lineTo(x, T + ph / 2 + len); g.stroke(); }
+    for (let i = 0; i <= dy * 5; i++) { const y = Math.round(T + (i / (dy * 5)) * ph) + 0.5, len = i % 5 ? 3 : 6; g.beginPath(); g.moveTo(L + pw / 2 - len, y); g.lineTo(L + pw / 2 + len, y); g.stroke(); }
+  }
+  g.strokeStyle = SC.frame;
+  g.strokeRect(L + 0.5, T + 0.5, pw - 1, ph - 1);
+  g.fillStyle = SC.label;
+  g.font = SANS(f);
+  g.textBaseline = 'alphabetic';
+  (o.xLabels ?? []).forEach((s, k, a) => {
+    const i = (k / (a.length - 1)) * dx;
+    g.textAlign = k === 0 ? 'left' : k === a.length - 1 ? 'right' : 'center';
+    g.fillText(s, L + (i / dx) * pw, T + ph + f + 6);
+  });
+  g.textAlign = 'right';
+  (o.yLabels ?? []).forEach((s, k, a) => {
+    const i = (k / (a.length - 1)) * dy;
+    g.fillText(s, L - 6, T + (i / dy) * ph + f * 0.35);
+  });
+  g.textAlign = 'left';
+  return { L, T, pw, ph };
+}
+
+/** Clip drawing to the plot rectangle (call g.restore() afterwards). */
+function clipTo(g, { L, T, pw, ph }) {
+  g.save();
+  g.beginPath();
+  g.rect(L, T, pw, ph);
+  g.clip();
+}
+
+/** "Nice" tick values (1, 2, 2.5, 5 × 10ⁿ) inside [lo, hi], as the SVG plot of the OSA view. */
+function niceTicks(lo, hi, n = 5) {
+  if (!(hi > lo)) return [lo];
+  const raw = (hi - lo) / n;
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((x) => x >= raw) ?? raw;
+  const out = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9 * step; v += step) out.push(+v.toPrecision(12));
+  return out;
+}
+
 /** Constellation density (coherent report: density, density_bins, density_extent, constellation). */
 export function drawConstellation(g, w, h, r) {
-  frame(g, w, h, `${r.format ?? ''} · BER ${r.ber === 0 ? '0' : Number(r.ber).toExponential(1)} · SNR ${Number(r.snr_db).toFixed(1)} dB`);
+  g.fillStyle = SC.bg;
+  g.fillRect(0, 0, w, h);
   const nb = r.density_bins, d = r.density;
+  const side = Math.min(w * 0.64, h - 12);
+  const x0 = w - side - 8, y0 = (h - side) / 2;
+  // Readouts on the left, like the results of the graph view.
+  const ber = r.ber === 0 ? '0' : Number(r.ber).toExponential(1);
+  const rows = [[r.format ?? '', '', '#e6ebf5'], ['BER', ber, '#ffd84d'], ['SNR', `${Number(r.snr_db).toFixed(1)} dB`, '#5ce1ff']];
+  if (isFinite(r.evm)) rows.push(['EVM', `${(100 * r.evm).toFixed(1)} %`, SC.label]);
+  rows.forEach(([a, b, c], i) => {
+    g.font = SANS(i === 0 ? 20 : 15, i === 0);
+    g.fillStyle = i === 0 ? c : SC.label;
+    g.fillText(a, 12, 34 + i * 34);
+    if (b) { g.font = SANS(20, true); g.fillStyle = c; g.fillText(b, 12, 34 + i * 34 + 22); }
+  });
+  g.fillStyle = SC.plot;
+  g.fillRect(x0, y0, side, side);
   if (!nb || !d?.length) return;
-  const side = Math.min(w, h - 30) - 10;
-  const x0 = (w - side) / 2, y0 = 28 + (h - 28 - side) / 2;
+  // Density with the colour table of the eye scope, scaled to the 99.5 % quantile.
+  const nz = Array.from(d).filter((x) => x > 0).sort((a, b) => a - b);
+  const top = nz.length ? nz[Math.min(nz.length - 1, Math.floor(0.995 * nz.length))] : 1;
   const img = g.createImageData(nb, nb);
-  let max = 1;
-  for (const c of d) if (c > max) max = c;
   for (let i = 0; i < nb * nb; i++) {
-    const c = d[i];
-    const o = i * 4;
-    if (c > 0) {
-      const k = eyeIndex(c, max) * 3;
-      img.data[o] = EYE_LUT[k]; img.data[o + 1] = EYE_LUT[k + 1]; img.data[o + 2] = EYE_LUT[k + 2]; img.data[o + 3] = 255;
-    } else img.data[o + 3] = 0;
+    if (!d[i]) continue;
+    const ci = eyeIndex((1000 * Math.min(d[i], top)) / top, 1000) * 3;
+    img.data[4 * i] = EYE_LUT[ci]; img.data[4 * i + 1] = EYE_LUT[ci + 1]; img.data[4 * i + 2] = EYE_LUT[ci + 2]; img.data[4 * i + 3] = 255;
   }
   const tmp = makeCanvas(nb, nb);
   tmp.getContext('2d').putImageData(img, 0, 0);
-  g.imageSmoothingEnabled = false;
-  g.strokeStyle = '#2f5a47';
-  g.beginPath(); g.moveTo(x0 + side / 2, y0); g.lineTo(x0 + side / 2, y0 + side); g.moveTo(x0, y0 + side / 2); g.lineTo(x0 + side, y0 + side / 2); g.stroke();
+  g.imageSmoothingEnabled = true;
   g.drawImage(tmp, x0, y0, side, side);
   const ext = r.density_extent ?? 1.5;
-  g.strokeStyle = '#5ce1ff';
-  g.lineWidth = 1.5;
-  for (const [re, im] of r.constellation ?? []) {
-    const px = x0 + ((re + ext) / (2 * ext)) * side, py = y0 + ((ext - im) / (2 * ext)) * side;
-    g.beginPath(); g.moveTo(px - 5, py); g.lineTo(px + 5, py); g.moveTo(px, py - 5); g.lineTo(px, py + 5); g.stroke();
+  const px = (v) => x0 + ((v + ext) / (2 * ext)) * side, py = (v) => y0 + ((ext - v) / (2 * ext)) * side;
+  // Graticule every 0.5 and the I/Q axes.
+  g.lineWidth = 1;
+  g.strokeStyle = SC.grid;
+  g.setLineDash([1, 3]);
+  for (let v = -Math.floor(ext * 2) / 2; v <= ext; v += 0.5) {
+    g.beginPath(); g.moveTo(Math.round(px(v)) + 0.5, y0); g.lineTo(Math.round(px(v)) + 0.5, y0 + side); g.stroke();
+    g.beginPath(); g.moveTo(x0, Math.round(py(v)) + 0.5); g.lineTo(x0 + side, Math.round(py(v)) + 0.5); g.stroke();
   }
+  g.setLineDash([]);
+  g.strokeStyle = 'rgba(190,190,190,0.55)';
+  g.beginPath(); g.moveTo(px(0), y0); g.lineTo(px(0), y0 + side); g.moveTo(x0, py(0)); g.lineTo(x0 + side, py(0)); g.stroke();
+  g.strokeStyle = 'rgba(92,225,255,0.9)';
+  g.lineWidth = 1.6;
+  for (const [re, im] of r.constellation ?? []) {
+    g.beginPath(); g.moveTo(px(re) - 6, py(im)); g.lineTo(px(re) + 6, py(im)); g.moveTo(px(re), py(im) - 6); g.lineTo(px(re), py(im) + 6); g.stroke();
+  }
+  g.fillStyle = SC.label;
+  g.font = SANS(13);
+  g.fillText('I', x0 + side - 12, py(0) - 4);
+  g.fillText('Q', px(0) + 5, y0 + 14);
+  g.strokeStyle = SC.frame;
+  g.lineWidth = 1;
+  g.strokeRect(x0 + 0.5, y0 + 0.5, side - 1, side - 1);
 }
 
-/** Optical spectrum (OSA report: wavelength [m], power_dbm). */
+/** Optical spectrum (OSA report: wavelength [m], power_dbm), drawn like the OSA view's plot. */
 export function drawOsa(g, w, h, r) {
   const n = r.wavelength?.length ?? 0;
-  frame(g, w, h, n ? `OSA · peak ${Number(r.peak?.power_dbm).toFixed(1)} dBm @ ${(r.peak?.wavelength * 1e9).toFixed(2)} nm` : 'OSA');
+  g.fillStyle = '#0b0e16';
+  g.fillRect(0, 0, w, h);
   if (!n) return;
+  const s = w / 420;
+  const M = { l: 50 * s, r: 10 * s, t: 10 * s, b: 46 * s };
+  const pw = w - M.l - M.r, ph = h - M.t - M.b;
   const top = Math.ceil((r.peak.power_dbm + 2) / 10) * 10, bot = top - 60;
-  const X = (i) => (i / (n - 1)) * w, Y = (v) => 26 + ((top - Math.max(bot, v)) / (top - bot)) * (h - 46);
-  g.strokeStyle = '#ffd84d';
-  g.lineWidth = 2;
+  const x0 = r.wavelength[0] * 1e9, x1 = r.wavelength[n - 1] * 1e9;
+  const sx = (x) => M.l + ((x - x0) / (x1 - x0)) * pw, sy = (y) => M.t + (1 - (y - bot) / (top - bot)) * ph;
+  const fmt = (v) => (Math.abs(v) >= 1e6 || (Math.abs(v) < 0.01 && v !== 0) ? v.toExponential(0) : String(+v.toPrecision(Math.abs(v) >= 1000 ? 6 : 3)));
+  g.strokeStyle = '#2a3145';
+  g.lineWidth = 1;
+  g.strokeRect(M.l + 0.5, M.t + 0.5, pw, ph);
+  g.font = SANS(9.5 * s * 1.15);
+  g.fillStyle = '#aab3c5';
+  g.strokeStyle = '#1c2232';
+  for (const t of niceTicks(x0, x1, Math.max(5, Math.round(pw / (110 * s))))) {
+    g.beginPath(); g.moveTo(sx(t), M.t); g.lineTo(sx(t), M.t + ph); g.stroke();
+    g.textAlign = 'center';
+    g.fillText(fmt(t), sx(t), M.t + ph + 15 * s);
+  }
+  for (const t of niceTicks(bot, top, Math.max(4, Math.round(ph / (140 * s))))) {
+    g.beginPath(); g.moveTo(M.l, sy(t)); g.lineTo(M.l + pw, sy(t)); g.stroke();
+    g.textAlign = 'right';
+    g.fillText(fmt(t), M.l - 6 * s, sy(t) + 3.5 * s);
+  }
+  clipTo(g, { L: M.l, T: M.t, pw, ph });
+  g.strokeStyle = '#f08a5d';
+  g.lineWidth = 1.8 * s;
+  g.lineJoin = 'round';
   g.beginPath();
-  r.power_dbm.forEach((v, i) => (i ? g.lineTo(X(i), Y(v)) : g.moveTo(X(i), Y(v))));
+  let pen = false;
+  for (let i = 0; i < n; i++) {
+    const v = r.power_dbm[i];
+    if (!isFinite(v)) continue;
+    const X = sx(r.wavelength[i] * 1e9), Y = sy(Math.max(bot, Math.min(top, v)));
+    if (pen) g.lineTo(X, Y); else g.moveTo(X, Y);
+    pen = true;
+  }
   g.stroke();
-  text(g, `${(r.wavelength[0] * 1e9).toFixed(0)} nm`, 6, h - 10, 13, DIM);
-  text(g, `${(r.wavelength[n - 1] * 1e9).toFixed(0)} nm`, w - 6, h - 10, 13, DIM, 'right');
-  text(g, '10 dB/div', w / 2, h - 10, 13, DIM, 'center');
+  g.restore();
+  g.fillStyle = '#c9d1e0';
+  g.font = SANS(10.5 * s * 1.1);
+  g.textAlign = 'center';
+  g.fillText(`wavelength [nm] · 10 dB/div${r.rbw ? ` · RBW ${(r.rbw * 1e9).toFixed(2)} nm` : ''}`, M.l + pw / 2, h - 19 * s);
+  g.fillStyle = '#ffd7b8';
+  g.fillText(`Peak ${Number(r.peak.power_dbm).toFixed(2)} dBm at ${(r.peak.wavelength * 1e9).toFixed(2)} nm${isFinite(r.total_power_dbm) ? ` · total ${Number(r.total_power_dbm).toFixed(2)} dBm` : ''}`, M.l + pw / 2, h - 5 * s);
+  g.textAlign = 'left';
 }
 
-/** Electrical spectrum (ESA report: frequency, signal_db, noise_db). */
+/** Electrical spectrum (ESA report: frequency, channels[] or signal_db/noise_db), as the Spectrum tab. */
 export function drawEsa(g, w, h, r) {
-  const n = r.frequency?.length ?? 0;
-  frame(g, w, h, n ? `ESA · SNR ${Number(r.snr_db).toFixed(1)} dB` : 'ESA');
-  if (!n) return;
-  const all = [...r.signal_db, ...r.noise_db].filter(isFinite);
-  const top = Math.ceil(Math.max(...all) / 10) * 10, bot = top - 80;
-  const X = (i) => (i / (n - 1)) * w, Y = (v) => 26 + ((top - Math.max(bot, v)) / (top - bot)) * (h - 46);
-  const line = (ys, color) => {
+  const freqs = r.frequency ?? [];
+  const n = freqs.length;
+  const chans = r.channels ?? [{ signal_db: r.signal_db, noise_db: r.noise_db, snr_db: r.snr_db }];
+  if (!n || !chans[0]?.signal_db) {
+    g.fillStyle = SC.bg;
+    g.fillRect(0, 0, w, h);
+    return;
+  }
+  const [lo, hi] = dbRange(chans.flatMap((c) => [c.signal_db, c.noise_db]), 100);
+  const fmax = freqs[n - 1];
+  const P = scopeFrame(g, w, h, {
+    xLabels: [0, 2, 4, 6, 8, 10].map((i) => siu((i / 10) * fmax, 'Hz')),
+    yLabels: [0, 2, 4, 6, 8].map((i) => `${+(hi - (i / 8) * (hi - lo)).toFixed(1)} dB`),
+  });
+  const X = (i) => P.L + (freqs[i] / fmax) * P.pw, Y = (v) => P.T + ((hi - v) / (hi - lo)) * P.ph;
+  clipTo(g, P);
+  g.lineJoin = 'round';
+  const trace = (ys, color, alpha, width, dash) => {
     g.strokeStyle = color;
-    g.lineWidth = 2;
+    g.globalAlpha = alpha;
+    g.lineWidth = width;
+    g.setLineDash(dash ?? []);
     g.beginPath();
-    ys.forEach((v, i) => (i ? g.lineTo(X(i), Y(v)) : g.moveTo(X(i), Y(v))));
+    let pen = false;
+    const step = Math.max(1, Math.floor(n / (2 * P.pw)));
+    for (let i = 0; i < n; i += step) {
+      const v = ys[i];
+      if (v === null || v === undefined || !isFinite(v)) { pen = false; continue; }
+      if (pen) g.lineTo(X(i), Y(v)); else g.moveTo(X(i), Y(v));
+      pen = true;
+    }
     g.stroke();
   };
-  line(r.noise_db, '#3d5a73');
-  line(r.signal_db, CH_COLORS[0]);
-  text(g, `0–${(r.frequency[n - 1] / 1e9).toFixed(0)} GHz · 10 dB/div`, w / 2, h - 10, 13, DIM, 'center');
+  chans.forEach((c, i) => {
+    if (c.noise_db) trace(c.noise_db, CH_COLORS[i % 4], 0.45, 1.6, [4, 3]);
+    trace(c.signal_db, CH_COLORS[i % 4], 1, 2);
+  });
+  g.globalAlpha = 1;
+  g.setLineDash([]);
+  g.restore();
+  // SNR of each channel in its colour, inside the plot (top left).
+  g.font = SANS(13, true);
+  chans.forEach((c, i) => {
+    if (!isFinite(c.snr_db)) return;
+    g.fillStyle = CH_COLORS[i % 4];
+    g.fillText(`CH${i + 1}  SNR ${Number(c.snr_db).toFixed(1)} dB`, P.L + 8, P.T + 18 + i * 17);
+  });
 }
 
-/** Eye diagram (counts row-major, row 0 = top; report width, height). */
+/** Eye diagram (counts row-major, row 0 = top; report width, height, v_min, v_max), as the scope view. */
 export function drawEye(g, w, h, r, counts) {
-  frame(g, w, h, `Eye · ${r?.span_ui ?? 2} UI`);
+  const span = r?.span_ui ?? 2;
+  const vmin = r?.v_min ?? -1, vmax = r?.v_max ?? 1;
+  const P = scopeFrame(g, w, h, {
+    left: 74,
+    xLabels: [0, 2, 4, 6, 8, 10].map((i) => `${+(-span / 2 + (i / 10) * span).toFixed(3)} UI`),
+    yLabels: [0, 2, 4, 6, 8].map((i) => siu(vmax - (i / 8) * (vmax - vmin), 'V')),
+    ticks: false,
+  });
   const ew = r?.width, eh = r?.height;
   if (!counts?.length || !ew || !eh) return;
   let max = 1;
@@ -145,15 +317,24 @@ export function drawEye(g, w, h, r, counts) {
   const img = g.createImageData(ew, eh);
   for (let i = 0; i < ew * eh; i++) {
     const c = counts[i];
-    const o = i * 4;
     if (c > 0) {
-      const k = eyeIndex(c, max) * 3;
+      const k = eyeIndex(c, max) * 3, o = i * 4;
       img.data[o] = EYE_LUT[k]; img.data[o + 1] = EYE_LUT[k + 1]; img.data[o + 2] = EYE_LUT[k + 2]; img.data[o + 3] = 255;
     }
   }
   const tmp = makeCanvas(ew, eh);
   tmp.getContext('2d').putImageData(img, 0, 0);
-  g.drawImage(tmp, 0, 28, w, h - 30);
+  g.imageSmoothingEnabled = false;
+  g.drawImage(tmp, P.L, P.T, P.pw, P.ph);
+  // Graticule over the picture, as on the scope.
+  g.lineWidth = 1;
+  g.strokeStyle = SC.grid;
+  g.setLineDash([1, 3]);
+  for (let i = 1; i < 10; i++) { const x = Math.round(P.L + (i / 10) * P.pw) + 0.5; g.beginPath(); g.moveTo(x, P.T); g.lineTo(x, P.T + P.ph); g.stroke(); }
+  for (let i = 1; i < 8; i++) { const y = Math.round(P.T + (i / 8) * P.ph) + 0.5; g.beginPath(); g.moveTo(P.L, y); g.lineTo(P.L + P.pw, y); g.stroke(); }
+  g.setLineDash([]);
+  g.strokeStyle = SC.frame;
+  g.strokeRect(P.L + 0.5, P.T + 0.5, P.pw - 1, P.ph - 1);
 }
 
 /** Poincaré sphere seen along s3 (s1 right, s2 up): one dot per source (report contributions). */

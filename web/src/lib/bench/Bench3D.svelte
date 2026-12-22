@@ -39,6 +39,7 @@
   let ready = $state(false);
   let showLight = $state(true);
   let showLabels = $state(true);
+  let realistic = $state(true); // ambient occlusion, bloom (off: plain render, faster)
   let hover = $state(null); // { x, y, title, lines }
   let info = $state({ parts: 0, cables: 0 });
   let list = $state([]);
@@ -96,8 +97,7 @@
     const hfov = 2 * Math.atan(Math.tan(fov / 2) * camera.aspect);
     const dist = (sph.radius * 0.78) / Math.sin(Math.min(fov, hfov) / 2);
     controls.target.set(c.x, 0.12, c.z - 0.05);
-    const low = new URLSearchParams(location.search).get('view') === 'low';
-    camera.position.copy(controls.target).add((low ? new THREE.Vector3(-0.42, 0.3, 0.85) : new THREE.Vector3(-0.05, 0.62, 0.78)).normalize().multiplyScalar(dist * (low ? 0.8 : 1)));
+    camera.position.copy(controls.target).add(new THREE.Vector3(-0.05, 0.62, 0.78).normalize().multiplyScalar(dist));
     camera.near = 0.01;
     camera.far = 60;
     camera.updateProjectionMatrix();
@@ -133,12 +133,12 @@
   }
 
   function draw() {
-    if (R && bench) {
+    if (R && bench && realistic) {
       if (!post) {
         const r = canvas.parentElement.getBoundingClientRect();
         post = R.createPost(renderer, bench.scene, camera, Math.max(1, r.width), Math.max(1, r.height));
       }
-      post.render(camera.position.distanceTo(controls.target));
+      post.render();
     } else renderer.render(bench.scene, camera);
   }
 
@@ -301,6 +301,9 @@
         const { THREE } = T;
         renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
         renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+        // No GPU (software WebGL): the post-processing would make every frame take seconds.
+        const dbg = renderer.getContext().getExtension('WEBGL_debug_renderer_info');
+        if (dbg && /swiftshader|llvmpipe|software/i.test(String(renderer.getContext().getParameter(dbg.UNMASKED_RENDERER_WEBGL)))) realistic = false;
         renderer.shadowMap.enabled = true;
         renderer.shadowMap.type = THREE.PCFSoftShadowMap;
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -343,6 +346,7 @@
       cancelAnimationFrame(raf);
       ro?.disconnect();
       controls?.dispose();
+      post?.dispose();
       bench?.dispose();
       renderer?.dispose();
     };
@@ -419,6 +423,7 @@
     <div class="opts">
       <label><input type="checkbox" bind:checked={showLight} /> Light in the patch cords (brightness = power)</label>
       <label><input type="checkbox" bind:checked={showLabels} /> Labels</label>
+      <label><input type="checkbox" bind:checked={realistic} /> Realistic rendering (slower)</label>
       <div class="btns">
         <button type="button" onclick={() => fit()} disabled={!ready}>Reset view</button>
         <button type="button" onclick={png} disabled={!ready}>PNG</button>

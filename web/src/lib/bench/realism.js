@@ -1,13 +1,12 @@
-// Realism layer of the 3D bench (prototype): a lab around the table, an image-based light that
+// Realism layer of the 3D bench: a lab around the table, an image-based light that
 // looks like a lab (ceiling panels, windows), brushed-metal surface detail, and post-processing
-// (ambient occlusion, depth of field, bloom, vignette). Illustrative, like the rest of the bench.
+// (ambient occlusion, bloom, vignette). Illustrative, like the rest of the bench.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
-import { BokehPass } from 'three/examples/jsm/postprocessing/BokehPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
@@ -199,7 +198,7 @@ function signTexture(kind) {
 /**
  * The lab around the table: floor, walls, ceiling with light panels and ducts, a second bench,
  * an equipment rack, shelving, a door, windows and signs. Everything is far from the table so
- * depth of field softens it.
+ * the lighting and fog make it recede.
  */
 export function lab(layout) {
   const g = new THREE.Group();
@@ -338,7 +337,7 @@ export function lab(layout) {
     led.position.set(0.2, FLOOR_Y + 0.25 + i * 0.17, 0.425);
     rackG.add(led);
   }
-  rackG.position.set(right - 1.2, 0, back + 0.7);
+  rackG.position.set(right - 0.55, 0, back + 0.55);
   g.add(rackG);
 
   // Shelving with boxes and a trolley on the left.
@@ -521,25 +520,21 @@ const VignetteShader = {
     }`,
 };
 
-/** AO + depth of field + bloom + vignette/grain/aberration, then tone mapping. */
+/** AO + bloom + vignette/grain/aberration, then tone mapping. */
 export function createPost(renderer, scene, camera, width, height) {
   const composer = new EffectComposer(renderer);
   composer.setPixelRatio(renderer.getPixelRatio());
   composer.setSize(width, height);
-  const on = new Set((typeof location !== 'undefined' ? new URLSearchParams(location.search).get('post') ?? 'ao,dof,bloom,vig' : 'ao,dof,bloom,vig').split(','));
   composer.addPass(new RenderPass(scene, camera));
   const ao = new AOPass(scene, camera, width * renderer.getPixelRatio(), height * renderer.getPixelRatio());
-  if (on.has('ao')) composer.addPass(ao);
-  const dof = new BokehPass(scene, camera, { focus: 1.5, aperture: 0.012, maxblur: 0.02 });
-  if (on.has('dof')) composer.addPass(dof);
-  const bloom = new UnrealBloomPass(new THREE.Vector2(width, height), 0.28, 0.7, 0.92);
-  if (on.has('bloom')) composer.addPass(bloom);
+  composer.addPass(ao);
+  const bloom = new UnrealBloomPass(new THREE.Vector2(width, height), 0.12, 0.4, 0.95);
+  composer.addPass(bloom);
   composer.addPass(new OutputPass());
   const vig = new ShaderPass(VignetteShader);
-  if (on.has('vig')) composer.addPass(vig);
+  composer.addPass(vig);
   return {
-    render(focus) {
-      if (focus) dof.uniforms.focus.value = focus;
+    render() {
       composer.render();
     },
     setSize(w, h) {

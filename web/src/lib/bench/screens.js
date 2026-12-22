@@ -227,20 +227,25 @@ export function drawOsa(g, w, h, r, sweep = 1) {
     g.fillText(fmt(t), M.l - 6 * s, sy(t) + 3.5 * s);
   }
   clipTo(g, { L: M.l, T: M.t, pw, ph });
-  g.strokeStyle = '#f08a5d';
   g.lineWidth = 1.8 * s;
   g.lineJoin = 'round';
-  g.beginPath();
-  let pen = false;
+  // The previous sweep stays on the screen (dim); the sweep line redraws it column by column.
   const last = Math.max(1, Math.round(sweep * (n - 1)));
-  for (let i = 0; i <= last && i < n; i++) {
-    const v = r.power_dbm[i];
-    if (!isFinite(v)) continue;
-    const X = sx(r.wavelength[i] * 1e9), Y = sy(Math.max(bot, Math.min(top, v)));
-    if (pen) g.lineTo(X, Y); else g.moveTo(X, Y);
-    pen = true;
-  }
-  g.stroke();
+  const strokeTo = (from, to, color) => {
+    g.strokeStyle = color;
+    g.beginPath();
+    let pen = false;
+    for (let i = from; i <= to && i < n; i++) {
+      const v = r.power_dbm[i];
+      if (!isFinite(v)) continue;
+      const X = sx(r.wavelength[i] * 1e9), Y = sy(Math.max(bot, Math.min(top, v)));
+      if (pen) g.lineTo(X, Y); else g.moveTo(X, Y);
+      pen = true;
+    }
+    g.stroke();
+  };
+  if (sweep < 1) strokeTo(last, n - 1, 'rgba(240,138,93,0.4)');
+  strokeTo(0, last, '#f08a5d');
   if (sweep < 1) {
     g.strokeStyle = 'rgba(255,255,255,0.35)';
     g.lineWidth = 1;

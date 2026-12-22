@@ -148,10 +148,11 @@ export function drawConstellation(g, w, h, r) {
   const rows = [[r.format ?? '', '', '#e6ebf5'], ['BER', ber, '#ffd84d'], ['SNR', `${Number(r.snr_db).toFixed(1)} dB`, '#5ce1ff']];
   if (isFinite(r.evm)) rows.push(['EVM', `${(100 * r.evm).toFixed(1)} %`, SC.label]);
   rows.forEach(([a, b, c], i) => {
-    g.font = SANS(i === 0 ? 20 : 15, i === 0);
+    const y = i === 0 ? 30 : 62 + (i - 1) * 56;
+    g.font = SANS(i === 0 ? 20 : 14, i === 0);
     g.fillStyle = i === 0 ? c : SC.label;
-    g.fillText(a, 12, 34 + i * 34);
-    if (b) { g.font = SANS(20, true); g.fillStyle = c; g.fillText(b, 12, 34 + i * 34 + 22); }
+    g.fillText(a, 12, y);
+    if (b) { g.font = SANS(22, true); g.fillStyle = c; g.fillText(b, 12, y + 26); }
   });
   g.fillStyle = SC.plot;
   g.fillRect(x0, y0, side, side);
@@ -291,12 +292,14 @@ export function drawEsa(g, w, h, r) {
   g.globalAlpha = 1;
   g.setLineDash([]);
   g.restore();
-  // SNR of each channel in its colour, inside the plot (top left).
+  // SNR of each channel in its colour, inside the plot (top right, where the roll-off leaves room).
   g.font = SANS(13, true);
   chans.forEach((c, i) => {
     if (!isFinite(c.snr_db)) return;
     g.fillStyle = CH_COLORS[i % 4];
-    g.fillText(`CH${i + 1}  SNR ${Number(c.snr_db).toFixed(1)} dB`, P.L + 8, P.T + 18 + i * 17);
+    g.textAlign = 'right';
+    g.fillText(`CH${i + 1}  SNR ${Number(c.snr_db).toFixed(1)} dB`, P.L + P.pw - 8, P.T + 18 + i * 17);
+    g.textAlign = 'left';
   });
 }
 

@@ -49,6 +49,8 @@
   let turning = $state(null); // { label, text } while a control is dragged
 
   let T = null; // { THREE, createBench, OrbitControls }
+  let R = null; // realism.js (post-processing)
+  let post = null;
   let renderer, camera, controls, bench, raf, ro;
   let built = '';
   let fitted = false;
@@ -94,7 +96,8 @@
     const hfov = 2 * Math.atan(Math.tan(fov / 2) * camera.aspect);
     const dist = (sph.radius * 0.78) / Math.sin(Math.min(fov, hfov) / 2);
     controls.target.set(c.x, 0.12, c.z - 0.05);
-    camera.position.copy(controls.target).add(new THREE.Vector3(-0.05, 0.62, 0.78).normalize().multiplyScalar(dist));
+    const low = new URLSearchParams(location.search).get('view') === 'low';
+    camera.position.copy(controls.target).add((low ? new THREE.Vector3(-0.42, 0.3, 0.85) : new THREE.Vector3(-0.05, 0.62, 0.78)).normalize().multiplyScalar(dist * (low ? 0.8 : 1)));
     camera.near = 0.01;
     camera.far = 60;
     camera.updateProjectionMatrix();
@@ -126,13 +129,24 @@
     renderer.setSize(Math.max(1, r.width), Math.max(1, r.height), false);
     camera.aspect = Math.max(1, r.width) / Math.max(1, r.height);
     camera.updateProjectionMatrix();
+    post?.setSize(Math.max(1, r.width), Math.max(1, r.height));
+  }
+
+  function draw() {
+    if (R && bench) {
+      if (!post) {
+        const r = canvas.parentElement.getBoundingClientRect();
+        post = R.createPost(renderer, bench.scene, camera, Math.max(1, r.width), Math.max(1, r.height));
+      }
+      post.render(camera.position.distanceTo(controls.target));
+    } else renderer.render(bench.scene, camera);
   }
 
   function loop() {
     raf = requestAnimationFrame(loop);
     controls.update();
     bench.scaleLabels(camera);
-    renderer.render(bench.scene, camera);
+    draw();
     if (!ready) ready = true;
   }
 
@@ -258,7 +272,7 @@
   }
 
   function png() {
-    renderer.render(bench.scene, camera);
+    draw();
     const a = document.createElement('a');
     a.href = renderer.domElement.toDataURL('image/png');
     a.download = 'lightstone-bench.png';
@@ -280,7 +294,8 @@
     let dead = false;
     (async () => {
       try {
-        const [scene, oc] = await Promise.all([import('./scene.js'), import('three/examples/jsm/controls/OrbitControls.js')]);
+        const [scene, oc, rl] = await Promise.all([import('./scene.js'), import('three/examples/jsm/controls/OrbitControls.js'), import('./realism.js')]);
+        R = rl;
         if (dead) return;
         T = { THREE: scene.THREE, createBench: scene.createBench, OrbitControls: oc.OrbitControls };
         const { THREE } = T;

@@ -175,11 +175,11 @@ export function contactShadow() {
 }
 
 /** Breadboard top: M6 holes on a 25 mm grid (one cell; repeated). */
-export function holes() {
+export function holes(base = '#2d3036') {
   const c = makeCanvas(64, 64);
   if (!c) return null;
   const g = c.getContext('2d');
-  g.fillStyle = '#2d3036';
+  g.fillStyle = base;
   g.fillRect(0, 0, 64, 64);
   const gr = g.createRadialGradient(32, 32, 2, 32, 32, 9);
   gr.addColorStop(0, '#07080a');

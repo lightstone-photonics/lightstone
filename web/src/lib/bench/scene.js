@@ -6,14 +6,14 @@
 // the setting from the graph, no brands.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { labEnvironment, lab, finish } from './realism.js';
 import { benchLayout, glow, SHELF_Y, CONTROLS } from './layout.js';
 export { CONTROLS };
 import * as S from './screens.js';
 import * as X from './textures.js';
 
 // ---- materials -------------------------------------------------------------------------------
-const std = (color, metalness = 0.2, roughness = 0.6, extra = {}) => new THREE.MeshStandardMaterial({ color, metalness, roughness, ...extra });
+const std = (color, metalness = 0.2, roughness = 0.6, extra = {}) => new THREE.MeshPhysicalMaterial({ color, metalness, roughness, ...extra });
 
 function palette() {
   return {
@@ -746,8 +746,8 @@ function furniture(M, H, layout) {
   const { table: t, shelf } = layout;
   const tw = t.x1 - t.x0, td = t.z1 - t.z0;
   const cx = (t.x0 + t.x1) / 2, cz = (t.z0 + t.z1) / 2;
-  const ht = texture(X.holes(), [tw / 0.025, td / 0.025]); // M6 holes on a 25 mm grid
-  const top = ht ? new THREE.MeshStandardMaterial({ map: ht, metalness: 0.6, roughness: 0.42 }) : M.table;
+  const ht = texture(X.holes('#a3a9b2'), [tw / 0.025, td / 0.025]); // M6 holes on a 25 mm grid
+  const top = ht ? new THREE.MeshPhysicalMaterial({ map: ht, metalness: 0.85, roughness: 0.34, roughnessMap: M.brushed.roughnessMap, bumpMap: M.brushed.roughnessMap, bumpScale: 0.0004, clearcoat: 0.15, clearcoatRoughness: 0.4 }) : M.table;
   const slab = new THREE.Mesh(new THREE.BoxGeometry(tw, 0.05, td), [M.table, M.table, top, M.table, M.table, M.table]);
   slab.position.set(cx, -0.025, cz);
   slab.receiveShadow = true;
@@ -769,11 +769,7 @@ function furniture(M, H, layout) {
     }
     g.add(box(0.2, 0.01, 0.2, M.anod, sx, -0.76, sz));
   }
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), M.floor);
-  floor.rotation.x = -Math.PI / 2;
-  floor.position.y = -0.76;
-  floor.receiveShadow = true;
-  g.add(floor);
+  g.add(lab(layout));
   if (shelf) {
     const sw = shelf.x1 - shelf.x0, sd = shelf.z1 - shelf.z0;
     g.add(box(sw, 0.02, sd, M.shelf, (shelf.x0 + shelf.x1) / 2, SHELF_Y - 0.02, (shelf.z0 + shelf.z1) / 2));
@@ -875,13 +871,7 @@ function labelSprite(id, text, accent) {
 /** Image-based lighting from a neutral room (reflections on metal); once per renderer. */
 const envs = new WeakMap();
 export function environment(renderer) {
-  if (!renderer) return null;
-  if (!envs.has(renderer)) {
-    const pm = new THREE.PMREMGenerator(renderer);
-    envs.set(renderer, pm.fromScene(new RoomEnvironment(), 0.04).texture);
-    pm.dispose();
-  }
-  return envs.get(renderer);
+  return labEnvironment(renderer);
 }
 
 function spriteOf(canvas, w, h, order = 12) {
@@ -911,24 +901,25 @@ function signature(x) {
  */
 export function createBench(graph, opts = {}) {
   const M = palette();
+  finish(M);
   const H = hardware(M);
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x0b0d12);
-  scene.fog = new THREE.Fog(0x0b0d12, 6, 18);
+  scene.background = new THREE.Color(0x2a2d33);
+  scene.fog = new THREE.Fog(0x6c7078, 12, 45);
   const env = environment(opts.renderer);
   if (env) {
     scene.environment = env;
-    scene.environmentIntensity = 0.55;
+    scene.environmentIntensity = 0.6;
   }
-  scene.add(new THREE.HemisphereLight(0xdde6ff, 0x20232a, env ? 0.35 : 0.9));
-  const sun = new THREE.DirectionalLight(0xffffff, 2.0);
+  scene.add(new THREE.HemisphereLight(0xdde6ff, 0x20232a, env ? 0.12 : 0.9));
+  const sun = new THREE.DirectionalLight(0xfff1df, 1.1);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.002;
   sun.shadow.radius = 3;
   scene.add(sun, sun.target);
-  const fill = new THREE.DirectionalLight(0x9fb7ff, 0.5);
+  const fill = new THREE.DirectionalLight(0x9fb7ff, 0.25);
   scene.add(fill);
   const shTex = texture(X.contactShadow());
   const shadowMat = shTex ? new THREE.MeshBasicMaterial({ map: shTex, transparent: true, depthWrite: false }) : null;

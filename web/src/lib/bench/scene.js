@@ -212,7 +212,9 @@ function instrument(M, H, w, h, d, drawScreen, opts = {}) {
   g.add(box(fr, sh, 0.004, M.bezel, sx - sw / 2 - fr / 2, sy - sh / 2, f + 0.003));
   g.add(box(fr, sh, 0.004, M.bezel, sx + sw / 2 + fr / 2, sy - sh / 2, f + 0.003));
   const c = canvasFor(640, Math.round((640 * sh) / sw), drawScreen);
-  g.add(screen(c, sw, sh, sx, sy, f + 0.0032));
+  const sm = screen(c, sw, sh, sx, sy, f + 0.0032);
+  g.add(sm);
+  opts.onScreen?.(c, sm);
   // Softkeys: a column right of the screen and a row below it.
   for (let i = 0; i < 6; i++) {
     const k = shade(new THREE.Mesh(H.G.softkey, M.keydark));
@@ -716,7 +718,7 @@ function partModel(p, ctx) {
     // ---- instruments on the shelf -----------------------------------------------------------
     case 'optical_spectrum_analyzer':
       return instrument(M, H, w, h, d, (x, cw, ch) => (r?.wavelength ? S.drawOsa(x, cw, ch, r) : S.drawReadout(x, cw, ch, 'OSA', null, ['no result'])),
-        { name: 'OPTICAL SPECTRUM ANALYZER', sub: `${((q.start ?? 1500e-9) * 1e9).toFixed(0)}–${((q.stop ?? 1600e-9) * 1e9).toFixed(0)} nm · RBW ${((q.rbw ?? 0.1e-9) * 1e9).toFixed(2)} nm` });
+        { onScreen: (c, m) => r?.wavelength && c && ctx.live?.(p.id, { canvas: c, mesh: m, draw: (x, cw, ch, sweep) => S.drawOsa(x, cw, ch, r, sweep) }), name: 'OPTICAL SPECTRUM ANALYZER', sub: `${((q.start ?? 1500e-9) * 1e9).toFixed(0)}–${((q.stop ?? 1600e-9) * 1e9).toFixed(0)} nm · RBW ${((q.rbw ?? 0.1e-9) * 1e9).toFixed(2)} nm` });
     case 'electrical_spectrum_analyzer':
       return instrument(M, H, w, h, d, (x, cw, ch) => (r?.frequency ? S.drawEsa(x, cw, ch, r) : S.drawReadout(x, cw, ch, 'ESA', null, ['no result'])),
         { name: 'ELECTRICAL SPECTRUM ANALYZER', sub: `0–${((ctx.settings?.baud ?? 53.125e9) * (q.stop_rel ?? 1) / 1e9).toFixed(0)} GHz` });
@@ -926,7 +928,7 @@ function signature(x) {
  *         checks: [{ node, level, message, laserClass? }] (benchChecks),
  *         path: { wires: ['from>to'], rows } | null (lightPath, the followed light) }
  * Returns { scene, layout, pickables, bounds, update(graph, opts), select(id), hit(raycaster),
- *           scaleLabels(camera), dispose() }.
+ *           scaleLabels(camera), tick(t), dispose() }.
  */
 export function createBench(graph, opts = {}) {
   const M = palette();
@@ -974,6 +976,7 @@ export function createBench(graph, opts = {}) {
   let labels = [];
   let selectedId = null;
   let marker = null;
+  const liveScreens = new Map(); // id → { canvas, mesh, draw } screens that animate
 
   function update(g, o = {}) {
     const layout = benchLayout(g, o.ports ?? {}, o.portValues ?? {});
@@ -1022,7 +1025,8 @@ export function createBench(graph, opts = {}) {
         }
         const display = o.displayOf ? o.displayOf(p.kind, p.params, report) : null;
         const grp = new THREE.Group();
-        grp.add(partModel(p, { M, H, report, eyes: o.eyes, display, inPower: inPower[p.id], settings }));
+        liveScreens.delete(p.id);
+        grp.add(partModel(p, { M, H, report, eyes: o.eyes, display, inPower: inPower[p.id], settings, live: (id, e) => liveScreens.set(id, e) }));
         const cs = p.place === 'table' ? contact(shadowMat, p.w, p.d) : null;
         if (cs) grp.add(cs);
         grp.position.set(p.x, p.y, p.z);
@@ -1070,6 +1074,7 @@ export function createBench(graph, opts = {}) {
       if (!seen.has(id)) {
         scene.remove(e.group);
         free(e.group);
+        liveScreens.delete(id);
         parts.delete(id);
       }
     }
@@ -1190,8 +1195,17 @@ export function createBench(graph, opts = {}) {
     for (const m of shared) m.dispose?.();
   }
 
+  /** Live instruments: each OSA redraws its stored trace as a looping left-to-right sweep (t in seconds). */
+  function tick(t) {
+    for (const e of liveScreens.values()) {
+      const sweep = Math.min(1, (t % 7) / 5);
+      e.draw(e.canvas.getContext('2d'), e.canvas.width, e.canvas.height, sweep);
+      if (e.mesh.material.map) e.mesh.material.map.needsUpdate = true;
+    }
+  }
+
   update(graph, opts);
-  return Object.assign(api, { update, select, hit, scaleLabels, dispose });
+  return Object.assign(api, { update, select, hit, scaleLabels, dispose, tick });
 }
 
 /** The node id under a ray (THREE.Raycaster), or null. Contact shadows are not hit targets. */

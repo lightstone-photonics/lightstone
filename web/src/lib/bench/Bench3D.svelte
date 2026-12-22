@@ -146,6 +146,7 @@
     raf = requestAnimationFrame(loop);
     controls.update();
     bench.scaleLabels(camera);
+    bench.tick?.(performance.now() / 1000);
     draw();
     if (!ready) ready = true;
   }

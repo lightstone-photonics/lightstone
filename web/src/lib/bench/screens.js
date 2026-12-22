@@ -198,7 +198,7 @@ export function drawConstellation(g, w, h, r) {
 }
 
 /** Optical spectrum (OSA report: wavelength [m], power_dbm), drawn like the OSA view's plot. */
-export function drawOsa(g, w, h, r) {
+export function drawOsa(g, w, h, r, sweep = 1) {
   const n = r.wavelength?.length ?? 0;
   g.fillStyle = '#0b0e16';
   g.fillRect(0, 0, w, h);
@@ -232,7 +232,8 @@ export function drawOsa(g, w, h, r) {
   g.lineJoin = 'round';
   g.beginPath();
   let pen = false;
-  for (let i = 0; i < n; i++) {
+  const last = Math.max(1, Math.round(sweep * (n - 1)));
+  for (let i = 0; i <= last && i < n; i++) {
     const v = r.power_dbm[i];
     if (!isFinite(v)) continue;
     const X = sx(r.wavelength[i] * 1e9), Y = sy(Math.max(bot, Math.min(top, v)));
@@ -240,6 +241,11 @@ export function drawOsa(g, w, h, r) {
     pen = true;
   }
   g.stroke();
+  if (sweep < 1) {
+    g.strokeStyle = 'rgba(255,255,255,0.35)';
+    g.lineWidth = 1;
+    g.beginPath(); g.moveTo(sx(r.wavelength[last] * 1e9), M.t); g.lineTo(sx(r.wavelength[last] * 1e9), M.t + ph); g.stroke();
+  }
   g.restore();
   g.fillStyle = '#c9d1e0';
   g.font = SANS(10.5 * s * 1.1);

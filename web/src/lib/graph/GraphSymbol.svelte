@@ -111,6 +111,16 @@
   {:else if kind === 'attenuator'}
     <rect x="6" y="4" width="32" height="20" rx="2" class="b" />
     <path d="M12,20 L32,8" class="l" /><path d="M28,7.5 l4,0.5 l-1.5,3.5" class="l" />
+  {:else if kind === 'optical_isolator'}
+    <!-- Diode symbol in a box: light passes one way only. -->
+    <line x1="1" y1="14" x2="10" y2="14" class="o" /><line x1="34" y1="14" x2="43" y2="14" class="o" />
+    <rect x="10" y="4" width="24" height="20" rx="2" class="b" />
+    <path d="M16,8 v12 l10,-6 z" class="l" /><line x1="28" y1="8" x2="28" y2="20" class="l" />
+  {:else if kind === 'bias_controller'}
+    <!-- Three bias outputs with a dither/lock loop symbol. -->
+    <rect x="3" y="3" width="26" height="22" rx="2" class="b" />
+    <path d="M7,15 q3,-8 6,0 t6,0 t6,0" class="l thin" />
+    <path d="M29,7 h13 M29,14 h13 M29,21 h13" class="e" />
   {:else if kind === 'splitter'}
     <path d="M2,14 H16 C24,14 26,6 42,6 M16,14 C24,14 26,22 42,22" class="o" />
     <rect x="12" y="9" width="12" height="10" rx="2" class="b" />

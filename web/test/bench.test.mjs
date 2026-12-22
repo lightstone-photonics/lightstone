@@ -140,3 +140,47 @@ test('bench checks: laser classes, light path and power budget, overload and plu
   assert.deepEqual(plugPair({ node: 'a', port: 'out', side: 'out', type: 'optical' }, { node: 'p', port: 'in', side: 'in', type: 'optical' }), { from: 'a.out', to: 'p.in' });
   assert.ok(plugPair({ node: 'a', port: 'out', side: 'out', type: 'optical' }, { node: 'p', port: 'i', side: 'in', type: 'electrical (voltage)' }).error);
 });
+
+test('bench: optical isolator and bias controller are modelled; bias cables; missing-isolator check', async () => {
+  const { FOOT } = await import('../src/lib/bench/layout.js');
+  const { missingIsolators, benchChecks } = await import('../src/lib/bench/checks.js');
+  assert.ok(FOOT.optical_isolator && FOOT.bias_controller);
+  const opt = { name: 'out', type: 'optical' }, optIn = { name: 'in', type: 'optical' };
+  const v = 'electrical (voltage)';
+  const g = {
+    nodes: [
+      { id: 'las', kind: 'laser' }, { id: 'iso', kind: 'optical_isolator' }, { id: 'mod', kind: 'iq_modulator', params: { bias_ports: true } },
+      { id: 'bc', kind: 'bias_controller' }, { id: 'las2', kind: 'laser' }, { id: 'pm', kind: 'power_meter' },
+    ],
+    wires: [
+      { from: 'las.out', to: 'iso.in' }, { from: 'iso.out', to: 'mod.in' },
+      { from: 'bc.bias_i', to: 'mod.bias_i' }, { from: 'bc.bias_q', to: 'mod.bias_q' }, { from: 'bc.bias_quad', to: 'mod.bias_quad' },
+      { from: 'las2.out', to: 'pm.in' },
+    ],
+  };
+  const ports = {
+    las: { inputs: [], outputs: [opt] }, las2: { inputs: [], outputs: [opt] },
+    iso: { inputs: [optIn], outputs: [opt] },
+    mod: { inputs: [optIn, { name: 'i', type: v }, { name: 'q', type: v }, { name: 'bias_i', type: v }, { name: 'bias_q', type: v }, { name: 'bias_quad', type: v }], outputs: [opt] },
+    bc: { inputs: [], outputs: [{ name: 'bias_i', type: v }, { name: 'bias_q', type: v }, { name: 'bias_quad', type: v }] },
+    pm: { inputs: [optIn], outputs: [] },
+  };
+  // A laser with an isolator after it passes; one without is flagged.
+  assert.deepEqual(missingIsolators(g, ports).map((m) => m.node), ['las2']);
+  const C = benchChecks({ graph: g, ports, portValues: {}, issues: [], warnings: [] });
+  assert.ok(C.some((c) => c.node === 'las2' && c.level === 'warning' && /isolator/.test(c.message)));
+  assert.ok(!C.some((c) => c.node === 'las'));
+  // The bias ports sit on the front of the modulator and the back of the controller; the cables are bias cables.
+  const L = benchLayout(g, ports, {});
+  const bias = L.cables.filter((c) => c.from.startsWith('bc.'));
+  assert.equal(bias.length, 3);
+  assert.ok(bias.every((c) => c.jacket === 'bias' && c.domain === 'electrical'));
+  const m = L.parts.find((p) => p.id === 'mod'), b = L.parts.find((p) => p.id === 'bc');
+  assert.deepEqual(m.dir['in:bias_i'], [0, 0, 1]);
+  assert.deepEqual(b.dir['out:bias_i'], [0, 0, -1]);
+  assert.equal(m.pos['in:bias_i'][2], m.z + m.d / 2);
+  // An amplifier right after a laser counts as protection (it has isolators inside).
+  const g2 = { nodes: [{ id: 'l', kind: 'laser' }, { id: 'a', kind: 'edfa' }], wires: [{ from: 'l.out', to: 'a.in' }] };
+  const p2 = { l: { inputs: [], outputs: [opt] }, a: { inputs: [optIn], outputs: [opt] } };
+  assert.deepEqual(missingIsolators(g2, p2), []);
+});

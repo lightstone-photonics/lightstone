@@ -6,7 +6,7 @@
 //! | `prbs13q` | → `out` (data) |
 //! | `driver` | `in` (data) → `out` (electrical, normalized drive 0…1) |
 //! | `vcsel` | `in` (drive) → `out` (optical) |
-//! | `connector`, `attenuator`, `fiber` (`mmf`, `smf`, `fmf`, `custom_fiber`) | `in` → `out` (optical) |
+//! | `connector`, `attenuator`, `optical_isolator`, `fiber` (`mmf`, `smf`, `fmf`, `custom_fiber`) | `in` → `out` (optical) |
 //! | `mode_mux`, `mode_demux` | `in0` … → `out` / `in` → `out0` … (mode groups, `sdm`) |
 //! | `splitter` | `in` → `out0` … `outN−1` (optical) |
 //! | `combiner` | `in0` … `inN−1` → `out` (optical) |
@@ -14,6 +14,7 @@
 //! | `wdm_mux`, `wdm_demux` | `in0` … → `out` / `in` → `out0` … (optical, per-channel passbands) |
 //! | `probe` | `in` → `out`, `tap` (optical; ideal or realistic tap) |
 //! | `power_meter` | `in` (optical, monitor) |
+//! | `bias_controller` | → `bias_i`, `bias_q`, `bias_quad` (voltages: bias errors for an `iq_modulator` with `bias_ports`) |
 //! | `pin` | `in` (optical) → `out` (current) |
 //! | `tia` | `in` (current) → `out` (voltage); nonlinear with `clip` |
 //! | `bessel_thomson` | `in` → `out` (electrical) |
@@ -99,6 +100,7 @@ pub fn default_params(kind: &str) -> Option<serde_json::Value> {
         "eml" => v(serde_json::to_value(EmlParams::default())),
         "connector" => v(serde_json::to_value(ConnectorConfig::default())),
         "attenuator" => v(serde_json::to_value(AttenuatorConfig::default())),
+        "optical_isolator" => v(serde_json::to_value(IsolatorParams::default())),
         "custom_fiber" => v(serde_json::to_value(FiberConfig::default())),
         "mmf" => v(serde_json::to_value(MmfParams::default())),
         "smf" => v(serde_json::to_value(SmfParams::default())),
@@ -115,6 +117,9 @@ pub fn default_params(kind: &str) -> Option<serde_json::Value> {
         )),
         "laser" => v(serde_json::to_value(crate::coherent::LaserParams::default())),
         "iq_dac" => v(serde_json::to_value(crate::coherent::IqDacParams::default())),
+        "bias_controller" => v(serde_json::to_value(
+            crate::coherent::BiasControllerParams::default(),
+        )),
         "iq_modulator" => v(serde_json::to_value(
             crate::coherent::IqModulatorParams::default(),
         )),
@@ -177,6 +182,11 @@ pub fn register_builtins(r: &mut Registry) {
     r.register_builtin("eml", |p, i| Ok(Box::new(Eml::new(p, i)?)));
     r.register_builtin("connector", |p, _| Ok(Box::new(Connector(parse(p)?))));
     r.register_builtin("attenuator", |p, _| Ok(Box::new(Attenuator(parse(p)?))));
+    r.register_builtin("optical_isolator", |p, _| {
+        let p: IsolatorParams = parse(p)?;
+        p.check()?;
+        Ok(Box::new(OpticalIsolator(p)))
+    });
     r.register_builtin("custom_fiber", |p, _| Ok(Box::new(Fiber(parse(p)?))));
     r.register_builtin("mmf", |p, _| Ok(Box::new(Fiber(MmfParams::fiber(p)?))));
     r.register_builtin("smf", |p, _| Ok(Box::new(Fiber(SmfParams::fiber(p)?))));
@@ -224,6 +234,11 @@ pub fn register_builtins(r: &mut Registry) {
             let p: IqDacParams = parse(p)?;
             p.check()?;
             Ok(Box::new(IqDac(p)))
+        });
+        r.register_builtin("bias_controller", |p, _| {
+            let p: BiasControllerParams = parse(p)?;
+            p.check()?;
+            Ok(Box::new(BiasController(p)))
         });
         r.register_builtin("iq_modulator", |p, _| {
             let p: IqModulatorParams = parse(p)?;
@@ -1106,6 +1121,58 @@ impl Component for Attenuator {
         }
         Ok(one_optical(
             forward_of(&inputs[0])?.scaled(db_to_lin(-self.0.loss_db)),
+        ))
+    }
+}
+
+/// Parameters of the optical isolator (`optical_isolator`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IsolatorParams {
+    /// Forward insertion loss \[dB\] (typical fiber isolator: 0.3 … 1 dB).
+    pub insertion_loss_db: f64,
+    /// Isolation of backward light \[dB\] (typical single stage 30 dB, two stages 50 dB). Not used
+    /// in the simulation, which has no backward light; shown on the node and used by the
+    /// bench's missing-isolator check.
+    pub isolation_db: f64,
+}
+
+impl Default for IsolatorParams {
+    fn default() -> Self {
+        Self {
+            insertion_loss_db: 0.5,
+            isolation_db: 30.0,
+        }
+    }
+}
+
+impl IsolatorParams {
+    pub fn check(&self) -> Result<(), String> {
+        if !(self.insertion_loss_db >= 0.0) || !(self.isolation_db >= 0.0) {
+            return Err("Insertion loss and isolation must be ≥ 0 dB.".into());
+        }
+        Ok(())
+    }
+}
+
+/// Optical isolator (`optical_isolator`): passes light from `in` to `out` with its insertion
+/// loss. Backward light is not simulated (no component reflects), so the isolation only
+/// documents the part and feeds the bench's check for lasers and amplifiers without protection.
+struct OpticalIsolator(IsolatorParams);
+
+impl Component for OpticalIsolator {
+    fn inputs(&self) -> Vec<PortSpec> {
+        vec![PortSpec::new("in", optical())]
+    }
+    fn outputs(&self) -> Vec<PortSpec> {
+        vec![PortSpec::new("out", optical())]
+    }
+    fn linearity(&self) -> Linearity {
+        Linearity::Linear
+    }
+    fn process(&self, _: &mut ProcessCtx, inputs: &[Signal]) -> Result<Output, String> {
+        Ok(one_optical(
+            forward_of(&inputs[0])?.scaled(db_to_lin(-self.0.insertion_loss_db)),
         ))
     }
 }

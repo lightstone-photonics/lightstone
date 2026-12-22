@@ -246,6 +246,33 @@ pub fn mzm(v_over_vpi: f64) -> f64 {
     (0.5 * PI * v_over_vpi).sin()
 }
 
+/// Static bias errors of the IQ modulator, as fractions of V_π: how far the bias points of the
+/// I and Q child modulators sit from their nulls, and the error of the quadrature phase
+/// (a phase shifter with the same V_π: 90° + π·`quad`). All zero = perfectly biased.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BiasError {
+    pub i: f64,
+    pub q: f64,
+    pub quad: f64,
+}
+
+impl BiasError {
+    pub fn is_zero(&self) -> bool {
+        self.i == 0.0 && self.q == 0.0 && self.quad == 0.0
+    }
+}
+
+/// Field of the nested modulator without the common factor: `mzm(v_i + e_i) + j·e^{jδ}·mzm(v_q + e_q)`
+/// with δ = π·`quad` (`eq:iq-bias`); exactly `mzm(v_i) + j·mzm(v_q)` without bias errors.
+pub fn iq_field(vi_over_vpi: f64, vq_over_vpi: f64, b: &BiasError) -> C {
+    let (i, q) = (mzm(vi_over_vpi + b.i), mzm(vq_over_vpi + b.q));
+    if b.quad == 0.0 {
+        C::new(i, q)
+    } else {
+        C::new(i, 0.0) + C::new(0.0, 1.0) * C::from_polar(1.0, PI * b.quad) * q
+    }
+}
+
 /// Normalized drive waveforms d_I(t), d_Q(t) of QAM symbols (`eq:iq-dac`): per axis the levels
 /// −1 … 1 at the symbol centres, shaped by RRC pulses (or rectangular symbols) and a
 /// 4th-order Bessel–Thomson response of −3 dB bandwidth `bandwidth`.
@@ -541,6 +568,14 @@ pub struct IqModulatorParams {
     /// Half-wave voltage of each child MZM \[V\].
     pub v_pi: f64,
     pub insertion_loss_db: f64,
+    /// Static bias errors in units of V_π (0 = at the nulls and exactly in quadrature): the I
+    /// and Q bias points and the quadrature phase.
+    pub bias_error_i: f64,
+    pub bias_error_q: f64,
+    pub bias_error_quad: f64,
+    /// Add the ports `bias_i`, `bias_q`, `bias_quad` (voltages \[V\], e.g. from a
+    /// `bias_controller`): their DC values are bias errors on top of the static ones.
+    pub bias_ports: bool,
 }
 
 impl Default for IqModulatorParams {
@@ -548,6 +583,10 @@ impl Default for IqModulatorParams {
         Self {
             v_pi: 3.0,
             insertion_loss_db: 5.0,
+            bias_error_i: 0.0,
+            bias_error_q: 0.0,
+            bias_error_quad: 0.0,
+            bias_ports: false,
         }
     }
 }
@@ -560,8 +599,16 @@ impl IqModulatorParams {
         if self.insertion_loss_db < 0.0 {
             return Err("Insertion loss ≥ 0 dB.".into());
         }
-        Ok(())
+        check_bias(self.bias_error_i, self.bias_error_q, self.bias_error_quad)
     }
+}
+
+/// Bias errors are fractions of V_π; beyond ±2 V_π the transfer function wraps around.
+fn check_bias(i: f64, q: f64, quad: f64) -> Result<(), String> {
+    if [i, q, quad].iter().any(|x| !x.is_finite() || x.abs() > 2.0) {
+        return Err("Bias errors in units of V_π, between −2 and 2.".into());
+    }
+    Ok(())
 }
 
 /// Nested Mach–Zehnder IQ modulator (`iq_modulator`, `eq:iq-mzm`): the laser light at `in`,
@@ -571,11 +618,19 @@ pub struct IqModulator(pub IqModulatorParams);
 impl Component for IqModulator {
     fn inputs(&self) -> Vec<PortSpec> {
         let v = PortType::Electrical(Some(Quantity::Voltage));
-        vec![
+        let mut ports = vec![
             PortSpec::new("in", optical()),
             PortSpec::new("i", v),
             PortSpec::new("q", v),
-        ]
+        ];
+        if self.0.bias_ports {
+            ports.extend([
+                PortSpec::new("bias_i", v),
+                PortSpec::new("bias_q", v),
+                PortSpec::new("bias_quad", v),
+            ]);
+        }
+        ports
     }
     fn outputs(&self) -> Vec<PortSpec> {
         vec![PortSpec::new("out", optical())]
@@ -608,9 +663,25 @@ impl Component for IqModulator {
         let sp = &ctx.spectral;
         let vi = inputs[1].as_electrical()?.materialize(sp, fs).signal;
         let vq = inputs[2].as_electrical()?.materialize(sp, fs).signal;
+        // Static bias errors, plus the DC values wired to the bias ports (volts → × V_π).
+        let mut bias = BiasError {
+            i: p.bias_error_i,
+            q: p.bias_error_q,
+            quad: p.bias_error_quad,
+        };
+        if p.bias_ports {
+            let dc = |k: usize| -> Result<f64, String> {
+                let v = inputs[k].as_electrical()?.materialize(sp, fs).signal;
+                Ok(v.iter().sum::<f64>() / v.len().max(1) as f64 / p.v_pi)
+            };
+            bias.i += dc(3)?;
+            bias.q += dc(4)?;
+            bias.quad += dc(5)?;
+        }
+        check_bias(bias.i, bias.q, bias.quad)?;
         // Parent MZM: each child gets half the power and the outputs add with 90° (½ in field).
         let e: Vec<C> = (0..n)
-            .map(|k| e_in[k] * (0.5 * a) * C::new(mzm(vi[k] / p.v_pi), mzm(vq[k] / p.v_pi)))
+            .map(|k| e_in[k] * (0.5 * a) * iq_field(vi[k] / p.v_pi, vq[k] / p.v_pi, &bias))
             .collect();
         let lam = c.source.wavelength;
         Ok(field_output(
@@ -623,6 +694,101 @@ impl Component for IqModulator {
             0.0,
             launch(),
         ))
+    }
+}
+
+/// Bias controller of an IQ modulator (`bias_controller`): the three bias errors it leaves, as
+/// DC voltages for the `bias_i`, `bias_q`, `bias_quad` ports of an `iq_modulator`
+/// (`bias_ports: true`). The bias points of a lithium-niobate or InP modulator drift with
+/// temperature and charge; a controller dithers the bias voltages and holds them at the
+/// nulls, and an unlocked (open-loop) bias is left wherever the drift took it. At the
+/// time scale of the symbols the drift is static, so the model gives the net deviation of
+/// the applied bias from the optimum: the residual of the lock when `locked`, else the drift.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BiasControllerParams {
+    /// Hold the bias points at their nulls (closed loop). Off: open loop, the drift stays.
+    pub locked: bool,
+    /// Residual error of the lock on each bias point \[V\] (typical a few mV to 1 % of V_π).
+    pub lock_residual_v: f64,
+    /// Open-loop drift of the I, Q and quadrature bias points since they were set \[V\]
+    /// (illustrative: 8–15 % of V_π, as after hours without re-biasing).
+    pub drift_i_v: f64,
+    pub drift_q_v: f64,
+    pub drift_quad_v: f64,
+}
+
+impl Default for BiasControllerParams {
+    fn default() -> Self {
+        Self {
+            locked: true,
+            lock_residual_v: 0.01,
+            drift_i_v: 0.3,
+            drift_q_v: -0.24,
+            drift_quad_v: 0.45,
+        }
+    }
+}
+
+impl BiasControllerParams {
+    pub fn check(&self) -> Result<(), String> {
+        let v = [self.lock_residual_v, self.drift_i_v, self.drift_q_v, self.drift_quad_v];
+        if v.iter().any(|x| !x.is_finite()) || self.lock_residual_v < 0.0 {
+            return Err("Residual ≥ 0 V and finite drifts.".into());
+        }
+        Ok(())
+    }
+
+    /// The bias errors [V] it leaves at the I, Q and quadrature points.
+    pub fn errors(&self) -> [f64; 3] {
+        if self.locked {
+            // The residual of the dither lock: fixed small errors of alternating sign.
+            [self.lock_residual_v, -self.lock_residual_v, self.lock_residual_v]
+        } else {
+            [self.drift_i_v, self.drift_q_v, self.drift_quad_v]
+        }
+    }
+}
+
+pub struct BiasController(pub BiasControllerParams);
+
+impl Component for BiasController {
+    fn inputs(&self) -> Vec<PortSpec> {
+        vec![]
+    }
+    fn outputs(&self) -> Vec<PortSpec> {
+        let v = PortType::Electrical(Some(Quantity::Voltage));
+        vec![
+            PortSpec::new("bias_i", v),
+            PortSpec::new("bias_q", v),
+            PortSpec::new("bias_quad", v),
+        ]
+    }
+    fn linearity(&self) -> Linearity {
+        Linearity::Linear
+    }
+    fn process(&self, ctx: &mut ProcessCtx, _: &[Signal]) -> Result<Output, String> {
+        let e = self.0.errors();
+        let n = ctx.grid.n();
+        let sp = &ctx.spectral;
+        let out = |v: f64| {
+            let w = vec![v; n];
+            Signal::Electrical(Arc::new(ElectricalSignal::from_waveforms(
+                Quantity::Voltage,
+                &w,
+                &w,
+                sp,
+            )))
+        };
+        let mut o = Output::signals(vec![out(e[0]), out(e[1]), out(e[2])]);
+        o.report = Some(Report::Data {
+            kind: "bias_controller".into(),
+            value: Arc::new(serde_json::json!({
+                "locked": self.0.locked,
+                "bias_error_v": e,
+            })),
+        });
+        Ok(o)
     }
 }
 
@@ -642,6 +808,10 @@ pub struct CoherentTxParams {
     pub pulse: Pulse,
     /// Roll-off of the root-raised-cosine pulses.
     pub rolloff: f64,
+    /// Static bias errors in units of V_π (as `iq_modulator`; ignored for drive swing 0).
+    pub bias_error_i: f64,
+    pub bias_error_q: f64,
+    pub bias_error_quad: f64,
     /// Emitted Stokes vector (default linear H).
     pub stokes: [f64; 4],
     #[serde(with = "crate::seed::plain")]
@@ -658,6 +828,9 @@ impl Default for CoherentTxParams {
             drive_swing: 0.3,
             pulse: Pulse::Rrc,
             rolloff: 0.1,
+            bias_error_i: 0.0,
+            bias_error_q: 0.0,
+            bias_error_quad: 0.0,
             stokes: [1.0, 1.0, 0.0, 0.0],
             seed: 7,
         }
@@ -666,6 +839,7 @@ impl Default for CoherentTxParams {
 
 impl CoherentTxParams {
     pub fn check(&self) -> Result<(), String> {
+        check_bias(self.bias_error_i, self.bias_error_q, self.bias_error_quad)?;
         if self.bandwidth.is_nan()
             || self.bandwidth <= 0.0
             || self.linewidth < 0.0
@@ -704,16 +878,29 @@ impl Component for CoherentTx {
         let (di, dq) = iq_drive(d, p.pulse, p.rolloff, p.bandwidth, &ctx.grid, &ctx.spectral)?;
         let x = p.drive_swing;
         // MZM transfer at drive d (V = d·V_pp/2), normalized to 1 at d = 1.
-        let f = |v: f64| {
+        let bias = BiasError {
+            i: p.bias_error_i,
+            q: p.bias_error_q,
+            quad: p.bias_error_quad,
+        };
+        let f = |v: f64, eps: f64| {
             if x < 1e-9 {
                 v
             } else {
-                (0.5 * PI * x * v).sin() / (0.5 * PI * x).sin()
+                (0.5 * PI * (x * v + eps)).sin() / (0.5 * PI * x).sin()
             }
         };
         let laser = laser_field(n, fs, 1.0, p.linewidth, p.seed ^ LASER_PHASE_SEED);
         let mut e: Vec<C> = (0..n)
-            .map(|k| C::new(f(di[k]), f(dq[k])) * laser[k])
+            .map(|k| {
+                let (i, q) = (f(di[k], bias.i), f(dq[k], bias.q));
+                let z = if bias.quad == 0.0 || x < 1e-9 {
+                    C::new(i, q)
+                } else {
+                    C::new(i, 0.0) + C::new(0.0, 1.0) * C::from_polar(1.0, PI * bias.quad) * q
+                };
+                z * laser[k]
+            })
             .collect();
         let pw = dbm_to_w(p.p_avg_dbm);
         let mean = e.iter().map(|z| z.norm_sqr()).sum::<f64>() / n as f64;

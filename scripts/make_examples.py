@@ -824,7 +824,84 @@ The parts give the same result as the combined transmitter and receiver (V28 C4)
           f"offset est {qoff['frequency_offset_estimate'] / 1e9:.3f} GHz SNR {qoff['snr_db']:.2f}")
 
 
+def coherent_bias_link():
+    """The coherent parts link with isolators and a bias controller: locked vs. open loop."""
+    name = "coherent-bias-32gbd"
+    path = OUT / f"{name}.json"
+    disp = {"zero_dispersion_wavelength": 1310e-9, "dispersion_slope": 92.0}
+
+    def build(fmt="qpsk", bc=None):
+        g = lightstone.Graph(settings={"baud": 32e9, "sps": 8, "level": "field"})
+        g.add("src", "qam_source", format=fmt).add("dac", "iq_dac")
+        g.add("las", "laser", power_dbm=16.0).add("iso1", "optical_isolator")
+        g.add("mod", "iq_modulator", bias_ports=True).add("bc", "bias_controller", **(bc or {}))
+        g.add("fib", "smf", length=80e3, attenuation_db_per_km=0.2, dispersion=disp)
+        g.add("att", "attenuator", loss_db=0.0).add("amp", "edfa", insertion_loss_db=1.0)
+        g.add("lo", "laser", power_dbm=13.0, seed=21).add("iso2", "optical_isolator")
+        g.add("fe", "coherent_frontend").add("dsp", "coherent_dsp")
+        g.add("osa", "optical_spectrum_analyzer", start=1546e-9, stop=1554e-9, points=801, rbw=0.02e-9)
+        g.wire("src", "dac").wire("las", "iso1").wire("iso1", "mod").wire("dac.i", "mod.i").wire("dac.q", "mod.q")
+        g.wire("bc.bias_i", "mod.bias_i").wire("bc.bias_q", "mod.bias_q").wire("bc.bias_quad", "mod.bias_quad")
+        g.chain("mod", "fib", "att", "amp").wire("amp", "fe.sig").wire("lo", "iso2").wire("iso2", "fe.lo")
+        g.wire("fe.i", "dsp.i").wire("fe.q", "dsp.q").wire("src", "dsp.ref").wire("mod", "osa")
+        return g
+
+    def run(**kw):
+        r = lightstone.Graph(json.loads(json.dumps(build(**kw).config))).run()
+        return r.report("dsp"), r
+
+    cfg = build().config
+    locked, _ = run()
+    openloop, _ = run(bc={"locked": False})
+    open16, _ = run(fmt="16qam", bc={"locked": False})
+    locked16, _ = run(fmt="16qam")
+    pos = {"src": [0, 0], "dac": [280, 0], "las": [0, 300], "iso1": [280, 300], "bc": [560, 600], "mod": [560, 0],
+           "osa": [840, 300], "fib": [840, 0], "att": [1120, 0], "amp": [1400, 0], "fe": [1680, 0], "lo": [1400, 300],
+           "iso2": [1680, 300], "dsp": [1960, 0]}
+    notes = [
+        note("note1", 0, -460, 2280, 360, f"""# Coherent link with isolators and a bias controller
+
+The coherent link from its parts, with the two pieces a real transmitter needs and the first link left out:
+
+- **Optical isolators** after the transmitter laser and after the local oscillator (0.5 dB loss, 30 dB isolation). The simulation has no reflections, so they only cost 0.5 dB here. In a real lab they protect the lasers from light reflected by connectors and modulator facets, which can destabilize or destroy a laser. The 3D bench warns when a laser has no isolator at its output.
+- **Bias controller** for the IQ modulator. The modulator has three bias points (I, Q and the quadrature phase between them) that drift with temperature and charge. The controller holds them at their nulls; *locked*, it leaves a residual of 10 mV each. The *bias ports* of the modulator take the controller's output: the net deviation of each bias point from its optimum.
+
+Locked, the link gives SNR {locked['snr_db']:.1f} dB, BER {sci(locked['ber'])}. [Model docs]({DOCS}/model/bias-controller.md)"""),
+        note("note2", 0, 760, 1700, 300, f"""### Try this
+
+- **Open loop:** turn *Locked* off in the bias controller. The three bias points have drifted by 0.3 V, −0.24 V and 0.45 V (10 %, 8 % and 15 % of V<sub>π</sub>): the OSA shows the carrier leaking through the modulator, and the constellation is sheared and shifted: SNR {openloop['snr_db']:.1f} dB, BER {sci(openloop['ber'])} (QPSK).
+- **16-QAM:** the same drift costs more: SNR {open16['snr_db']:.1f} dB open loop against {locked16['snr_db']:.1f} dB locked.
+- **No controller node:** set the modulator's *bias ports* off and give it static bias errors (× V<sub>π</sub>) instead: the same model in one node.
+- **Remove an isolator:** delete *iso1* and wire the laser to the modulator: the result is 0.5 dB better and the 3D bench warns that the laser is unprotected. Nothing in the simulation shows the danger; a real laser would."""),
+    ]
+    cfg["layout"] = {
+        "positions": pos,
+        "sizes": {"dsp": [320, 380]},
+        "frames": [
+            {"id": "frame1", "label": "Transmitter", "x": -20, "y": -40, "w": 1100, "h": 920},
+            {"id": "frame2", "label": "Receiver", "x": 1380, "y": -40, "w": 900, "h": 620},
+        ],
+        "notes": notes,
+        "example": {
+            "label": "Coherent 32 GBd with isolators and a bias controller",
+            "note": "Coherent link with optical isolators and a bias controller for the IQ modulator (locked or open loop)",
+            "describes": "The coherent 32 GBd link from its parts, with an optical isolator after each laser and a bias "
+                         "controller that holds the three bias points of the IQ modulator at their nulls, or leaves them drifted (open loop).",
+            "from_standard": ["32 GBd, as 100G coherent (OIF 100G DP-QPSK, here one polarization)", "G.652 fiber dispersion"],
+            "lightstone_defaults": ["laser 16 dBm, 100 kHz; LO 13 dBm, 100 kHz", "isolators 0.5 dB, 30 dB isolation",
+                                    "bias controller: locked, 10 mV residual; open loop: drift 0.3 / -0.24 / 0.45 V",
+                                    "IQ modulator Vpi 3 V, 5 dB insertion loss", "fiber 0.2 dB/km", "EDFA defaults"],
+            "validated": "Bias errors and the controller are checked against the closed form of the carrier leakage (V29); "
+                         "the link is an illustration.",
+        },
+    }
+    path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
+    print(f"{name}: locked SNR {locked['snr_db']:.2f} dB BER {locked['ber']:.1e}; open loop {openloop['snr_db']:.2f} dB "
+          f"BER {openloop['ber']:.1e}; 16-QAM locked {locked16['snr_db']:.2f} open {open16['snr_db']:.2f}")
+
+
 coherent_parts_link()
+coherent_bias_link()
 
 # SWDM4 (hand-made layout, examples/graphs/links/swdm4-wdm-link.json): only its notes are generated.
 path = OUT / "swdm4-wdm-link.json"

@@ -35,6 +35,8 @@ export const FOOT = {
   erbium_fiber: [0.13, 0.13, 0.05],
   // Passive optics
   attenuator: [0.1, 0.06, 0.05],
+  optical_isolator: [0.08, 0.03, 0.03],
+  bias_controller: [0.2, 0.14, 0.07],
   connector: [0.04, 0.025, 0.02],
   splitter: [0.09, 0.04, 0.012],
   combiner: [0.09, 0.04, 0.012],
@@ -115,6 +117,22 @@ function connectors(part, inputs, outputs) {
   const pos = {};
   const dir = {};
   if (part.place === 'table') {
+    // Bias ports (DC voltages of a bias controller and the modulator's bias inputs) sit on the
+    // back face of a source and the front face of a receiver, away from the RF and light ports.
+    const isBias = (p) => p.name.startsWith('bias_');
+    const bias = (list, side) => {
+      const l = list.filter(isBias);
+      l.forEach((p, i) => {
+        const key = `${side}:${p.name}`;
+        const front = side === 'in' ? 1 : -1;
+        pos[key] = [part.x + (i - (l.length - 1) / 2) * 0.022, part.y + Math.min(0.02, part.h / 2), part.z + front * part.d / 2];
+        dir[key] = [0, 0, front];
+      });
+    };
+    bias(inputs, 'in');
+    bias(outputs, 'out');
+    inputs = inputs.filter((p) => !isBias(p));
+    outputs = outputs.filter((p) => !isBias(p));
     const put = (list, side) => {
       const n = list.length;
       const step = Math.min(0.022, part.d / (n + 1));
@@ -210,7 +228,8 @@ export function benchLayout(graph, ports, portValues = {}) {
     const domain = domainOf(ty);
     const pv = portValues?.[s]?.[sp];
     const power = domain === 'optical' && pv?.average_power > 0 ? pv.average_power : null;
-    const jacket = domain !== 'optical' ? domain : fiberMM.has(a.kind) || fiberMM.has(b.kind) ? 'multimode' : 'singlemode';
+    const biasWire = domain === 'electrical' && sp.startsWith('bias_');
+    const jacket = biasWire ? 'bias' : domain !== 'optical' ? domain : fiberMM.has(a.kind) || fiberMM.has(b.kind) ? 'multimode' : 'singlemode';
     const d0 = a.dir[`out:${sp}`], d1 = b.dir[`in:${tp}`];
     const q0 = add(p0, d0, 0.04), q1 = add(p1, d1, 0.04);
     const LIE = 0.006; // a cable lying on the table

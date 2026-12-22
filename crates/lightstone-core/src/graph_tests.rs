@@ -3551,3 +3551,207 @@ mod coherent {
         );
     }
 }
+
+/// Optical isolator and IQ-modulator bias errors (`eq:iq-bias`): zero error = the unbiased
+/// result, closed-form carrier leakage, the bias controller's outputs = static parameters,
+/// and the effect on the recovered constellation.
+mod bias_and_isolator {
+    use super::*;
+    use serde_json::Value;
+
+    fn f(r: &Value, k: &str) -> f64 {
+        r[k].as_f64().unwrap_or_else(|| panic!("{k}: {}", r[k]))
+    }
+
+    /// Laser → (isolator or attenuator) → power meter: the isolator is a lossy pass-through.
+    #[test]
+    fn isolator_equals_attenuator_of_the_same_loss() {
+        let run = |kind: &str, params: Value| {
+            let mut g = GraphConfig::default();
+            g.settings.level = Level::Field;
+            g.settings.baud = 32e9;
+            g.settings.sps = 8;
+            g.node("las", "laser", json!({ "power_dbm": 10.0 }))
+                .node("x", kind, params)
+                .node("pm", "power_meter", json!({}))
+                .wire("las.out", "x.in")
+                .wire("x.out", "pm.in");
+            let mut e = GraphEngine::new(g);
+            e.run().unwrap();
+            meter(&e, "pm")
+        };
+        let a = run("attenuator", json!({ "loss_db": 0.7 }));
+        let b = run(
+            "optical_isolator",
+            json!({ "insertion_loss_db": 0.7, "isolation_db": 45.0 }),
+        );
+        assert!((a / b - 1.0).abs() < 1e-12, "{a} {b}");
+        // 10 dBm − 0.7 dB.
+        assert!((10.0 * (b / 1e-3).log10() - 9.3).abs() < 1e-9);
+        // Defaults: 0.5 dB loss; negative loss is refused.
+        let d = run("optical_isolator", json!({}));
+        assert!((10.0 * (d / 1e-3).log10() - 9.5).abs() < 1e-9);
+        let mut g = GraphConfig::default();
+        g.node("x", "optical_isolator", json!({ "insertion_loss_db": -1.0 }));
+        assert!(!GraphEngine::new(g).validate().is_empty());
+    }
+
+    /// Laser → IQ DAC at zero drive → IQ modulator → power meter.
+    fn leak_graph(modulator: Value, controller: Option<Value>) -> GraphConfig {
+        let mut g = GraphConfig::default();
+        g.settings.level = Level::Field;
+        g.settings.baud = 32e9;
+        g.settings.sps = 8;
+        g.node("src", "qam_source", json!({ "format": "qpsk" }))
+            .node("dac", "iq_dac", json!({ "v_pp": 0.0, "bandwidth": 1e14 }))
+            .node("las", "laser", json!({ "power_dbm": 10.0, "linewidth": 0.0 }))
+            .node("mod", "iq_modulator", modulator)
+            .node("pm", "power_meter", json!({}))
+            .wire("src.out", "dac.in")
+            .wire("las.out", "mod.in")
+            .wire("dac.i", "mod.i")
+            .wire("dac.q", "mod.q")
+            .wire("mod.out", "pm.in");
+        if let Some(c) = controller {
+            g.node("bc", "bias_controller", c)
+                .wire("bc.bias_i", "mod.bias_i")
+                .wire("bc.bias_q", "mod.bias_q")
+                .wire("bc.bias_quad", "mod.bias_quad");
+        }
+        g
+    }
+
+    fn power(g: GraphConfig) -> f64 {
+        let mut e = GraphEngine::new(g);
+        e.run().unwrap();
+        meter(&e, "pm")
+    }
+
+    /// Without drive the output is the carrier leakage of the bias errors:
+    /// P = P_in · T_IL · ¼ · |sin(π/2·e_I) + j·e^{jδ}·sin(π/2·e_Q)|², δ = π·e_quad.
+    #[test]
+    fn bias_error_carrier_leakage_closed_form() {
+        use std::f64::consts::PI;
+        let p_in = 10e-3;
+        let il = 10f64.powf(-0.5);
+        for (ei, eq, ec) in [(0.0, 0.0, 0.0), (0.1, 0.0, 0.0), (0.1, -0.05, 0.0), (0.1, -0.05, 0.08), (0.0, 0.0, 0.3)] {
+            let g = leak_graph(
+                json!({ "bias_error_i": ei, "bias_error_q": eq, "bias_error_quad": ec }),
+                None,
+            );
+            let got = power(g);
+            let z = num_complex::Complex64::new((0.5 * PI * ei).sin(), 0.0)
+                + num_complex::Complex64::new(0.0, 1.0)
+                    * num_complex::Complex64::from_polar(1.0, PI * ec)
+                    * (0.5 * PI * eq).sin();
+            let want = p_in * il * 0.25 * z.norm_sqr();
+            assert!(
+                (got - want).abs() <= 1e-9 * p_in || (got / want - 1.0).abs() < 1e-9,
+                "({ei},{eq},{ec}): {got:e} vs {want:e}"
+            );
+        }
+        // No error: all light is in the data, nothing leaks at zero drive.
+        assert!(power(leak_graph(json!({}), None)) < 1e-15);
+    }
+
+    /// The `bias_controller`'s voltages on the bias ports equal the static parameters (÷ V_π);
+    /// locked leaves only the residual, unlocked the drift.
+    #[test]
+    fn bias_controller_equals_static_parameters() {
+        let vpi = 3.0;
+        // Unlocked: the drift (V) reaches the modulator.
+        let wired = power(leak_graph(
+            json!({ "v_pi": vpi, "bias_ports": true }),
+            Some(json!({ "locked": false, "drift_i_v": 0.6, "drift_q_v": -0.45, "drift_quad_v": 0.9 })),
+        ));
+        let stat = power(leak_graph(
+            json!({ "v_pi": vpi, "bias_error_i": 0.6 / vpi, "bias_error_q": -0.45 / vpi, "bias_error_quad": 0.9 / vpi }),
+            None,
+        ));
+        assert!((wired / stat - 1.0).abs() < 1e-12, "{wired:e} {stat:e}");
+        assert!(wired > 1e-6, "drift leaks light: {wired:e}");
+        // Locked: the residual only, orders of magnitude less leakage than the drift.
+        let locked = power(leak_graph(
+            json!({ "v_pi": vpi, "bias_ports": true }),
+            Some(json!({ "locked": true, "lock_residual_v": 0.01 })),
+        ));
+        assert!(locked < wired * 1e-3, "{locked:e} vs {wired:e}");
+        let stat_locked = power(leak_graph(
+            json!({ "v_pi": vpi, "bias_error_i": 0.01 / vpi, "bias_error_q": -0.01 / vpi, "bias_error_quad": 0.01 / vpi }),
+            None,
+        ));
+        assert!((locked / stat_locked - 1.0).abs() < 1e-9, "{locked:e} vs {stat_locked:e}");
+        // The ports exist only with `bias_ports`: a controller wired to a plain modulator is refused.
+        let mut g = leak_graph(json!({}), Some(json!({})));
+        assert!(!GraphEngine::new(std::mem::take(&mut g)).validate().is_empty());
+    }
+
+    /// Laser → DAC → modulator → front end → DSP, noise-free, 16-QAM.
+    fn chain(modulator: Value, tx_bias: bool) -> Value {
+        let mut g = GraphConfig::default();
+        g.settings.baud = 32e9;
+        g.settings.sps = 8;
+        g.settings.level = Level::Field;
+        g.node("src", "qam_source", json!({ "format": "16qam" }))
+            .node("fib", "smf", json!({ "length": 1000.0 }))
+            .node("lo", "laser", json!({ "linewidth": 0.0 }))
+            .node(
+                "fe",
+                "coherent_frontend",
+                json!({ "shot_noise": false, "thermal_noise": false }),
+            )
+            .node("dsp", "coherent_dsp", json!({}))
+            .wire("lo.out", "fe.lo")
+            .wire("fe.i", "dsp.i")
+            .wire("fe.q", "dsp.q")
+            .wire("src.out", "dsp.ref");
+        if tx_bias {
+            // The combined transmitter, with the same errors given as parameters.
+            g.node("tx", "coherent_transmitter", modulator.clone())
+                .wire("src.out", "tx.in")
+                .wire("tx.out", "fib.in");
+        } else {
+            g.node("dac", "iq_dac", json!({ "bandwidth": 1e14 }))
+                .node("las", "laser", json!({ "linewidth": 0.0, "power_dbm": 16.0 }))
+                .node("mod", "iq_modulator", modulator)
+                .wire("src.out", "dac.in")
+                .wire("las.out", "mod.in")
+                .wire("dac.i", "mod.i")
+                .wire("dac.q", "mod.q")
+                .wire("mod.out", "fib.in");
+        }
+        g.wire("fib.out", "fe.sig");
+        let mut e = GraphEngine::new(g);
+        e.run().unwrap();
+        let Some(Report::Data { value, .. }) = e.report("dsp") else {
+            panic!("{:?}", e.report("dsp"))
+        };
+        (**value).clone()
+    }
+
+    /// Bias errors distort the recovered constellation (a quadrature error cannot be removed by
+    /// a single complex equalizer tap); zero errors change nothing.
+    #[test]
+    fn bias_errors_degrade_the_constellation() {
+        let clean = f(&chain(json!({}), false), "snr_db");
+        let zero = f(
+            &chain(
+                json!({ "bias_error_i": 0.0, "bias_error_q": 0.0, "bias_error_quad": 0.0 }),
+                false,
+            ),
+            "snr_db",
+        );
+        assert_eq!(clean, zero);
+        let quad = f(&chain(json!({ "bias_error_quad": 0.1 }), false), "snr_db");
+        let iq = f(&chain(json!({ "bias_error_i": 0.1, "bias_error_q": -0.1 }), false), "snr_db");
+        assert!(quad < clean - 3.0, "quadrature error: {quad} vs {clean}");
+        assert!(iq < clean - 3.0, "I/Q bias error: {iq} vs {clean}");
+        // The combined transmitter takes the same parameters and is degraded as well.
+        let tx0 = f(&chain(json!({ "drive_swing": 0.3 }), true), "snr_db");
+        let tx = f(
+            &chain(json!({ "drive_swing": 0.3, "bias_error_quad": 0.1 }), true),
+            "snr_db",
+        );
+        assert!(tx < tx0 - 3.0, "{tx} vs {tx0}");
+    }
+}

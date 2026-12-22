@@ -1,0 +1,303 @@
+{
+  "settings": {
+    "baud": 32000000000.0,
+    "sps": 8,
+    "pattern_periods": 1,
+    "pattern_length": 8191,
+    "resolution": "mode_group",
+    "level": "field",
+    "seed": 0,
+    "backward_waves": false
+  },
+  "nodes": [
+    {
+      "id": "src",
+      "kind": "qam_source",
+      "params": {
+        "format": "qpsk"
+      }
+    },
+    {
+      "id": "dac",
+      "kind": "iq_dac",
+      "params": {}
+    },
+    {
+      "id": "las",
+      "kind": "laser",
+      "params": {
+        "power_dbm": 16.0
+      }
+    },
+    {
+      "id": "iso1",
+      "kind": "optical_isolator",
+      "params": {}
+    },
+    {
+      "id": "mod",
+      "kind": "iq_modulator",
+      "params": {
+        "bias_ports": true
+      }
+    },
+    {
+      "id": "bc",
+      "kind": "bias_controller",
+      "params": {}
+    },
+    {
+      "id": "fib",
+      "kind": "smf",
+      "params": {
+        "length": 80000.0,
+        "attenuation_db_per_km": 0.2,
+        "dispersion": {
+          "zero_dispersion_wavelength": 1.31e-06,
+          "dispersion_slope": 92.0
+        }
+      }
+    },
+    {
+      "id": "att",
+      "kind": "attenuator",
+      "params": {
+        "loss_db": 0.0
+      }
+    },
+    {
+      "id": "amp",
+      "kind": "edfa",
+      "params": {
+        "insertion_loss_db": 1.0
+      }
+    },
+    {
+      "id": "lo",
+      "kind": "laser",
+      "params": {
+        "power_dbm": 13.0,
+        "seed": 21
+      }
+    },
+    {
+      "id": "iso2",
+      "kind": "optical_isolator",
+      "params": {}
+    },
+    {
+      "id": "fe",
+      "kind": "coherent_frontend",
+      "params": {}
+    },
+    {
+      "id": "dsp",
+      "kind": "coherent_dsp",
+      "params": {}
+    },
+    {
+      "id": "osa",
+      "kind": "optical_spectrum_analyzer",
+      "params": {
+        "start": 1.546e-06,
+        "stop": 1.554e-06,
+        "points": 801,
+        "rbw": 2e-11
+      }
+    }
+  ],
+  "wires": [
+    {
+      "from": "src.out",
+      "to": "dac.in"
+    },
+    {
+      "from": "las.out",
+      "to": "iso1.in"
+    },
+    {
+      "from": "iso1.out",
+      "to": "mod.in"
+    },
+    {
+      "from": "dac.i",
+      "to": "mod.i"
+    },
+    {
+      "from": "dac.q",
+      "to": "mod.q"
+    },
+    {
+      "from": "bc.bias_i",
+      "to": "mod.bias_i"
+    },
+    {
+      "from": "bc.bias_q",
+      "to": "mod.bias_q"
+    },
+    {
+      "from": "bc.bias_quad",
+      "to": "mod.bias_quad"
+    },
+    {
+      "from": "mod.out",
+      "to": "fib.in"
+    },
+    {
+      "from": "fib.out",
+      "to": "att.in"
+    },
+    {
+      "from": "att.out",
+      "to": "amp.in"
+    },
+    {
+      "from": "amp.out",
+      "to": "fe.sig"
+    },
+    {
+      "from": "lo.out",
+      "to": "iso2.in"
+    },
+    {
+      "from": "iso2.out",
+      "to": "fe.lo"
+    },
+    {
+      "from": "fe.i",
+      "to": "dsp.i"
+    },
+    {
+      "from": "fe.q",
+      "to": "dsp.q"
+    },
+    {
+      "from": "src.out",
+      "to": "dsp.ref"
+    },
+    {
+      "from": "mod.out",
+      "to": "osa.in"
+    }
+  ],
+  "layout": {
+    "positions": {
+      "src": [
+        0,
+        0
+      ],
+      "dac": [
+        280,
+        0
+      ],
+      "las": [
+        0,
+        300
+      ],
+      "iso1": [
+        280,
+        300
+      ],
+      "bc": [
+        560,
+        600
+      ],
+      "mod": [
+        560,
+        0
+      ],
+      "osa": [
+        840,
+        300
+      ],
+      "fib": [
+        840,
+        0
+      ],
+      "att": [
+        1120,
+        0
+      ],
+      "amp": [
+        1400,
+        0
+      ],
+      "fe": [
+        1680,
+        0
+      ],
+      "lo": [
+        1400,
+        300
+      ],
+      "iso2": [
+        1680,
+        300
+      ],
+      "dsp": [
+        1960,
+        0
+      ]
+    },
+    "sizes": {
+      "dsp": [
+        320,
+        380
+      ]
+    },
+    "frames": [
+      {
+        "id": "frame1",
+        "label": "Transmitter",
+        "x": -20,
+        "y": -40,
+        "w": 1100,
+        "h": 920
+      },
+      {
+        "id": "frame2",
+        "label": "Receiver",
+        "x": 1380,
+        "y": -40,
+        "w": 900,
+        "h": 620
+      }
+    ],
+    "notes": [
+      {
+        "id": "note1",
+        "x": 0,
+        "y": -460,
+        "w": 2280,
+        "h": 360,
+        "text": "# Coherent link with isolators and a bias controller\n\nThe coherent link from its parts, with the two pieces a real transmitter needs and the first link left out:\n\n- **Optical isolators** after the transmitter laser and after the local oscillator (0.5 dB loss, 30 dB isolation). The simulation has no reflections, so they only cost 0.5 dB here. In a real lab they protect the lasers from light reflected by connectors and modulator facets, which can destabilize or destroy a laser. The 3D bench warns when a laser has no isolator at its output.\n- **Bias controller** for the IQ modulator. The modulator has three bias points (I, Q and the quadrature phase between them) that drift with temperature and charge. The controller holds them at their nulls; *locked*, it leaves a residual of 10 mV each. The *bias ports* of the modulator take the controller's output: the net deviation of each bias point from its optimum.\n\nLocked, the link gives SNR 31.6 dB, BER below the analysis floor. [Model docs](https://github.com/lightstone-photonics/lightstone/blob/main/docs/model/bias-controller.md)"
+      },
+      {
+        "id": "note2",
+        "x": 0,
+        "y": 760,
+        "w": 1700,
+        "h": 300,
+        "text": "### Try this\n\n- **Open loop:** turn *Locked* off in the bias controller. The three bias points have drifted by 0.3 V, −0.24 V and 0.45 V (10 %, 8 % and 15 % of V<sub>π</sub>): the OSA shows the carrier leaking through the modulator, and the constellation is sheared and shifted: SNR 8.8 dB, BER below the analysis floor (QPSK).\n- **16-QAM:** the same drift costs more: SNR -1.8 dB open loop against 29.6 dB locked.\n- **No controller node:** set the modulator's *bias ports* off and give it static bias errors (× V<sub>π</sub>) instead: the same model in one node.\n- **Remove an isolator:** delete *iso1* and wire the laser to the modulator: the result is 0.5 dB better and the 3D bench warns that the laser is unprotected. Nothing in the simulation shows the danger; a real laser would."
+      }
+    ],
+    "example": {
+      "label": "Coherent 32 GBd with isolators and a bias controller",
+      "note": "Coherent link with optical isolators and a bias controller for the IQ modulator (locked or open loop)",
+      "describes": "The coherent 32 GBd link from its parts, with an optical isolator after each laser and a bias controller that holds the three bias points of the IQ modulator at their nulls, or leaves them drifted (open loop).",
+      "from_standard": [
+        "32 GBd, as 100G coherent (OIF 100G DP-QPSK, here one polarization)",
+        "G.652 fiber dispersion"
+      ],
+      "lightstone_defaults": [
+        "laser 16 dBm, 100 kHz; LO 13 dBm, 100 kHz",
+        "isolators 0.5 dB, 30 dB isolation",
+        "bias controller: locked, 10 mV residual; open loop: drift 0.3 / -0.24 / 0.45 V",
+        "IQ modulator Vpi 3 V, 5 dB insertion loss",
+        "fiber 0.2 dB/km",
+        "EDFA defaults"
+      ],
+      "validated": "Bias errors and the controller are checked against the closed form of the carrier leakage (V29); the link is an illustration."
+    }
+  }
+}

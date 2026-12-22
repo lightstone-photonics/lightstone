@@ -6,6 +6,12 @@ The version covers the Rust crates, the Python package [`lightstone`](https://py
 
 ## [Unreleased]
 
+### Added
+
+- **Optical isolator** (`optical_isolator`): passes light forward with its insertion loss (default 0.5 dB) and carries its isolation (default 30 dB). The simulation has no reflections, so the isolation is documentation; it is checked against an attenuator (R3, V29). The 3D bench warns when a laser, EML or pump laser has no isolator (or amplifier) directly at its output: reflections can make a laser unstable or destroy it.
+- **IQ-modulator bias errors and the bias controller (V29):** the `iq_modulator` and the combined `coherent_transmitter` take static bias errors (`bias_error_i`, `bias_error_q`, `bias_error_quad`, in V<sub>π</sub>): the bias points of the two child modulators and the quadrature phase. Zero errors reproduce the unbiased results exactly. A new `bias_controller` node gives the errors a controller leaves (locked: a small residual; open loop: the drift) as voltages; wire them to the modulator's `bias_i`, `bias_q`, `bias_quad` ports (`bias_ports: true`). The carrier leakage at zero drive equals its closed form. Example `coherent-bias-32gbd` (locked against open loop).
+- **3D bench:** models for the isolator (with the direction of light printed on it) and the bias controller (its display shows the lock state and the errors from the graph), bias cables in violet on the front and back faces of the parts, an optional *Realistic rendering* mode (ambient occlusion, bloom, vignette; off by default), a lab around the table, steel table top, and analyzer screens that follow the graph-mode scope views (OSA, ESA, eye, constellation).
+
 ## [0.3.0] – 2026-12-22
 
 ### Fixed

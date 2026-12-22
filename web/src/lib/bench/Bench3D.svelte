@@ -39,7 +39,7 @@
   let ready = $state(false);
   let showLight = $state(true);
   let showLabels = $state(true);
-  let realistic = $state(true); // ambient occlusion, bloom (off: plain render, faster)
+  let realistic = $state(false); // ambient occlusion, bloom (off: plain render, faster)
   let hover = $state(null); // { x, y, title, lines }
   let info = $state({ parts: 0, cables: 0 });
   let list = $state([]);
@@ -301,9 +301,6 @@
         const { THREE } = T;
         renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
         renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
-        // No GPU (software WebGL): the post-processing would make every frame take seconds.
-        const dbg = renderer.getContext().getExtension('WEBGL_debug_renderer_info');
-        if (dbg && /swiftshader|llvmpipe|software/i.test(String(renderer.getContext().getParameter(dbg.UNMASKED_RENDERER_WEBGL)))) realistic = false;
         renderer.shadowMap.enabled = true;
         renderer.shadowMap.type = THREE.PCFSoftShadowMap;
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -539,6 +536,7 @@
       <li><span class="sw" style="background: #2fc2c9"></span>multimode patch cord</li>
       <li><span class="sw" style="background: #15161a; border: 1px solid #555"></span>coax (electrical)</li>
       <li><span class="sw" style="background: #8c93a3"></span>data cable</li>
+      <li><span class="sw" style="background: #8e5bd9"></span>bias cable (DC voltage)</li>
       <li><span class="sw glow"></span>glow: optical power, −30 … +20 dBm (log)</li>
     </ul>
     <p class="hint">Laser classes are approximate (IEC 60825-1, from the simulated average power at an open connector); not a safety assessment. Parts with an orange label have no 3D model yet.</p>

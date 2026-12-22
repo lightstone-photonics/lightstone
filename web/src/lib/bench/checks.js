@@ -147,6 +147,30 @@ function wavelengthsAt(graph, ports, id) {
   return out;
 }
 
+/**
+ * Sources that a back-reflection can destabilize or destroy, and the kinds that already protect
+ * them when they follow directly: an isolator, or an amplifier (commercial EDFAs have isolators
+ * at input and output). The simulation has no reflections; this is a rule on the graph.
+ */
+const NEEDS_ISOLATOR = new Set(['laser', 'eml', 'pump_laser']);
+const ISOLATES = new Set(['optical_isolator', 'edfa']);
+
+/** Sources without an isolator right after them: [{ node, message }]. */
+export function missingIsolators(graph, ports) {
+  const kind = Object.fromEntries((graph?.nodes ?? []).map((n) => [n.id, n.kind]));
+  const out = [];
+  for (const n of graph?.nodes ?? []) {
+    if (!NEEDS_ISOLATOR.has(n.kind)) continue;
+    const next = opticalWires(graph, ports).filter((w) => w.from[0] === n.id).map((w) => kind[w.to[0]]);
+    if (!next.length || next.some((k) => ISOLATES.has(k))) continue;
+    out.push({
+      node: n.id,
+      message: `No optical isolator after “${n.id}”: light reflected by the connectors and parts downstream can make a laser unstable and can destroy it. Put an isolator directly at its output (the simulation has no reflections; this is a reminder, not a result).`,
+    });
+  }
+  return out;
+}
+
 /** Typical overload of a PIN photodiode receiver [W] (+3 dBm; illustrative, not a datasheet). */
 export const PIN_OVERLOAD = 2e-3;
 const MULTIMODE_OUT = new Set(['mmf', 'custom_fiber', 'vcsel']);
@@ -178,6 +202,7 @@ export function benchChecks({ graph, ports = {}, portValues = {}, issues = [], w
       out.push({ node: w.to[0], level: 'warning', message: `Multimode light from “${w.from[0]}” into a single-mode part: in a real setup most of it would not couple into the single-mode fiber.` });
     }
   }
+  for (const m of missingIsolators(graph, ports)) out.push({ node: m.node, level: 'warning', message: m.message });
   // Laser classes at the optical outputs (accessible emission at an open connector).
   for (const n of graph?.nodes ?? []) {
     const outs = (ports[n.id]?.outputs ?? []).filter((p) => isOptical(p.type));

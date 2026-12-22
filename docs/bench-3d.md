@@ -60,6 +60,8 @@ Each kind has a model built from simple shapes and procedural textures (`web/src
 | `coherent_transmitter` | transmitter instrument |
 | `smf`, `fmf`, `mmf`, `custom_fiber`, `erbium_fiber` | spool with spoked flanges, visible winding in the jacket colour (yellow single-mode, aqua OM3/OM4, lime OM5, green few-mode, magenta erbium), hub, label with fiber type, length and attenuation |
 | `attenuator` | variable attenuator with knob and display |
+| `optical_isolator` | fiber isolator module with the direction of light (▶▶▶), isolation and insertion loss printed on top |
+| `bias_controller` | bench unit with a display of the lock state, the residual or the drift of the three bias points, a knob and LEDs; its bias outputs (violet cables) are on the back face and go to the front face of the modulator |
 | `connector` | mating sleeve with APC rings |
 | `splitter`, `combiner`, `probe`, `wdm_*`, `bandpass_filter` | fused-coupler tube on a tray, with the split ratio or function printed |
 | `mode_mux`, `mode_demux` | photonic lantern: a glass taper in a holder |

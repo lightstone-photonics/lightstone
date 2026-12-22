@@ -49,7 +49,7 @@ function palette() {
   };
 }
 
-const JACKET = { singlemode: 0xf2c81e, multimode: 0x2fc2c9, electrical: 0x15161a, data: 0x8c93a3, unknown: 0x777777 };
+const JACKET = { singlemode: 0xf2c81e, multimode: 0x2fc2c9, electrical: 0x15161a, data: 0x8c93a3, bias: 0x8e5bd9, unknown: 0x777777 };
 const RADIUS = { optical: 0.0016, electrical: 0.0026, data: 0.002, unknown: 0.002 };
 const GLOW_COLOR = new THREE.Color('#f08a5d');
 
@@ -537,6 +537,35 @@ function partModel(p, ctx) {
       g.add(screen(c, w * 0.38, h * 0.24, -w * 0.18, h * 0.37, d / 2 + 0.0012));
       g.add(decal(X.printed([{ text: 'VARIABLE ATTENUATOR', bold: true }], { w: 512, h: 64, fg: '#1b1d22' }), w * 0.8, w * 0.1, 0, h * 0.62, d / 2 + 0.0008));
       for (const sx of [-1, 1]) g.add(box(0.012, 0.004, 0.012, M.rubber, sx * (w / 2 - 0.012), -0.004, 0));
+      return g;
+    }
+    case 'optical_isolator': {
+      // A fiber isolator module: an anodized body with the direction of light printed on top.
+      const g = new THREE.Group();
+      g.add(rbox(w, h, d, M.anod, 0.004));
+      for (const sx of [-1, 1]) g.add(cyl(0.0042, 0.012, M.alu, sx * (w / 2 - 0.004), h / 2, 0, 'x', 16));
+      const il = (q.insertion_loss_db ?? 0.5).toFixed(1), iso = (q.isolation_db ?? 30).toFixed(0);
+      g.add(decal(X.printed([{ text: 'ISOLATOR  ▶▶▶', bold: true }, `${iso} dB isol. · ${il} dB IL`], { w: 512, h: 128, bg: '#f1f2ee', fg: '#15171b' }), w * 0.8, w * 0.8 * 0.25, 0, h + 0.0008, 0, [-Math.PI / 2, 0, 0], { opaque: true }));
+      return g;
+    }
+    case 'bias_controller': {
+      // A small bench unit: state on its display, knob and LEDs; the outputs are on its back.
+      const g = new THREE.Group();
+      const locked = q.locked !== false;
+      const mv = (v) => `${((v ?? 0) * 1e3).toFixed(0)} mV`;
+      const lines = locked
+        ? ['AUTO-BIAS · LOCKED', `residual ${mv(q.lock_residual_v ?? 0.01)}`, 'dither 1 kHz']
+        : ['OPEN LOOP · DRIFT', `I ${(q.drift_i_v ?? 0.3).toFixed(2)} V  Q ${(q.drift_q_v ?? -0.24).toFixed(2)} V`, `quad ${(q.drift_quad_v ?? 0.45).toFixed(2)} V`];
+      g.add(rbox(w, h, d, M.body, 0.004));
+      g.add(box(w * 0.96, h * 0.88, 0.002, M.dark, 0, h * 0.06, d / 2 + 0.0015));
+      const sw = w * 0.6, sh = h * 0.36, sx = -w / 2 + 0.012 + sw / 2, sy = h * 0.6;
+      g.add(box(sw + 0.008, sh + 0.008, 0.003, M.bezel, sx, sy - sh / 2 - 0.004, d / 2 + 0.002));
+      const c = canvasFor(320, Math.round((320 * sh) / sw), (x, cw, ch) => S.drawLaserPanel(x, cw, ch, lines));
+      g.add(screen(c, sw, sh, sx, sy, d / 2 + 0.0036));
+      const nw = w * 0.62;
+      g.add(decal(X.printed([{ text: 'MZM BIAS CONTROLLER', bold: true }, { text: 'I · Q · quadrature', bold: false, color: '#b8c0cc' }], { w: 512, h: 96, fg: '#eef1f5' }), nw, nw * (96 / 512), -w / 2 + 0.012 + nw / 2, h * 0.2, d / 2 + 0.0026));
+      g.add(H.knob(0.012, 0.011, w / 2 - 0.032, h * 0.6, d / 2 + 0.003, 0.55));
+      for (let i = 0; i < 3; i++) g.add(cyl(0.0022, 0.002, i === 2 && !locked ? M.ledAmber : M.led, w / 2 - 0.044 + i * 0.012, h * 0.24, d / 2 + 0.004, 'z', 12));
       return g;
     }
     case 'connector': {

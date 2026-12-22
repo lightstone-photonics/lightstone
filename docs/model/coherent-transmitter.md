@@ -67,6 +67,7 @@ The equalizer removes most of the bandwidth limit (`coherent-dsp.md`). The drive
 | `drive_swing` | $x = V_{pp}/(2V_\pi)$ | — | 0.3 | 0 … 1.9 (0 = linear, 1 = full transmission) |
 | `pulse` | — | — | `rrc` | `rrc`, `nrz` |
 | `rolloff` | $\beta$ | — | 0.1 | 0 … 1 |
+| `bias_error_i`, `bias_error_q`, `bias_error_quad` | $\varepsilon$ | $V_\pi$ | 0 | −2 … 2; static bias errors as in `iq-modulator.md` (`eq:iq-bias`); ignored for drive swing 0 |
 | `stokes` | — | — | [1, 1, 0, 0] | polarization state, S₀ > 0 |
 | `seed` | — | — | 7 | phase-noise realization |
 

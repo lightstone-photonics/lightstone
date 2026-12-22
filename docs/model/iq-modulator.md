@@ -1,7 +1,7 @@
 ---
 component: iq_modulator
 title: IQ modulator (nested Mach–Zehnder)
-validation: [V28]
+validation: [V28, V29]
 references: [seimetz-coherent-2009, ip-coherent-dsp-2008]
 ---
 
@@ -27,6 +27,12 @@ $$E_{out}(t) = E_{in}(t)\thinspace\sqrt{T_{IL}}\thinspace\tfrac12\Bigl[t\bigl(V_
 
 with $T_{IL} = 10^{-IL/10}$ the excess insertion loss (waveguides, couplers, fiber pigtails).
 
+**Bias errors** (`eq:iq-bias`). The bias points drift (see `bias-controller.md`). With errors $\varepsilon_I$, $\varepsilon_Q$ of the child modulators and $\varepsilon_\text{quad}$ of the quadrature phase, all in units of $V_\pi$:
+
+$$E_{out}(t) = E_{in}(t)\thinspace\sqrt{T_{IL}}\thinspace\tfrac12\Bigl[t\bigl(V_I + \varepsilon_I V_\pi\bigr) + j\thinspace e^{j\pi\varepsilon_\text{quad}}\thinspace t\bigl(V_Q + \varepsilon_Q V_\pi\bigr)\Bigr]$$
+
+An error in a child modulator moves its operating point away from the null: carrier leaks through, and the transfer becomes asymmetric. A quadrature error shears the constellation. Without errors the formula is the one above, to rounding.
+
 **Modulation loss.** Even a lossless modulator transmits only part of the laser power, because the child MZMs work near their null:
 - QPSK, outer levels $V = \pm V_{pp}/2$: $|E_{out}/E_{in}|^2 = \tfrac12 \sin^2(\tfrac{\pi}{2}x)$ with the drive swing $x = V_{pp}/(2V_\pi)$. That is −9.9 dB at $x = 0.3$, −6 dB at $x = 0.5$ and −3 dB at $x = 1$ (full swing, the minimum).
 - 16-QAM: the inner levels carry less power. At $x = 0.3$ the average is −12.4 dB.
@@ -40,7 +46,7 @@ RRC drive spends time between the levels, so the average output power is a littl
 
 ## Assumptions & limits
 
-- Ideal bias at the null (no bias drift), perfect 90° between the arms, equal arms: no IQ imbalance, infinite extinction ratio.
+- Ideal bias at the null and perfect 90° between the arms by default; bias errors are static (`bias_error_*`, or wired from a `bias_controller`). Equal arms: no IQ imbalance beyond the bias errors, infinite extinction ratio. The quadrature phase shifter is assumed to have the same $V_\pi$.
 - The modulator's bandwidth is part of the DAC's (`iq-dac.md`). The modulator itself acts instantaneously.
 - The light at `in` must come from one `laser` directly, or through attenuators and polarization elements. Their loss and polarization change are taken over. Light that already passed a fiber is refused, and so is light from IM/DD sources (VCSEL, EML), which carry no field.
 - Polarization-independent: the output keeps the input's polarization (a real LiNbO₃ modulator passes only one, so align the laser to it).
@@ -52,6 +58,9 @@ RRC drive spends time between the levels, so the average output power is a littl
 |---|---|---|---|---|
 | `v_pi` | $V_\pi$ | V | 3 | > 0 |
 | `insertion_loss_db` | $IL$ | dB | 5 | ≥ 0 |
+| `bias_error_i`, `bias_error_q` | $\varepsilon_I$, $\varepsilon_Q$ | $V_\pi$ | 0 | −2 … 2 |
+| `bias_error_quad` | $\varepsilon_\text{quad}$ | $V_\pi$ | 0 | −2 … 2 |
+| `bias_ports` | — | — | false | adds the inputs `bias_i`, `bias_q`, `bias_quad` (volts), added to the static errors |
 
 Typical values: lithium-niobate IQ modulators have $V_\pi$ ≈ 2.5–4 V and 4–6 dB insertion loss, InP modulators lower $V_\pi$ and higher loss.
 
@@ -59,4 +68,5 @@ Typical values: lithium-niobate IQ modulators have $V_\pi$ ≈ 2.5–4 V and 4�
 
 - **C4** (`graph_tests.rs`, `coherent`; V28): laser, IQ DAC and IQ modulator with $V_{pp}$ = 2.4 V and $V_\pi$ = 3 V ($x = 0.4$) reproduce the combined transmitter at drive swing 0.4 within 0.02 dB SNR and with the same bit errors. The output power with 16 dBm laser power and 5 dB insertion loss lies between −1 and 5 dBm for QPSK and 16-QAM, as the modulation loss above.
 - **C5:** noise-free, 16-QAM through the parts and 80 km is error-free.
+- **V29** (`graph_tests.rs`, `bias_and_isolator`): without drive the output power equals the closed form of the carrier leakage for five combinations of bias errors (within 10⁻⁹); zero errors reproduce the unbiased result exactly; a quadrature error of 0.1 $V_\pi$ or opposite I and Q errors of 0.1 $V_\pi$ lower the recovered SNR by more than 3 dB.
 - The nested-MZM transfer is the textbook model (Seimetz 2009). It has not been compared with a measured modulator here.

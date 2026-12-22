@@ -346,20 +346,140 @@ export function drawEye(g, w, h, r, counts) {
   g.strokeRect(P.L + 0.5, P.T + 0.5, P.pw - 1, P.ph - 1);
 }
 
-/** Poincaré sphere seen along s3 (s1 right, s2 up): one dot per source (report contributions). */
+/**
+ * Poincaré sphere as in the graph view (PoincareSphere.svelte, compact): dotted graticule globe,
+ * the total polarization over time as a colour-graded persistence trace, rings for the sources,
+ * a cross for the average, H/V, ±45°, R/L at the axis ends.
+ */
 export function drawPoincare(g, w, h, r) {
-  frame(g, w, h, `Polarimeter · DOP ${Number(r.dop ?? 0).toFixed(3)}`);
-  const R = Math.min(w, h - 30) / 2 - 12, cx = w / 2, cy = 28 + (h - 28) / 2;
-  g.strokeStyle = '#2f5a47';
-  g.lineWidth = 1.5;
-  g.beginPath(); g.arc(cx, cy, R, 0, 2 * Math.PI); g.stroke();
-  g.beginPath(); g.ellipse(cx, cy, R, R * 0.3, 0, 0, 2 * Math.PI); g.stroke();
+  const yaw = -0.55, pitch = 0.32;
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, w, h);
+  const R0 = 0.42 * Math.min(w, h), cx = w / 2, cy = h / 2 - 4;
+  const lw = Math.max(1, Math.min(w, h) / 160);
+  const project = (p, R = R0) => {
+    const [x, y, z] = p;
+    const c = Math.cos(yaw), sn = Math.sin(yaw);
+    const x1 = x * c - y * sn, y1 = x * sn + y * c;
+    const cp = Math.cos(pitch), sp = Math.sin(pitch);
+    return [cx + R * x1, cy - R * (z * cp - y1 * sp), -(y1 * cp + z * sp)];
+  };
+  const grad = g.createRadialGradient(cx - 0.35 * R0, cy - 0.35 * R0, 0.1 * R0, cx, cy, R0);
+  grad.addColorStop(0, 'rgba(60,72,100,0.22)');
+  grad.addColorStop(1, 'rgba(20,26,40,0.10)');
+  g.fillStyle = grad;
+  g.beginPath(); g.arc(cx, cy, R0, 0, 2 * Math.PI); g.fill();
+  const path = (pts, front, back, dash) => {
+    g.lineWidth = lw;
+    g.setLineDash(dash);
+    for (let i = 1; i < pts.length; i++) {
+      const a = project(pts[i - 1]), b = project(pts[i]);
+      g.strokeStyle = a[2] + b[2] > 0 ? front : back;
+      g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke();
+    }
+    g.setLineDash([]);
+  };
+  const ring = (f) => Array.from({ length: 73 }, (_, i) => f((i / 72) * 2 * Math.PI));
+  const dot = [lw, 3 * lw];
+  for (const lat of [-60, -30, 30, 60]) {
+    const z = Math.sin((lat * Math.PI) / 180), q = Math.cos((lat * Math.PI) / 180);
+    path(ring((t) => [q * Math.cos(t), q * Math.sin(t), z]), 'rgba(170,170,170,0.30)', 'rgba(170,170,170,0.10)', dot);
+  }
+  for (const lon of [30, 60, 120, 150]) {
+    const a = (lon * Math.PI) / 180;
+    path(ring((t) => [Math.cos(a) * Math.cos(t), Math.sin(a) * Math.cos(t), Math.sin(t)]), 'rgba(170,170,170,0.30)', 'rgba(170,170,170,0.10)', dot);
+  }
+  path(ring((t) => [Math.cos(t), Math.sin(t), 0]), 'rgba(190,190,190,0.55)', 'rgba(190,190,190,0.18)', []);
+  path(ring((t) => [Math.cos(t), 0, Math.sin(t)]), 'rgba(190,190,190,0.40)', 'rgba(190,190,190,0.14)', []);
+  path(ring((t) => [0, Math.cos(t), Math.sin(t)]), 'rgba(190,190,190,0.40)', 'rgba(190,190,190,0.14)', []);
+  g.strokeStyle = 'rgba(190,190,190,0.55)';
+  g.lineWidth = lw;
+  g.beginPath(); g.arc(cx, cy, R0, 0, 2 * Math.PI); g.stroke();
+  g.font = SANS(11);
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  for (const [a, plus, minus] of [[[1, 0, 0], 'H', 'V'], [[0, 1, 0], '+45°', '−45°'], [[0, 0, 1], 'R', 'L']]) {
+    path([a.map((v) => -v), a], 'rgba(255,255,255,0.35)', 'rgba(255,255,255,0.12)', [3 * lw, 3 * lw]);
+    for (const [sg, lab] of [[1, plus], [-1, minus]]) {
+      const [x, y, d] = project(a.map((v) => v * sg * 1.14));
+      g.fillStyle = d > 0 ? '#aab3c5' : '#5b6478';
+      g.fillText(lab, x, y);
+    }
+  }
+  g.textBaseline = 'alphabetic';
+  // Persistence trace of the total polarization over time (hit histogram through the eye colour table).
+  const t = r.trajectory;
+  if (t?.s1?.length > 1) {
+    const W = Math.round(w), H = Math.round(h);
+    const hist = new Float32Array(W * H), front = new Float32Array(W * H);
+    const B = Math.max(1.5, 1.7 * lw), ri = Math.ceil(B + 1);
+    const splat = (x, y, f, wgt) => {
+      const x0 = Math.floor(x), y0 = Math.floor(y);
+      for (let dy = -ri; dy <= ri; dy++) {
+        const Y = y0 + dy;
+        if (Y < 0 || Y >= H) continue;
+        for (let dx = -ri; dx <= ri; dx++) {
+          const X = x0 + dx;
+          if (X < 0 || X >= W) continue;
+          const d2 = (X + 0.5 - x) ** 2 + (Y + 0.5 - y) ** 2;
+          if (d2 > B * B) continue;
+          const a = wgt * (1 - Math.sqrt(d2) / (B + 0.5));
+          hist[Y * W + X] += a;
+          if (f) front[Y * W + X] += a;
+        }
+      }
+    };
+    let prev = null;
+    for (let i = 0; i < t.s1.length; i++) {
+      const q = project([t.s1[i], t.s2[i], t.s3[i]]);
+      if (prev) {
+        const steps = Math.max(1, Math.ceil(Math.hypot(q[0] - prev[0], q[1] - prev[1]) / (0.6 * B)));
+        for (let k = 0; k < steps; k++) {
+          const u = (k + 0.5) / steps;
+          splat(prev[0] + u * (q[0] - prev[0]), prev[1] + u * (q[1] - prev[1]), prev[2] + u * (q[2] - prev[2]) > 0, 1 / steps);
+        }
+      }
+      prev = q;
+    }
+    const vals = [];
+    for (let k = 0; k < hist.length; k++) if (hist[k] > 0) vals.push(hist[k]);
+    vals.sort((a, b) => a - b);
+    const top = vals.length ? vals[Math.min(vals.length - 1, Math.floor(0.995 * vals.length))] : 1;
+    const off = makeCanvas(W, H);
+    if (off) {
+      const og = off.getContext('2d');
+      const img = og.createImageData(W, H);
+      for (let k = 0; k < W * H; k++) {
+        const v = hist[k];
+        if (!v) continue;
+        const ci = eyeIndex((1000 * Math.min(v, top)) / top, 1000), o = k * 4;
+        img.data[o] = EYE_LUT[ci * 3];
+        img.data[o + 1] = EYE_LUT[ci * 3 + 1];
+        img.data[o + 2] = EYE_LUT[ci * 3 + 2];
+        img.data[o + 3] = Math.round(255 * Math.min(1, 0.35 + 0.65 * Math.sqrt(v / top)) * (front[k] >= 0.5 * v ? 1 : 0.35));
+      }
+      og.putImageData(img, 0, 0);
+      g.drawImage(off, 0, 0);
+    }
+  }
+  // Sources: rings; average of all light: a white cross.
   (r.contributions ?? []).forEach((c, i) => {
-    const s = c.stokes ?? [1, 0, 0, 0];
-    const s0 = s[0] || 1;
-    g.fillStyle = CH_COLORS[i % CH_COLORS.length];
-    g.beginPath(); g.arc(cx + (R * s[1]) / s0, cy - (R * s[2]) / s0, 6, 0, 2 * Math.PI); g.fill();
+    const [x, y, d] = project(c.stokes ?? [1, 0, 0, 0]);
+    g.globalAlpha = d > 0 ? 1 : 0.5;
+    g.strokeStyle = CH_COLORS[i % CH_COLORS.length];
+    g.lineWidth = 1.6 * lw;
+    g.beginPath(); g.arc(x, y, 5 * lw, 0, 2 * Math.PI); g.stroke();
+    g.globalAlpha = 1;
   });
+  if (r.stokes) {
+    const [x, y] = project(r.stokes), k = 5 * lw;
+    g.strokeStyle = '#fff';
+    g.lineWidth = 1.4 * lw;
+    g.beginPath(); g.moveTo(x - k, y); g.lineTo(x + k, y); g.moveTo(x, y - k); g.lineTo(x, y + k); g.stroke();
+  }
+  g.textAlign = 'left';
+  const f3 = (v) => (v === undefined || v === null ? '—' : (Math.abs(v) < 5e-4 ? 0 : v).toFixed(3));
+  text(g, `DOP ${f3(r.dop)} · s (${(r.stokes ?? []).slice(0, 3).map(f3).join(' ')})`, 8, h - 6, 11, '#8a93a8');
 }
 
 /** Laptop screen of a data source: the ideal constellation (QAM) or the pattern name. */

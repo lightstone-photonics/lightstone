@@ -735,7 +735,7 @@ function partModel(p, ctx) {
         { body: M.dark, screenFrac: 0.62, name: p.kind === 'coherent_dsp' ? 'REAL-TIME SCOPE + COHERENT DSP' : 'COHERENT RECEIVER + DSP', sub: `${((ctx.settings?.baud ?? 32e9) / 1e9).toFixed(0)} GBd · ${r?.format ?? 'QAM'}` });
     case 'poincare_analyzer':
       return instrument(M, H, w, h, d, (x, cw, ch) => (r ? S.drawPoincare(x, cw, ch, r) : S.drawReadout(x, cw, ch, 'Polarimeter', null, ['no result'])),
-        { screenFrac: 0.5, name: 'POLARIMETER', sub: 'Stokes · DOP', keypad: 3 });
+        { screenFrac: 0.64, name: 'POLARIMETER', sub: 'Stokes · DOP', keypad: 3 });
     case 'power_meter':
       return instrument(M, H, w, h, d, (x, cw, ch) => S.drawReadout(x, cw, ch, 'Power meter', null, [r ? dbmOf(r.average_power) : '—']),
         { screenFrac: 0.55, name: 'OPTICAL POWER METER', keypad: 2 });

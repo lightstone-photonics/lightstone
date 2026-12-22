@@ -127,6 +127,7 @@ function hardware(M) {
     hex6: new THREE.CylinderGeometry(0.0045, 0.0045, 0.004, 6),
     pin: new THREE.CylinderGeometry(0.00035, 0.00035, 0.007, 6),
     fin: new THREE.BoxGeometry(1, 1, 0.0016),
+    pulse: new THREE.SphereGeometry(1, 8, 6),
   };
   /** Socket-head cap screw standing at (x, y, z) on a surface. */
   const screw = (x, y, z) => {
@@ -718,13 +719,13 @@ function partModel(p, ctx) {
     // ---- instruments on the shelf -----------------------------------------------------------
     case 'optical_spectrum_analyzer':
       return instrument(M, H, w, h, d, (x, cw, ch) => (r?.wavelength ? S.drawOsa(x, cw, ch, r) : S.drawReadout(x, cw, ch, 'OSA', null, ['no result'])),
-        { onScreen: (c, m) => r?.wavelength && c && ctx.live?.(p.id, { canvas: c, mesh: m, draw: (x, cw, ch, sweep) => S.drawOsa(x, cw, ch, r, sweep) }), name: 'OPTICAL SPECTRUM ANALYZER', sub: `${((q.start ?? 1500e-9) * 1e9).toFixed(0)}–${((q.stop ?? 1600e-9) * 1e9).toFixed(0)} nm · RBW ${((q.rbw ?? 0.1e-9) * 1e9).toFixed(2)} nm` });
+        { onScreen: (c, m) => r?.wavelength && c && ctx.live?.(p.id, { canvas: c, mesh: m, mode: 'sweep', draw: (x, cw, ch, sweep) => S.drawOsa(x, cw, ch, r, sweep) }), name: 'OPTICAL SPECTRUM ANALYZER', sub: `${((q.start ?? 1500e-9) * 1e9).toFixed(0)}–${((q.stop ?? 1600e-9) * 1e9).toFixed(0)} nm · RBW ${((q.rbw ?? 0.1e-9) * 1e9).toFixed(2)} nm` });
     case 'electrical_spectrum_analyzer':
       return instrument(M, H, w, h, d, (x, cw, ch) => (r?.frequency ? S.drawEsa(x, cw, ch, r) : S.drawReadout(x, cw, ch, 'ESA', null, ['no result'])),
-        { name: 'ELECTRICAL SPECTRUM ANALYZER', sub: `0–${((ctx.settings?.baud ?? 53.125e9) * (q.stop_rel ?? 1) / 1e9).toFixed(0)} GHz` });
+        { onScreen: (c, m) => r?.frequency && c && ctx.live?.(p.id, { canvas: c, mesh: m, mode: 'sweep', draw: (x, cw, ch, ph) => S.drawEsa(x, cw, ch, r, ph) }), name: 'ELECTRICAL SPECTRUM ANALYZER', sub: `0–${((ctx.settings?.baud ?? 53.125e9) * (q.stop_rel ?? 1) / 1e9).toFixed(0)} GHz` });
     case 'eye_diagram':
       return instrument(M, H, w, h, d, (x, cw, ch) => S.drawEye(x, cw, ch, r, ctx.eyes?.[p.id]),
-        { body: M.dark, name: 'SAMPLING OSCILLOSCOPE', sub: `eye diagram · ${((ctx.settings?.baud ?? 53.125e9) / 1e9).toFixed(2)} GBd` });
+        { onScreen: (c, m) => ctx.eyes?.[p.id] && c && ctx.live?.(p.id, { canvas: c, mesh: m, mode: 'acq', draw: (x, cw, ch, ph) => S.drawEye(x, cw, ch, r, ctx.eyes[p.id], ph) }), body: M.dark, name: 'SAMPLING OSCILLOSCOPE', sub: `eye diagram · ${((ctx.settings?.baud ?? 53.125e9) / 1e9).toFixed(2)} GBd` });
     case 'pam4_analyzer':
     case 'tdecq':
       return instrument(M, H, w, h, d, (x, cw, ch) => S.drawReadout(x, cw, ch, p.kind === 'tdecq' ? 'TDECQ' : 'PAM-4 / NRZ analysis', ctx.display),
@@ -732,10 +733,10 @@ function partModel(p, ctx) {
     case 'coherent_dsp':
     case 'coherent_receiver':
       return instrument(M, H, w, h, d, (x, cw, ch) => (r?.density ? S.drawConstellation(x, cw, ch, r) : S.drawReadout(x, cw, ch, 'Real-time scope + DSP', null, ['no result'])),
-        { body: M.dark, screenFrac: 0.62, name: p.kind === 'coherent_dsp' ? 'REAL-TIME SCOPE + COHERENT DSP' : 'COHERENT RECEIVER + DSP', sub: `${((ctx.settings?.baud ?? 32e9) / 1e9).toFixed(0)} GBd · ${r?.format ?? 'QAM'}` });
+        { onScreen: (c, m) => r?.density && c && ctx.live?.(p.id, { canvas: c, mesh: m, mode: 'acq', draw: (x, cw, ch, ph) => S.drawConstellation(x, cw, ch, r, ph) }), body: M.dark, screenFrac: 0.62, name: p.kind === 'coherent_dsp' ? 'REAL-TIME SCOPE + COHERENT DSP' : 'COHERENT RECEIVER + DSP', sub: `${((ctx.settings?.baud ?? 32e9) / 1e9).toFixed(0)} GBd · ${r?.format ?? 'QAM'}` });
     case 'poincare_analyzer':
       return instrument(M, H, w, h, d, (x, cw, ch) => (r ? S.drawPoincare(x, cw, ch, r) : S.drawReadout(x, cw, ch, 'Polarimeter', null, ['no result'])),
-        { screenFrac: 0.64, name: 'POLARIMETER', sub: 'Stokes · DOP', keypad: 3 });
+        { onScreen: (c, m) => r?.trajectory?.s1?.length > 1 && c && ctx.live?.(p.id, { canvas: c, mesh: m, mode: 'cursor', period: Math.max(4, Math.min(20, r.trajectory.s1.length / (r.trajectory.sps ?? 8) / 6)), draw: (x, cw, ch, ph) => S.drawPoincare(x, cw, ch, r, ph * (r.trajectory.s1.length - 1)) }), screenFrac: 0.64, name: 'POLARIMETER', sub: 'Stokes · DOP', keypad: 3 });
     case 'power_meter':
       return instrument(M, H, w, h, d, (x, cw, ch) => S.drawReadout(x, cw, ch, 'Power meter', null, [r ? dbmOf(r.average_power) : '—']),
         { screenFrac: 0.55, name: 'OPTICAL POWER METER', keypad: 2 });
@@ -856,6 +857,7 @@ function plug(M, H, domain, r, a, dir) {
 }
 
 /** state: 'normal', 'on' (on the followed light path) or 'dim' (off it). */
+const PULSE_SPEED = 0.12; // m/s, illustrative
 function cable(M, H, c, showLight, state = 'normal') {
   const raw = c.domain === 'optical' ? withSlack(c.points) : c.points;
   const pts = raw.map((p) => new THREE.Vector3(...p));
@@ -883,6 +885,19 @@ function cable(M, H, c, showLight, state = 'normal') {
   g.add(plug(M, H, c.domain, r, pts[0], d0));
   g.add(plug(M, H, c.domain, r, pts.at(-1), d1));
   g.userData.mid = curve.getPointAt(0.5);
+  // Light pulses along the cord, in the direction of the light (illustrative speed; brightness = power).
+  if (k > 0) {
+    const n = Math.max(2, Math.round(len / 0.1));
+    const pm = new THREE.MeshBasicMaterial({ color: GLOW_COLOR, transparent: true, opacity: 0.35 + 0.65 * k, depthWrite: false });
+    const meshes = [];
+    for (let i = 0; i < n; i++) {
+      const m = new THREE.Mesh(H.G.pulse, pm);
+      m.scale.setScalar(r * 1.5);
+      g.add(m);
+      meshes.push(m);
+    }
+    g.userData.pulses = { curve, len, meshes };
+  }
   return g;
 }
 
@@ -1195,12 +1210,33 @@ export function createBench(graph, opts = {}) {
     for (const m of shared) m.dispose?.();
   }
 
-  /** Live instruments: each OSA redraws its stored trace as a looping left-to-right sweep (t in seconds). */
+  /**
+   * Live instruments (only the motion is staged, the data is the simulation result). t in seconds.
+   *  sweep:  OSA and ESA redraw their stored trace with a looping 3 s sweep line.
+   *  acq:    eye and constellation build up over 2.5 s after the part appears or changes, then stay.
+   *  cursor: the polarimeter's state runs along its trajectory in a loop.
+   * Optical patch cords carry small light pulses in the direction of the light.
+   */
   function tick(t) {
     for (const e of liveScreens.values()) {
-      const sweep = (t % 3) / 3;
-      e.draw(e.canvas.getContext('2d'), e.canvas.width, e.canvas.height, sweep);
+      let ph;
+      if (e.mode === 'acq') {
+        if (e.done) continue;
+        e.t0 ??= t;
+        ph = Math.min(1, (t - e.t0) / 2.5);
+        if (ph >= 1) e.done = true;
+      } else if (e.mode === 'cursor') ph = (t % e.period) / e.period;
+      else ph = (t % 3) / 3;
+      e.draw(e.canvas.getContext('2d'), e.canvas.width, e.canvas.height, ph);
       if (e.mesh.material.map) e.mesh.material.map.needsUpdate = true;
+    }
+    for (const c of cables.children) {
+      const pl = c.userData.pulses;
+      if (!pl) continue;
+      pl.meshes.forEach((m, i) => {
+        const u = (((t * PULSE_SPEED) / pl.len + i / pl.meshes.length) % 1 + 1) % 1;
+        m.position.copy(pl.curve.getPointAt(u));
+      });
     }
   }
 

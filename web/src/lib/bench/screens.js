@@ -137,7 +137,7 @@ function niceTicks(lo, hi, n = 5) {
 }
 
 /** Constellation density (coherent report: density, density_bins, density_extent, constellation). */
-export function drawConstellation(g, w, h, r) {
+export function drawConstellation(g, w, h, r, acq = 1) {
   g.fillStyle = SC.bg;
   g.fillRect(0, 0, w, h);
   const nb = r.density_bins, d = r.density;
@@ -161,9 +161,11 @@ export function drawConstellation(g, w, h, r) {
   const nz = Array.from(d).filter((x) => x > 0).sort((a, b) => a - b);
   const top = nz.length ? nz[Math.min(nz.length - 1, Math.floor(0.995 * nz.length))] : 1;
   const img = g.createImageData(nb, nb);
+  // Acquisition: the cloud builds up from its dense cores (acq 0 → 1), as hits accumulate on a scope.
+  const floor = acq >= 1 ? 0 : 0.01 * top;
   for (let i = 0; i < nb * nb; i++) {
-    if (!d[i]) continue;
-    const ci = eyeIndex((1000 * Math.min(d[i], top)) / top, 1000) * 3;
+    if (!d[i] || d[i] * acq <= floor) continue;
+    const ci = eyeIndex((1000 * Math.min(d[i] * acq, top)) / top, 1000) * 3;
     img.data[4 * i] = EYE_LUT[ci]; img.data[4 * i + 1] = EYE_LUT[ci + 1]; img.data[4 * i + 2] = EYE_LUT[ci + 2]; img.data[4 * i + 3] = 255;
   }
   const tmp = makeCanvas(nb, nb);
@@ -262,7 +264,7 @@ export function drawOsa(g, w, h, r, sweep = 1) {
 }
 
 /** Electrical spectrum (ESA report: frequency, channels[] or signal_db/noise_db), as the Spectrum tab. */
-export function drawEsa(g, w, h, r) {
+export function drawEsa(g, w, h, r, sweep = 1) {
   const freqs = r.frequency ?? [];
   const n = freqs.length;
   const chans = r.channels ?? [{ signal_db: r.signal_db, noise_db: r.noise_db, snr_db: r.snr_db }];
@@ -280,7 +282,9 @@ export function drawEsa(g, w, h, r) {
   const X = (i) => P.L + (freqs[i] / fmax) * P.pw, Y = (v) => P.T + ((hi - v) / (hi - lo)) * P.ph;
   clipTo(g, P);
   g.lineJoin = 'round';
-  const trace = (ys, color, alpha, width, dash) => {
+  // The previous sweep stays on the screen (dim); the sweep line redraws it from the left.
+  const last = Math.round(sweep * (n - 1));
+  const trace = (ys, color, alpha, width, dash, from = 0, to = n - 1) => {
     g.strokeStyle = color;
     g.globalAlpha = alpha;
     g.lineWidth = width;
@@ -288,7 +292,7 @@ export function drawEsa(g, w, h, r) {
     g.beginPath();
     let pen = false;
     const step = Math.max(1, Math.floor(n / (2 * P.pw)));
-    for (let i = 0; i < n; i += step) {
+    for (let i = from; i <= to; i += step) {
       const v = ys[i];
       if (v === null || v === undefined || !isFinite(v)) { pen = false; continue; }
       if (pen) g.lineTo(X(i), Y(v)); else g.moveTo(X(i), Y(v));
@@ -297,9 +301,20 @@ export function drawEsa(g, w, h, r) {
     g.stroke();
   };
   chans.forEach((c, i) => {
-    if (c.noise_db) trace(c.noise_db, CH_COLORS[i % 4], 0.45, 1.6, [4, 3]);
-    trace(c.signal_db, CH_COLORS[i % 4], 1, 2);
+    if (sweep < 1) {
+      if (c.noise_db) trace(c.noise_db, CH_COLORS[i % 4], 0.2, 1.6, [4, 3], last);
+      trace(c.signal_db, CH_COLORS[i % 4], 0.4, 2, [], last);
+    }
+    if (c.noise_db) trace(c.noise_db, CH_COLORS[i % 4], 0.45, 1.6, [4, 3], 0, sweep < 1 ? last : n - 1);
+    trace(c.signal_db, CH_COLORS[i % 4], 1, 2, [], 0, sweep < 1 ? last : n - 1);
   });
+  if (sweep < 1) {
+    g.globalAlpha = 1;
+    g.setLineDash([]);
+    g.strokeStyle = 'rgba(255,255,255,0.35)';
+    g.lineWidth = 1;
+    g.beginPath(); g.moveTo(X(last), P.T); g.lineTo(X(last), P.T + P.ph); g.stroke();
+  }
   g.globalAlpha = 1;
   g.setLineDash([]);
   g.restore();
@@ -315,7 +330,7 @@ export function drawEsa(g, w, h, r) {
 }
 
 /** Eye diagram (counts row-major, row 0 = top; report width, height, v_min, v_max), as the scope view. */
-export function drawEye(g, w, h, r, counts) {
+export function drawEye(g, w, h, r, counts, acq = 1) {
   const span = r?.span_ui ?? 2;
   const vmin = r?.v_min ?? -1, vmax = r?.v_max ?? 1;
   const P = scopeFrame(g, w, h, {
@@ -329,9 +344,10 @@ export function drawEye(g, w, h, r, counts) {
   let max = 1;
   for (const c of counts) if (c > max) max = c;
   const img = g.createImageData(ew, eh);
+  const floor = acq >= 1 ? 0 : 0.01 * max;
   for (let i = 0; i < ew * eh; i++) {
-    const c = counts[i];
-    if (c > 0) {
+    const c = counts[i] * acq;
+    if (c > floor) {
       const k = eyeIndex(c, max) * 3, o = i * 4;
       img.data[o] = EYE_LUT[k]; img.data[o + 1] = EYE_LUT[k + 1]; img.data[o + 2] = EYE_LUT[k + 2]; img.data[o + 3] = 255;
     }
@@ -356,7 +372,42 @@ export function drawEye(g, w, h, r, counts) {
  * the total polarization over time as a colour-graded persistence trace, rings for the sources,
  * a cross for the average, H/V, ±45°, R/L at the axis ends.
  */
-export function drawPoincare(g, w, h, r) {
+const POI_CACHE = new WeakMap(); // report → { w, h, canvas }: the static layer is expensive
+export function drawPoincare(g, w, h, r, cursor = null) {
+  let c = POI_CACHE.get(r);
+  if (!c || c.w !== w || c.h !== h) {
+    const cv = makeCanvas(w, h);
+    if (!cv) { paintPoincare(g, w, h, r); return; }
+    paintPoincare(cv.getContext('2d'), w, h, r);
+    c = { w, h, canvas: cv };
+    POI_CACHE.set(r, c);
+  }
+  g.drawImage(c.canvas, 0, 0);
+  const t = r.trajectory;
+  if (cursor === null || !(t?.s1?.length > 1)) return;
+  // The state now (white dot) and the last symbol (fading tail), as the Play button of the graph view.
+  const nT = t.s1.length, sps = t.sps ?? 8, tail = Math.min(nT - 1, sps);
+  const R0 = 0.42 * Math.min(w, h), cx = w / 2, cy = h / 2 - 4, lw = Math.max(1, Math.min(w, h) / 160);
+  const yaw = -0.55, pitch = 0.32;
+  const at = (i) => {
+    const k = Math.floor(i), u = i - k, k2 = Math.min(nT - 1, k + 1);
+    const f = (a) => a[k] + u * (a[k2] - a[k]);
+    const [x, y, z] = [f(t.s1), f(t.s2), f(t.s3)];
+    const co = Math.cos(yaw), si = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const x1 = x * co - y * si, y1 = x * si + y * co;
+    return [cx + R0 * x1, cy - R0 * (z * cp - y1 * sp), -(y1 * cp + z * sp)];
+  };
+  for (let j = tail; j >= 0; j -= 0.5) {
+    const i = cursor - j;
+    if (i < 0) continue;
+    const [x, y, d] = at(i);
+    const a = 1 - j / (tail + 1);
+    g.fillStyle = `rgba(255,255,255,${(d > 0 ? 0.9 : 0.4) * a * a})`;
+    g.beginPath(); g.arc(x, y, (j === 0 ? 3.5 : 1.6) * lw, 0, 2 * Math.PI); g.fill();
+  }
+}
+
+function paintPoincare(g, w, h, r) {
   const yaw = -0.55, pitch = 0.32;
   g.fillStyle = '#000';
   g.fillRect(0, 0, w, h);

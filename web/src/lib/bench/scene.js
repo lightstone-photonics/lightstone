@@ -725,7 +725,7 @@ function partModel(p, ctx) {
         { onScreen: (c, m) => r?.frequency && c && ctx.live?.(p.id, { canvas: c, mesh: m, mode: 'sweep', draw: (x, cw, ch, ph) => S.drawEsa(x, cw, ch, r, ph) }), name: 'ELECTRICAL SPECTRUM ANALYZER', sub: `0–${((ctx.settings?.baud ?? 53.125e9) * (q.stop_rel ?? 1) / 1e9).toFixed(0)} GHz` });
     case 'eye_diagram':
       return instrument(M, H, w, h, d, (x, cw, ch) => S.drawEye(x, cw, ch, r, ctx.eyes?.[p.id]),
-        { onScreen: (c, m) => ctx.eyes?.[p.id] && c && ctx.live?.(p.id, { canvas: c, mesh: m, mode: 'acq', build: 12, period: 16, draw: (x, cw, ch, ph) => S.drawEye(x, cw, ch, r, ctx.eyes[p.id], ph) }), body: M.dark, name: 'SAMPLING OSCILLOSCOPE', sub: `eye diagram · ${((ctx.settings?.baud ?? 53.125e9) / 1e9).toFixed(2)} GBd` });
+        { onScreen: (c, m) => ctx.eyes?.[p.id] && c && ctx.live?.(p.id, { canvas: c, mesh: m, mode: 'acq', build: 12, period: 16, draw: (x, cw, ch, ph) => S.drawEye(x, cw, ch, r, ctx.eyes[p.id], ph * ph) }), body: M.dark, name: 'SAMPLING OSCILLOSCOPE', sub: `eye diagram · ${((ctx.settings?.baud ?? 53.125e9) / 1e9).toFixed(2)} GBd` });
     case 'pam4_analyzer':
     case 'tdecq':
       return instrument(M, H, w, h, d, (x, cw, ch) => S.drawReadout(x, cw, ch, p.kind === 'tdecq' ? 'TDECQ' : 'PAM-4 / NRZ analysis', ctx.display),

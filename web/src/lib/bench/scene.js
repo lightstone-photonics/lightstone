@@ -725,7 +725,7 @@ function partModel(p, ctx) {
         { onScreen: (c, m) => r?.frequency && c && ctx.live?.(p.id, { canvas: c, mesh: m, mode: 'sweep', draw: (x, cw, ch, ph) => S.drawEsa(x, cw, ch, r, ph) }), name: 'ELECTRICAL SPECTRUM ANALYZER', sub: `0–${((ctx.settings?.baud ?? 53.125e9) * (q.stop_rel ?? 1) / 1e9).toFixed(0)} GHz` });
     case 'eye_diagram':
       return instrument(M, H, w, h, d, (x, cw, ch) => S.drawEye(x, cw, ch, r, ctx.eyes?.[p.id]),
-        { onScreen: (c, m) => ctx.eyes?.[p.id] && c && ctx.live?.(p.id, { canvas: c, mesh: m, mode: 'acq', draw: (x, cw, ch, ph) => S.drawEye(x, cw, ch, r, ctx.eyes[p.id], ph) }), body: M.dark, name: 'SAMPLING OSCILLOSCOPE', sub: `eye diagram · ${((ctx.settings?.baud ?? 53.125e9) / 1e9).toFixed(2)} GBd` });
+        { onScreen: (c, m) => ctx.eyes?.[p.id] && c && ctx.live?.(p.id, { canvas: c, mesh: m, mode: 'acq', build: 12, period: 16, draw: (x, cw, ch, ph) => S.drawEye(x, cw, ch, r, ctx.eyes[p.id], ph) }), body: M.dark, name: 'SAMPLING OSCILLOSCOPE', sub: `eye diagram · ${((ctx.settings?.baud ?? 53.125e9) / 1e9).toFixed(2)} GBd` });
     case 'pam4_analyzer':
     case 'tdecq':
       return instrument(M, H, w, h, d, (x, cw, ch) => S.drawReadout(x, cw, ch, p.kind === 'tdecq' ? 'TDECQ' : 'PAM-4 / NRZ analysis', ctx.display),
@@ -1213,14 +1213,14 @@ export function createBench(graph, opts = {}) {
   /**
    * Live instruments (only the motion is staged, the data is the simulation result). t in seconds.
    *  sweep:  OSA and ESA redraw their stored trace with a looping 3 s sweep line.
-   *  acq:    eye and constellation build up over 2.5 s, hold for 3.5 s, then the display clears and repeats.
+   *  acq:    eye and constellation build up, hold, then the display clears and repeats (constellation 2.5 s + 3.5 s hold, eye 12 s + 4 s hold, as a sampling scope needs many waveforms).
    *  cursor: the polarimeter's state runs along its trajectory in a loop.
    * Optical patch cords carry small light pulses in the direction of the light.
    */
   function tick(t) {
     for (const e of liveScreens.values()) {
       let ph;
-      if (e.mode === 'acq') ph = Math.min(1, (t % 6) / 2.5);
+      if (e.mode === 'acq') ph = Math.min(1, (t % (e.period ?? 6)) / (e.build ?? 2.5));
       else if (e.mode === 'cursor') ph = (t % e.period) / e.period;
       else ph = (t % 3) / 3;
       e.draw(e.canvas.getContext('2d'), e.canvas.width, e.canvas.height, ph);

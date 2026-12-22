@@ -5,8 +5,8 @@ type: software
 authors:
   - family-names: Akhtari
     given-names: Simon
-version: 0.2.0
-date-released: 2026-12-03
+version: 0.3.0
+date-released: 2026-12-22
 license: "MIT OR Apache-2.0"
 repository-code: "https://github.com/lightstone-photonics/lightstone"
 url: "https://lightstone-photonics.github.io/lightstone/"

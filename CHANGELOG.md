@@ -6,6 +6,8 @@ The version covers the Rust crates, the Python package [`lightstone`](https://py
 
 ## [Unreleased]
 
+## [0.3.0] – 2026-12-22
+
 ### Fixed
 
 - Editor: the TIA symbol's feedback resistor now starts at the input line (it ended inside the amplifier).
@@ -82,6 +84,7 @@ First public release.
 - Editor: runs, parameter sweeps, undo/redo, frames, examples (reference link, SWDM4), export as JSON, CSV, PNG and SVG.
 - Wheels for Linux, macOS and Windows on PyPI. License MIT OR Apache-2.0.
 
-[Unreleased]: https://github.com/lightstone-photonics/lightstone/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/lightstone-photonics/lightstone/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/lightstone-photonics/lightstone/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/lightstone-photonics/lightstone/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/lightstone-photonics/lightstone/releases/tag/v0.1.0

@@ -3592,7 +3592,11 @@ mod bias_and_isolator {
         let d = run("optical_isolator", json!({}));
         assert!((10.0 * (d / 1e-3).log10() - 9.5).abs() < 1e-9);
         let mut g = GraphConfig::default();
-        g.node("x", "optical_isolator", json!({ "insertion_loss_db": -1.0 }));
+        g.node(
+            "x",
+            "optical_isolator",
+            json!({ "insertion_loss_db": -1.0 }),
+        );
         assert!(!GraphEngine::new(g).validate().is_empty());
     }
 
@@ -3604,7 +3608,11 @@ mod bias_and_isolator {
         g.settings.sps = 8;
         g.node("src", "qam_source", json!({ "format": "qpsk" }))
             .node("dac", "iq_dac", json!({ "v_pp": 0.0, "bandwidth": 1e14 }))
-            .node("las", "laser", json!({ "power_dbm": 10.0, "linewidth": 0.0 }))
+            .node(
+                "las",
+                "laser",
+                json!({ "power_dbm": 10.0, "linewidth": 0.0 }),
+            )
             .node("mod", "iq_modulator", modulator)
             .node("pm", "power_meter", json!({}))
             .wire("src.out", "dac.in")
@@ -3634,7 +3642,13 @@ mod bias_and_isolator {
         use std::f64::consts::PI;
         let p_in = 10e-3;
         let il = 10f64.powf(-0.5);
-        for (ei, eq, ec) in [(0.0, 0.0, 0.0), (0.1, 0.0, 0.0), (0.1, -0.05, 0.0), (0.1, -0.05, 0.08), (0.0, 0.0, 0.3)] {
+        for (ei, eq, ec) in [
+            (0.0, 0.0, 0.0),
+            (0.1, 0.0, 0.0),
+            (0.1, -0.05, 0.0),
+            (0.1, -0.05, 0.08),
+            (0.0, 0.0, 0.3),
+        ] {
             let g = leak_graph(
                 json!({ "bias_error_i": ei, "bias_error_q": eq, "bias_error_quad": ec }),
                 None,
@@ -3662,7 +3676,9 @@ mod bias_and_isolator {
         // Unlocked: the drift (V) reaches the modulator.
         let wired = power(leak_graph(
             json!({ "v_pi": vpi, "bias_ports": true }),
-            Some(json!({ "locked": false, "drift_i_v": 0.6, "drift_q_v": -0.45, "drift_quad_v": 0.9 })),
+            Some(
+                json!({ "locked": false, "drift_i_v": 0.6, "drift_q_v": -0.45, "drift_quad_v": 0.9 }),
+            ),
         ));
         let stat = power(leak_graph(
             json!({ "v_pi": vpi, "bias_error_i": 0.6 / vpi, "bias_error_q": -0.45 / vpi, "bias_error_quad": 0.9 / vpi }),
@@ -3680,10 +3696,15 @@ mod bias_and_isolator {
             json!({ "v_pi": vpi, "bias_error_i": 0.01 / vpi, "bias_error_q": -0.01 / vpi, "bias_error_quad": 0.01 / vpi }),
             None,
         ));
-        assert!((locked / stat_locked - 1.0).abs() < 1e-9, "{locked:e} vs {stat_locked:e}");
+        assert!(
+            (locked / stat_locked - 1.0).abs() < 1e-9,
+            "{locked:e} vs {stat_locked:e}"
+        );
         // The ports exist only with `bias_ports`: a controller wired to a plain modulator is refused.
         let mut g = leak_graph(json!({}), Some(json!({})));
-        assert!(!GraphEngine::new(std::mem::take(&mut g)).validate().is_empty());
+        assert!(!GraphEngine::new(std::mem::take(&mut g))
+            .validate()
+            .is_empty());
     }
 
     /// Laser → DAC → modulator → front end → DSP, noise-free, 16-QAM.
@@ -3712,7 +3733,11 @@ mod bias_and_isolator {
                 .wire("tx.out", "fib.in");
         } else {
             g.node("dac", "iq_dac", json!({ "bandwidth": 1e14 }))
-                .node("las", "laser", json!({ "linewidth": 0.0, "power_dbm": 16.0 }))
+                .node(
+                    "las",
+                    "laser",
+                    json!({ "linewidth": 0.0, "power_dbm": 16.0 }),
+                )
                 .node("mod", "iq_modulator", modulator)
                 .wire("src.out", "dac.in")
                 .wire("las.out", "mod.in")
@@ -3743,7 +3768,10 @@ mod bias_and_isolator {
         );
         assert_eq!(clean, zero);
         let quad = f(&chain(json!({ "bias_error_quad": 0.1 }), false), "snr_db");
-        let iq = f(&chain(json!({ "bias_error_i": 0.1, "bias_error_q": -0.1 }), false), "snr_db");
+        let iq = f(
+            &chain(json!({ "bias_error_i": 0.1, "bias_error_q": -0.1 }), false),
+            "snr_db",
+        );
         assert!(quad < clean - 3.0, "quadrature error: {quad} vs {clean}");
         assert!(iq < clean - 3.0, "I/Q bias error: {iq} vs {clean}");
         // The combined transmitter takes the same parameters and is degraded as well.

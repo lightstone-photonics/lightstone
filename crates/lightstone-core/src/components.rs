@@ -1148,7 +1148,9 @@ impl Default for IsolatorParams {
 
 impl IsolatorParams {
     pub fn check(&self) -> Result<(), String> {
-        if !(self.insertion_loss_db >= 0.0) || !(self.isolation_db >= 0.0) {
+        // NaN fails too (it is not ≥ 0).
+        let ok = |v: f64| v >= 0.0;
+        if !ok(self.insertion_loss_db) || !ok(self.isolation_db) {
             return Err("Insertion loss and isolation must be ≥ 0 dB.".into());
         }
         Ok(())

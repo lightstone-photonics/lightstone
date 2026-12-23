@@ -732,7 +732,12 @@ impl Default for BiasControllerParams {
 
 impl BiasControllerParams {
     pub fn check(&self) -> Result<(), String> {
-        let v = [self.lock_residual_v, self.drift_i_v, self.drift_q_v, self.drift_quad_v];
+        let v = [
+            self.lock_residual_v,
+            self.drift_i_v,
+            self.drift_q_v,
+            self.drift_quad_v,
+        ];
         if v.iter().any(|x| !x.is_finite()) || self.lock_residual_v < 0.0 {
             return Err("Residual ≥ 0 V and finite drifts.".into());
         }
@@ -743,7 +748,11 @@ impl BiasControllerParams {
     pub fn errors(&self) -> [f64; 3] {
         if self.locked {
             // The residual of the dither lock: fixed small errors of alternating sign.
-            [self.lock_residual_v, -self.lock_residual_v, self.lock_residual_v]
+            [
+                self.lock_residual_v,
+                -self.lock_residual_v,
+                self.lock_residual_v,
+            ]
         } else {
             [self.drift_i_v, self.drift_q_v, self.drift_quad_v]
         }

@@ -27,6 +27,14 @@ const errors = [];
 page.on('pageerror', (e) => errors.push(String(e)));
 page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
 page.on('dialog', (d) => (d.type() === 'prompt' ? d.accept(d.defaultValue()) : d.accept())); // splitter confirmation, save-as name
+/** Open an example from the Examples menu: open the menu and the example's folder, click it. */
+const openExampleMenu = async (pg) => { if (!(await pg.locator('.dropdown.examples').count())) await pg.click('button.exbtn'); };
+async function pickExample(pg, label) {
+  await openExampleMenu(pg);
+  const item = pg.locator(`.dropdown.examples button[role="menuitem"]:has-text("${label}")`).first();
+  if (!(await item.isVisible())) await pg.locator(`.dropdown.examples .folder:has(button[role="menuitem"]:has-text("${label}")) > button.fhead`).click();
+  await item.click();
+}
 const shot = (name) => page.screenshot({ path: `${process.env.SCREENSHOT ?? 'graph'}-${name}.png` });
 const check = (cond, msg) => { if (!cond) { errors.push('CHECK FAILED: ' + msg); console.log('FAIL', msg); } else console.log('ok  ', msg); };
 // `before` is the run counter before an action; resolves with the status after the next run.
@@ -75,9 +83,8 @@ check(seedOf(startSaved, 'drv', 'seed') === '5355905856850362371' && seedOf(star
   `start page keeps the exact noise seeds: drv ${seedOf(startSaved, 'drv', 'seed')}, pin ${seedOf(startSaved, 'pin', 'noise_seed')}`);
 await shot('start');
 // The rest of the test starts from the bare reference link.
-await page.click('button.menubtn');
 let before0 = await status();
-await page.click('.dropdown button:has-text("Reference link (bare)")');
+await pickExample(page, 'Reference link (bare)');
 console.log('reference:', await computed(before0));
 const refSaved = JSON.parse(await page.evaluate(() => localStorage.getItem('lightstone.graph-editor.v1')));
 check(refSaved.nodes.find((n) => n.id === 'vcsel').params.seed === '8383450706350178305', 'reference link from the engine keeps its exact seeds');
@@ -272,7 +279,16 @@ await page.click('button:text("Remove node")');
 
 // Example component written in Rust (rust_example, palette group "Custom"): with H = 1 and with
 // gain 0.5 the SER after it equals the SER at its input.
-check((await page.locator('nav.palette h3:text("Custom")').count()) === 1, 'palette has a "Custom" group');
+check((await page.locator('nav.palette .ghead:has-text("Custom")').count()) === 1, 'palette has a "Custom" group');
+// Palette groups collapse and expand (remembered in the browser).
+const camAdd = () => page.locator('button[aria-label="Add Camera (beam profiler)"]').count();
+const anaHead = page.locator('nav.palette .ghead:has-text("Analysis")');
+const camOpen = await camAdd();
+await anaHead.click();
+const camShut = await camAdd();
+await anaHead.click();
+check(camOpen === 1 && camShut === 0 && (await camAdd()) === 1 && (await anaHead.getAttribute('aria-expanded')) === 'true',
+  'palette group "Analysis" collapses and expands');
 await addAnalyzer('rxf', 'Example (Rust): gain & delay');
 check((await badgeOf('ex')) === 'g 1.00 · τ 0.0 ps', `Rust example node badge: ${await badgeOf('ex')}`);
 await addAnalyzer('ex', 'PAM-4 / NRZ analyzer');
@@ -579,12 +595,15 @@ check(/^Computed/.test(nrzSt) && /^SER < 2\.3e-19$/.test(nrzSer), `NRZ link runs
 
 // Examples menu: the SWDM4 WDM link (examples/graphs/links/swdm4-wdm-link.json) with an eye per channel.
 before = await status();
-await page.click('button.menubtn');
-check((await page.locator('.dropdown button:has-text("Reference link (bare)")').count()) === 1 && (await page.locator('.dropdown button:has-text("PAM-4 link, 100 m OM4")').count()) === 0
-  && (await page.locator('.dropdown .mhead').allTextContents()).join('|') === 'Examples|Validation'
-  && (await page.locator('.dropdown button:has-text("Broadcom VCSEL, 75 m OM4 (validation V20)")').count()) === 1,
-  'menu: Examples (with the bare reference link) and Validation (Broadcom, Marvell)');
-await page.click('.dropdown button:has-text("SWDM4 WDM link")');
+await page.click('button.exbtn');
+const folders = (await page.locator('.dropdown.examples .fhead').allTextContents()).map((t) => t.replace(/[▸▾]/g, '').replace(/\d+$/, '').trim());
+check(folders.length >= 6 && folders.includes('WDM') && folders.includes('SDM (few-mode)') && folders.includes('Validation against measurements')
+  && (await page.locator('.dropdown.examples button[role="menuitem"]:visible').count()) < (await page.locator('.dropdown.examples button[role="menuitem"]').count())
+  && (await page.locator('.dropdown button:has-text("Reference link (bare)")').count()) === 1 && (await page.locator('.dropdown button:has-text("PAM-4 link, 100 m OM4")').count()) === 0
+  && (await page.locator('.dropdown button:has-text("Broadcom VCSEL, 75 m OM4 (validation V20)")').count()) === 1
+  && (await page.locator('.toolbar .dropdown:not(.examples) button:has-text("SWDM4")').count()) === 0,
+  `Examples menu next to Menu, in folders (one open at a time): ${folders.join(' | ')}`);
+await pickExample(page, 'SWDM4 WDM link');
 const wdmSt = await computed(before);
 const wdmFile = JSON.parse(await readFile(new URL('../../examples/graphs/links/swdm4-wdm-link.json', import.meta.url), 'utf8'));
 const nWdm = wdmFile.nodes.length;
@@ -630,8 +649,7 @@ await shot('swdm4');
 
 // SSPRQ: the pattern selector switches the source and the grid (65 535 symbols per period).
 before = await status();
-await page.click('button.menubtn');
-await page.click('.dropdown button:has-text("100G SR lane (802.3db)")');
+await pickExample(page, '100G SR lane (802.3db)');
 await computed(before);
 await clickNode('src');
 before = await status();
@@ -648,9 +666,9 @@ check((await badgeOf('src')) === 'PAM-4 (PRBS15Q)' && /^SER \d/.test(await reado
 
 // Link-type examples: 100G SR lane with TDECQ (9-tap reference equalizer) and its source card.
 before = await status();
-await page.click('button.menubtn');
+await openExampleMenu(page);
 check((await page.locator('.dropdown button:has-text("200G per lane, 106 GBd (preview, not validated)")').count()) === 1, 'menu lists the link-type examples, the 200G one marked not validated');
-await page.click('.dropdown button:has-text("100G SR lane (802.3db)")');
+await pickExample(page, '100G SR lane (802.3db)');
 await computed(before);
 await page.waitForFunction(() => document.querySelectorAll('.svelte-flow__node-component').length === 13, null, { timeout: 30000 });
 check(/^TDECQ \d/.test(await readout('tq')) && (await page.textContent('.inspector')).includes('V14b'),
@@ -1219,7 +1237,8 @@ await p4.locator('.svelte-flow__node[data-id="eye"] button.open').click();
 await p4.waitForSelector('.scope.full canvas', { timeout: 10000 });
 await p4.selectOption('.scope.full select.persist', '200');
 await p4.locator('.scope.full button.runstop').click();
-await p4.waitForTimeout(1500);
+// Wait until the persistence is full (slower on a loaded machine), then check it slides on.
+await p4.waitForFunction(() => /^last 200 UI/.test(document.querySelector('.scope.full .acq')?.textContent.trim() ?? ''), null, { timeout: 30000 });
 const s1 = (await p4.locator('.scope.full .acq').textContent()).trim();
 await p4.waitForTimeout(800);
 const s2 = (await p4.locator('.scope.full .acq').textContent()).trim();

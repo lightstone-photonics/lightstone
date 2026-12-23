@@ -6,8 +6,11 @@ The version covers the Rust crates, the Python package [`lightstone`](https://py
 
 ## [Unreleased]
 
+## [0.4.0] – 2026-12-23
+
 ### Added
 
+- **Editor:** an **▤ Examples** menu next to ☰ Menu, with the examples in folders by topic (PAM-4 / NRZ multimode, single-mode, WDM, polarization, SDM, amplifiers, coherent, bench and alignment, validation); collapsible groups in the component palette (remembered in the browser); slightly larger toolbar buttons.
 - **Optical isolator** (`optical_isolator`): passes light forward with its insertion loss (default 0.5 dB) and carries its isolation (default 30 dB). The simulation has no reflections, so the isolation is documentation; it is checked against an attenuator (R3, V29). The 3D bench warns when a laser, EML or pump laser has no isolator (or amplifier) directly at its output: reflections can make a laser unstable or destroy it.
 - **IQ-modulator bias errors and the bias controller (V29):** the `iq_modulator` and the combined `coherent_transmitter` take static bias errors (`bias_error_i`, `bias_error_q`, `bias_error_quad`, in V<sub>π</sub>): the bias points of the two child modulators and the quadrature phase. Zero errors reproduce the unbiased results exactly. A new `bias_controller` node gives the errors a controller leaves (locked: a small residual; open loop: the drift) as voltages; wire them to the modulator's `bias_i`, `bias_q`, `bias_quad` ports (`bias_ports: true`). The carrier leakage at zero drive equals its closed form. Example `coherent-bias-32gbd` (locked against open loop).
 - **3D bench:** models for the isolator (with the direction of light printed on it) and the bias controller (its display shows the lock state and the errors from the graph), bias cables in violet on the front and back faces of the parts, an optional *Realistic rendering* mode (ambient occlusion, bloom, vignette; off by default), a lab around the table, steel table top, and analyzer screens that follow the graph-mode scope views (OSA, ESA, eye, constellation).
@@ -96,7 +99,8 @@ First public release.
 - Editor: runs, parameter sweeps, undo/redo, frames, examples (reference link, SWDM4), export as JSON, CSV, PNG and SVG.
 - Wheels for Linux, macOS and Windows on PyPI. License MIT OR Apache-2.0.
 
-[Unreleased]: https://github.com/lightstone-photonics/lightstone/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/lightstone-photonics/lightstone/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/lightstone-photonics/lightstone/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/lightstone-photonics/lightstone/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/lightstone-photonics/lightstone/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/lightstone-photonics/lightstone/releases/tag/v0.1.0

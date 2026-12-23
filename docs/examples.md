@@ -1,6 +1,6 @@
 # Example graphs
 
-The graphs in [`examples/graphs/`](../examples/graphs/) are in the editor's menu (☰ Menu → Examples / Validation) and load in Python with `lightstone.Graph.from_json(open(path).read())`. Each records in `layout.example` which values come from a standard or a publication, which are Lightstone defaults or assumptions, and what is validated; the editor shows this in the graph panel (nothing selected). Each also has text boxes on the canvas (`layout.notes`) that explain it, with the numbers of its own run. A link `https://lightstone-photonics.github.io/lightstone/?example=<name>` opens one directly.
+The graphs in [`examples/graphs/`](../examples/graphs/) are in the editor's **▤ Examples** menu, in folders by topic (PAM-4 / NRZ multimode, single-mode IM/DD, WDM, polarization, SDM, amplifiers, coherent, bench and alignment, validation) and load in Python with `lightstone.Graph.from_json(open(path).read())`. Each records in `layout.example` which values come from a standard or a publication, which are Lightstone defaults or assumptions, and what is validated; the editor shows this in the graph panel (nothing selected). Each also has text boxes on the canvas (`layout.notes`) that explain it, with the numbers of its own run. A link `https://lightstone-photonics.github.io/lightstone/?example=<name>` opens one directly.
 
 ## Link examples (`examples/graphs/links/`)
 

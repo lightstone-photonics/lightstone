@@ -776,17 +776,31 @@ pub struct ModeBin {
     pub coupled: bool,
 }
 
+/// The focused beam of a fiber launch system at the facet of the next fiber: the waist w₀
+/// (from the lens) at `defocus` before the facet, the stage's y offset and the y tilt (x offset
+/// and tilt are `offset`, `tilt` of the free-space propagation).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LaunchBeam {
+    pub waist: f64,
+    pub defocus: f64,
+    pub offset_y: f64,
+    pub tilt_y: f64,
+}
+
 /// Where a contribution currently is.
 #[derive(Clone, Debug)]
 pub enum Propagation {
     /// Before the first fiber: launch offset/tilt (last connector wins) and lumped power factor.
     /// `launch_groups`: a mode-group multiplexer's launch, power fractions per principal mode
     /// group (it replaces the beam overlap at the first fiber).
+    /// `beam`: a fiber launch system's focused beam (`fiber-launch.md`); it replaces the
+    /// source's near field at the first fiber.
     FreeSpace {
         offset: f64,
         tilt: f64,
         factor: f64,
         launch_groups: Option<Vec<(u32, f64)>>,
+        beam: Option<LaunchBeam>,
     },
     /// Guided in a fiber; `basis` is the current span's mode set.
     Guided {

@@ -7,10 +7,12 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { labEnvironment, lab, finish } from './realism.js';
-import { benchLayout, glow, SHELF_Y, CONTROLS } from './layout.js';
+import { benchLayout, glow, SHELF_Y, CONTROLS, controlsOf } from './layout.js';
 export { CONTROLS };
 import * as S from './screens.js';
 import * as X from './textures.js';
+import { drawCamera } from '../graph/cameraImage.js';
+import { LUT } from '../colormap.js';
 
 // ---- materials -------------------------------------------------------------------------------
 const std = (color, metalness = 0.2, roughness = 0.6, extra = {}) => new THREE.MeshPhysicalMaterial({ color, metalness, roughness, ...extra });
@@ -189,7 +191,6 @@ function jack(M, H, domain, p, dir, edgeLaunch = false) {
 
 // ---- building blocks ----------------------------------------------------------------------------
 const nm = (v) => `${(v * 1e9).toFixed(2)} nm`;
-const dbmOf = (w) => (w > 0 ? `${(10 * Math.log10(w / 1e-3)).toFixed(1)} dBm` : '—');
 
 /**
  * A bench-top instrument facing +z: rounded body, recessed screen with softkeys, keypad and a
@@ -344,6 +345,162 @@ function post(M, H, x, top, z = 0) {
   return g;
 }
 
+/**
+ * Handheld optical power meter standing on its kickstand: a rubber bumper, a large backlit LCD
+ * with the reading in big digits, softkeys and a navigation pad; the fiber adapter (the input
+ * jack) at the bottom of the front, the sensor port on top. Origin: bottom centre, front at +d/2.
+ */
+function powerMeter(M, H, w, h, d, watts) {
+  const g = new THREE.Group();
+  const bd = 0.04, zc = d / 2 - bd / 2, f = d / 2;
+  // Boxes by their centre (rbox and box take the bottom).
+  const rc = (bw, bh, bdd, mat, r, x, yc, z) => rbox(bw, bh, bdd, mat, r, x, yc - bh / 2, z);
+  const bc = (bw, bh, bdd, mat, x, yc, z) => box(bw, bh, bdd, mat, x, yc - bh / 2, z);
+  g.add(rc(w, h, bd, M.body, 0.012, 0, h / 2, zc));
+  // Rubber bumper: bands at top and bottom, grips on the sides.
+  for (const y of [0.014, h - 0.014]) g.add(rc(w + 0.01, 0.028, bd + 0.008, M.rubber, 0.01, 0, y, zc));
+  for (const s of [-1, 1]) g.add(rc(0.008, h * 0.62, bd * 0.85, M.rubber, 0.003, s * (w / 2 + 0.002), h / 2, zc));
+  // Front panel.
+  g.add(rc(w * 0.92, h * 0.8, 0.003, M.dark, 0.001, 0, h / 2, f - 0.0005));
+  // Display: 4:3, near the top, in a bezel.
+  const sw = w * 0.8, sh = sw * 0.75, sy = h - 0.032 - sh / 2;
+  g.add(rc(sw + 0.01, sh + 0.01, 0.003, M.bezel, 0.001, 0, sy, f + 0.0008));
+  const c = canvasFor(480, 360, (x, cw, ch) => S.drawPowerMeter(x, cw, ch, watts));
+  g.add(screen(c, sw, sh, 0, sy, f + 0.0026));
+  // Name, softkeys, navigation pad and power key.
+  const ly = sy - sh / 2 - 0.011;
+  g.add(decal(X.printed([{ text: 'OPTICAL POWER METER', bold: true }], { w: 512, h: 64, fg: '#e8ebf0', align: 'center' }), sw * 0.8, sw * 0.1, 0, ly, f + 0.0012));
+  for (let i = 0; i < 4; i++) {
+    const k = shade(new THREE.Mesh(H.G.softkey, M.keydark));
+    k.position.set(-sw / 2 + (sw * (i + 0.5)) / 4, ly - 0.012, f + 0.002);
+    g.add(k);
+  }
+  const ny = ly - 0.04;
+  g.add(cyl(0.014, 0.003, M.keydark, w * 0.18, ny, f + 0.001, 'z', 32));
+  g.add(cyl(0.006, 0.004, M.key, w * 0.18, ny, f + 0.002, 'z', 24));
+  for (const [dx, dy] of [[0, 1], [0, -1], [1, 0], [-1, 0]]) g.add(bc(0.004, 0.004, 0.003, M.key, w * 0.18 + dx * 0.0105, ny + dy * 0.0105, f + 0.0025));
+  g.add(rc(0.016, 0.01, 0.004, M.key, 0.002, -w * 0.22, ny + 0.008, f + 0.001));
+  g.add(cyl(0.0035, 0.003, M.red, -w * 0.22, ny - 0.01, f + 0.002, 'z', 16)); // power key
+  g.add(cyl(0.0018, 0.002, M.led, -w * 0.22 + 0.012, ny - 0.01, f + 0.002, 'z', 10));
+  // Sensor port (D-sub) on top.
+  g.add(rc(0.032, 0.007, 0.013, M.steel, 0.002, 0, h + 0.003, zc));
+  for (const s of [-1, 1]) g.add(cyl(0.0022, 0.006, M.steel, s * 0.021, h + 0.003, zc, 'y', 10));
+  // Kickstand from the back down to the shelf.
+  const top = [h * 0.7, zc - bd / 2], foot = [0.002, -d / 2 + 0.003];
+  const len = Math.hypot(top[0] - foot[0], top[1] - foot[1]);
+  const ks = bc(w * 0.55, len, 0.004, M.dark, 0, (top[0] + foot[0]) / 2, (top[1] + foot[1]) / 2);
+  ks.rotation.x = Math.atan2(top[1] - foot[1], top[0] - foot[0]);
+  g.add(ks);
+  return g;
+}
+
+/**
+ * A desktop monitor of w × d footprint and height h on a stand, showing `canvas` (3:2). The
+ * group's origin is the centre of the stand's base; the screen faces +z.
+ */
+function monitor(M, w, h, d, canvas) {
+  const g = new THREE.Group();
+  const sw = w * 0.94, sh = (sw * 2) / 3; // 3:2 panel
+  const cy = h - sh / 2 - 0.012; // panel centre height
+  // Base plate and neck.
+  g.add(rbox(w * 0.42, 0.008, d * 0.75, M.dark, 0.003, 0, 0, 0));
+  g.add(rbox(0.04, cy - 0.02, 0.016, M.dark, 0.004, 0, 0.006, -d * 0.12));
+  // Panel: housing, bezel and screen, slightly tilted back.
+  const panel = new THREE.Group();
+  panel.add(rbox(sw + 0.014, sh + 0.016, 0.018, M.dark, 0.004, 0, -(sh + 0.016) / 2, 0));
+  panel.add(rbox(sw + 0.006, sh + 0.008, 0.002, M.bezel, 0.002, 0, -(sh + 0.008) / 2, 0.009));
+  const scr = screen(canvas, sw, sh, 0, 0, 0.0102);
+  if (scr.material.map) scr.material.map.anisotropy = 4;
+  panel.add(scr);
+  panel.add(cyl(0.0018, 0.002, M.led, sw / 2 - 0.006, -sh / 2 - 0.0055, 0.0105, 'z', 10)); // power LED
+  panel.position.set(0, cy, -d * 0.12 + 0.012);
+  panel.rotation.x = -0.08;
+  g.add(panel);
+  g.userData.screen = scr;
+  return g;
+}
+
+/**
+ * A laptop of w × d footprint with its lid (height h) open, showing `canvas` (3:2). The group's
+ * origin is the centre of the base on the table.
+ */
+function laptop(M, w, h, d, canvas) {
+  const g = new THREE.Group();
+  const kb = texture(X.keyboard());
+  const deck = kb ? new THREE.MeshStandardMaterial({ map: kb, roughness: 0.55, metalness: 0.3 }) : M.dark;
+  const base = shade(new THREE.Mesh(new RoundedBoxGeometry(w, 0.014, d, 3, 0.004), [M.dark, M.dark, deck, M.dark, M.dark, M.dark]));
+  base.position.y = 0.007;
+  g.add(base);
+  const lid = new THREE.Group();
+  lid.add(rbox(w, h * 0.9, 0.007, M.dark, 0.003, 0, 0, 0));
+  const scr = screen(canvas, w * 0.9, h * 0.78, 0, h * 0.46, 0.0037);
+  if (scr.material.map) scr.material.map.anisotropy = 4;
+  lid.add(scr);
+  g.userData.screen = scr;
+  lid.position.set(0, 0.014, -d / 2 + 0.004);
+  lid.rotation.x = -0.28;
+  g.add(lid);
+  g.add(cyl(0.004, w * 0.7, M.black, 0, 0.014, -d / 2 + 0.004, 'x', 12)); // hinge
+  return g;
+}
+
+/**
+ * Beam-profiler software on the camera's monitor (480 × 320): the camera image (square, nearest-neighbour)
+ * on the left, the readouts on the right. `r` is the camera report (or nothing before a run).
+ */
+function drawProfiler(x, cw, ch, r, id = '') {
+  x.fillStyle = '#10141d';
+  x.fillRect(0, 0, cw, ch);
+  // Title bar: the camera's name, large enough to read on the bench.
+  x.fillStyle = '#1f2636';
+  x.fillRect(0, 0, cw, 38);
+  x.textBaseline = 'middle';
+  x.fillStyle = '#f6a03a';
+  x.font = 'bold 24px sans-serif';
+  x.fillText(id || 'camera', 8, 19);
+  const iw = x.measureText(id || 'camera').width;
+  x.fillStyle = '#c9d3e6';
+  x.font = '15px sans-serif';
+  x.fillText(`Beam profiler · ${r?.sensor === 'ingaas' ? 'InGaAs' : 'CMOS'} camera`, 20 + iw, 20);
+  const top = 44;
+  const s = ch - top - 6;
+  if (!r?.image) {
+    x.fillStyle = '#000';
+    x.fillRect(6, top, s, s);
+    x.fillStyle = '#8a93a8';
+    x.font = '13px sans-serif';
+    x.fillText('No image yet', 6 + s / 2 - 40, top + s / 2);
+    return;
+  }
+  const img = S.makeCanvas(r.pixels, r.pixels);
+  drawCamera(img, r, { mode: 'color', lut: LUT, scaleBar: true });
+  x.imageSmoothingEnabled = false;
+  x.drawImage(img, 6, top, s, s);
+  const um = (v) => (v * 1e6).toFixed(1);
+  const rows = [
+    ['Power', `${(10 * Math.log10(r.power / 1e-3)).toFixed(2)} dBm`],
+    ['D4σ x', `${um(r.d4sigma[0])} µm`],
+    ['D4σ y', `${um(r.d4sigma[1])} µm`],
+    ['Centroid', `${um(r.centroid[0])}, ${um(r.centroid[1])} µm`],
+    ['Speckle', r.speckle_contrast.toFixed(2)],
+    ['Exposure', r.exposure >= 1e-3 ? `${(r.exposure * 1e3).toFixed(2)} ms` : `${(r.exposure * 1e6).toFixed(1)} µs`],
+    ['λ', `${(r.wavelength * 1e9).toFixed(0)} nm`],
+  ];
+  const x0 = 14 + s;
+  x.font = '13px sans-serif';
+  rows.forEach(([k, v], i) => {
+    const y = top + 14 + i * 26;
+    x.fillStyle = '#8a93a8';
+    x.fillText(k, x0, y);
+    x.fillStyle = '#b9d7ff';
+    x.fillText(v, x0, y + 12);
+  });
+  if (r.saturated_pixels) {
+    x.fillStyle = '#ff6b6b';
+    x.fillText(`${r.saturated_pixels} px saturated`, x0, ch - 14);
+  }
+}
+
 /** A visible collimated beam between x0 and x1 at height y (brightness from the power). */
 function beam(x0, x1, y, k) {
   const m = new THREE.Mesh(new THREE.CylinderGeometry(0.0009, 0.0009, Math.abs(x1 - x0), 10),
@@ -391,10 +548,9 @@ function butterfly(M, H, y, len = 0.03) {
 const fracOf = (c, v) => ((v ?? c.def) - c.min) / (c.max - c.min);
 /** Mark `obj` as the control of part `p` (paddle index `i` for the controller). */
 function ctl(obj, p, i = null) {
-  const c = CONTROLS[p.kind];
-  if (!c) return obj;
-  const path = i === null ? c.path : c.path.replace('#', String(i));
-  obj.userData.control = { node: p.id, ...c, path, label: i === null ? c.label : c.label.replace('#', String(i + 1)) };
+  const list = controlsOf(p.kind, p.params, p.id);
+  const c = list[i ?? 0];
+  if (c) obj.userData.control = c;
   return obj;
 }
 
@@ -571,6 +727,102 @@ function partModel(p, ctx) {
       for (let i = 0; i < 3; i++) g.add(cyl(0.0022, 0.002, i === 2 && !locked ? M.ledAmber : M.led, w / 2 - 0.044 + i * 0.012, h * 0.24, d / 2 + 0.004, 'z', 12));
       return g;
     }
+    case 'camera': {
+      // A camera body with an objective on a post, looking at the fiber end (input on the left).
+      // Its display, a monitor with the beam-profiler software, stands on the shelf
+      // (`p.display` from the layout), connected by a USB cable; the software's title names
+      // the camera.
+      const g = new THREE.Group();
+      const cx = -w / 2 + 0.04, cy = 0.075;
+      g.add(post(M, H, cx, cy - 0.022, 0));
+      g.add(rbox(0.045, 0.04, 0.045, M.black, 0.004, cx + 0.01, cy - 0.02, 0));
+      g.add(cyl(0.012, 0.028, M.black, cx - 0.024, cy, 0, 'x', 28));
+      g.add(cyl(0.013, 0.004, M.brushed, cx - 0.036, cy, 0, 'x', 28));
+      g.add(cyl(0.006, 0.002, M.glass, cx - 0.039, cy, 0, 'x', 20));
+      g.add(cyl(0.0024, 0.003, M.led, cx + 0.02, cy + 0.012, 0.0226, 'z', 12));
+      const sens = r?.sensor === 'ingaas' ? 'InGaAs' : 'CMOS';
+      g.add(decal(X.printed([{ text: `${sens} CAMERA`, bold: true }, `${(q.magnification ?? 8).toFixed(0)}× objective`], { w: 384, h: 128, fg: '#e8ebf0' }), 0.04, 0.0133, cx + 0.01, cy, 0.0228));
+      const dp = p.display;
+      if (dp) {
+        const c = canvasFor(480, 320, (x, cw, ch) => drawProfiler(x, cw, ch, r, p.id));
+        const pc = monitor(M, dp.w, dp.h, dp.d, c);
+        // The speckle movie plays on the monitor (eq:camera-drift).
+        const frames = r?.image && r.movie?.length ? [r.image, ...r.movie] : null;
+        if (frames && c) {
+          let last = -1;
+          ctx.live?.(p.id, { canvas: c, mesh: pc.userData.screen, mode: 'cursor', period: frames.length / (r.movie_fps || 8),
+            draw: (x, cw, ch, ph) => {
+              const i = Math.min(frames.length - 1, Math.floor(ph * frames.length));
+              if (i === last) return;
+              last = i;
+              drawProfiler(x, cw, ch, { ...r, image: frames[i] }, p.id);
+            } });
+        }
+        pc.position.set(dp.x - p.x, dp.y - p.y, dp.z - p.z);
+        pc.userData.noBounds = true;
+        g.add(pc);
+        const usb = new THREE.CatmullRomCurve3(dp.cable.map(([a, b, c]) => new THREE.Vector3(a - p.x, b - p.y, c - p.z)), false, 'centripetal');
+        const cord = shade(new THREE.Mesh(new THREE.TubeGeometry(usb, 96, 0.0018, 8, false), M.black));
+        cord.userData.noBounds = true;
+        g.add(cord);
+      }
+      return g;
+    }
+    case 'fiber_launch': {
+      // A 3-axis flexure stage with micrometers, a lens on a post in front of it, the fiber
+      // chuck on the stage, and the converging beam between them. Positions exaggerated
+      // 1000× (µm shown as mm) so turning a micrometer visibly moves the chuck.
+      const g = new THREE.Group();
+      const sx = -w * 0.08;
+      g.add(rbox(w * 0.62, 0.008, d * 0.9, M.anod, 0.002, sx + 0.02, 0, 0)); // base
+      g.add(rbox(0.05, 0.045, 0.05, M.brushed, 0.003, sx + 0.025, 0.008, 0)); // flexure block
+      for (const sxx of [-1, 1]) for (const szz of [-1, 1]) g.add(H.screw(sx + 0.025 + sxx * 0.02, 0.053, szz * 0.02));
+      const top = 0.06;
+      // Micrometers: Z along the beam (behind), X across (front), Y up (top).
+      const mic = (len, axis, x, y, z, frac) => {
+        const m = new THREE.Group();
+        m.add(cyl(0.006, len * 0.6, M.alu, 0, 0, 0, axis, 20));
+        const th = cyl(0.0085, len * 0.4, M.brushed, axis === 'x' ? len * 0.5 : 0, axis === 'y' ? len * 0.5 : 0, axis === 'z' ? len * 0.5 : 0, axis, 24);
+        th.rotation[axis === 'x' ? 'x' : 'y'] = frac * 6 * Math.PI;
+        m.add(th);
+        m.position.set(x, y, z);
+        return m;
+      };
+      const fr = (path, v) => { const c = CONTROLS.fiber_launch.find((x) => x.path === path); return ((v ?? 0) - c.min) / (c.max - c.min); };
+      g.add(ctl(mic(0.03, 'x', sx + 0.065, 0.03, 0, fr('z', q.z)), p, 2)); // Z: along the beam (+x on the table)
+      g.add(ctl(mic(0.03, 'z', sx + 0.025, 0.03, 0.035, fr('x', q.x)), p, 0)); // X: across, towards the viewer
+      g.add(ctl(mic(0.025, 'y', sx + 0.025, 0.054, -0.012, fr('y', q.y)), p, 1)); // Y: up
+      // Fiber chuck on the stage, moved by the stage position (×1000).
+      const chuck = new THREE.Group();
+      chuck.add(rbox(0.026, 0.014, 0.026, M.anod, 0.002, 0, 0, 0));
+      chuck.add(cyl(0.0045, 0.022, M.alu, -0.012, 0.007, 0, 'x', 20));
+      chuck.add(cyl(0.0032, 0.004, M.apc, -0.024, 0.007, 0, 'x', 16));
+      chuck.position.set(sx + 0.025 + (q.z ?? 0) * 100, 0.053 + (q.y ?? 0) * 1000, (q.x ?? 0) * 1000);
+      g.add(chuck);
+      // Lens mount on a post, with the two tilt screws.
+      const lx = -w / 2 + 0.018;
+      g.add(post(M, H, lx, top - 0.012));
+      const mount = new THREE.Group();
+      mount.add(rbox(0.008, 0.032, 0.032, M.anod, 0.002, 0, -0.016, 0));
+      mount.add(cyl(0.0075, 0.009, M.black, 0.002, 0, 0, 'x', 24));
+      mount.add(cyl(0.0068, 0.0012, M.glass, 0.007, 0, 0, 'x', 24));
+      mount.position.set(lx, top + 0.0, 0);
+      mount.rotation.z = (q.tilt_x ?? 0) * 5;
+      mount.rotation.y = (q.tilt_y ?? 0) * 5;
+      g.add(mount);
+      g.add(ctl(cyl(0.002, 0.012, M.darksteel, lx - 0.008, top + 0.012, 0.012, 'x', 10), p, 3));
+      g.add(ctl(cyl(0.002, 0.012, M.darksteel, lx - 0.008, top - 0.012, -0.012, 'x', 10), p, 4));
+      // The beam: a cone from the lens aperture to the focus at the fiber.
+      const k = glow(ctx.inPower);
+      const L = (sx + 0.025 - 0.024) - (lx + 0.007);
+      const cone = new THREE.Mesh(new THREE.CylinderGeometry(0.0006, 0.005, Math.max(0.01, L), 20, 1, true),
+        new THREE.MeshBasicMaterial({ color: 0xf08a5d, transparent: true, opacity: 0.12 + 0.5 * k, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+      cone.rotation.z = Math.PI / 2;
+      cone.position.set(lx + 0.007 + L / 2, top + 0.0, 0);
+      g.add(cone);
+      g.add(decal(X.printed([{ text: 'FIBER LAUNCH', bold: true }, `f ${((q.focal_length ?? 11e-3) * 1e3).toFixed(1)} mm · 3-axis stage`], { w: 512, h: 128, fg: '#e8ebf0' }), 0.05, 0.0125, sx + 0.02, 0.0085, d * 0.36, [-Math.PI / 2, 0, 0]));
+      return g;
+    }
     case 'connector': {
       const g = new THREE.Group();
       g.add(box(0.014, 0.014, 0.003, M.alu, 0, 0.002, 0));
@@ -744,8 +996,7 @@ function partModel(p, ctx) {
       return instrument(M, H, w, h, d, (x, cw, ch) => (r ? S.drawPoincare(x, cw, ch, r) : S.drawReadout(x, cw, ch, 'Polarimeter', null, ['no result'])),
         { onScreen: (c, m) => r?.trajectory?.s1?.length > 1 && c && ctx.live?.(p.id, { canvas: c, mesh: m, mode: 'cursor', period: Math.max(4, Math.min(20, r.trajectory.s1.length / (r.trajectory.sps ?? 8) / 6)), draw: (x, cw, ch, ph) => S.drawPoincare(x, cw, ch, r, ph * (r.trajectory.s1.length - 1)) }), screenFrac: 0.64, name: 'POLARIMETER', sub: 'Stokes · DOP', keypad: 3 });
     case 'power_meter':
-      return instrument(M, H, w, h, d, (x, cw, ch) => S.drawReadout(x, cw, ch, 'Power meter', null, [r ? dbmOf(r.average_power) : '—']),
-        { screenFrac: 0.55, name: 'OPTICAL POWER METER', keypad: 2 });
+      return powerMeter(M, H, w, h, d, r?.average_power ?? null);
     case 'iq_dac':
       return instrument(M, H, w, h, d, (x, cw, ch) => S.drawReadout(x, cw, ch, 'Arbitrary waveform generator', null,
         ['2 channels: I, Q', `${(q.v_pp ?? 1.8).toFixed(2)} Vpp · ${((q.bandwidth ?? 25e9) / 1e9).toFixed(0)} GHz`, q.pulse === 'nrz' ? 'NRZ' : `RRC β = ${(q.rolloff ?? 0.1).toFixed(2)}`]),
@@ -754,21 +1005,7 @@ function partModel(p, ctx) {
       return instrument(M, H, w, h, d, (x, cw, ch) => S.drawData(x, cw, ch, p.kind, q), { screenFrac: 0.55, name: 'PATTERN GENERATOR', sub: (q.levels ?? 4) === 2 ? 'NRZ' : 'PAM-4', keypad: 3 });
     case 'qam_source': {
       // A laptop: the symbols are files on a computer.
-      const g = new THREE.Group();
-      const kb = texture(X.keyboard());
-      const deck = kb ? new THREE.MeshStandardMaterial({ map: kb, roughness: 0.55, metalness: 0.3 }) : M.dark;
-      const base = shade(new THREE.Mesh(new RoundedBoxGeometry(w, 0.014, d, 3, 0.004), [M.dark, M.dark, deck, M.dark, M.dark, M.dark]));
-      base.position.y = 0.007;
-      g.add(base);
-      const lid = new THREE.Group();
-      lid.add(rbox(w, h * 0.9, 0.007, M.dark, 0.003, 0, 0, 0));
-      const c = canvasFor(480, 320, (x, cw, ch) => S.drawData(x, cw, ch, p.kind, q));
-      lid.add(screen(c, w * 0.9, h * 0.78, 0, h * 0.46, 0.0037));
-      lid.position.set(0, 0.014, -d / 2 + 0.004);
-      lid.rotation.x = -0.28;
-      g.add(lid);
-      g.add(cyl(0.004, w * 0.7, M.black, 0, 0.014, -d / 2 + 0.004, 'x', 12)); // hinge
-      return g;
+      return laptop(M, w, h, d, canvasFor(480, 320, (x, cw, ch) => S.drawData(x, cw, ch, p.kind, q)));
     }
     default: {
       const g = new THREE.Group();
@@ -1037,7 +1274,7 @@ export function createBench(graph, opts = {}) {
       seen.add(p.id);
       const report = o.reports?.[p.id];
       const open = Object.keys(p.pos ?? {}).filter((key) => !wired.has(`${p.id}.${key.split(':')[1]}`));
-      const key = JSON.stringify([p.kind, p.params, p.x, p.y, p.z, p.pos, open, signature(report), (o.eyes?.[p.id]?.length ?? 0),
+      const key = JSON.stringify([p.kind, p.params, p.x, p.y, p.z, p.pos, p.display, open, signature(report), (o.eyes?.[p.id]?.length ?? 0),
         Math.round(100 * glow(inPower[p.id])), o.showLabels !== false, o.labelOf ? o.labelOf(p.kind) : '', settings?.baud, o.ports?.[p.id]]);
       let e = parts.get(p.id);
       if (!e || e.key !== key) {
@@ -1167,7 +1404,13 @@ export function createBench(graph, opts = {}) {
     const g = groups[id];
     if (!g) return;
     const b = new THREE.Box3();
-    for (const ch of g.children) if (!ch.isSprite && ch.material !== shadowMat) b.expandByObject(ch);
+    // Around the part itself: not a remote display (a camera's monitor on the shelf) or its cable.
+    const visit = (o) => {
+      if (o.userData.noBounds || o.isSprite || o.material === shadowMat) return;
+      if (o.isMesh) b.expandByObject(o);
+      else for (const c of o.children) visit(c);
+    };
+    for (const ch of g.children) visit(ch);
     b.expandByScalar(0.008);
     marker = new THREE.Box3Helper(b, new THREE.Color('#f6a03a'));
     marker.material.depthTest = false;

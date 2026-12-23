@@ -1,0 +1,232 @@
+{
+  "settings": {
+    "baud": 10000000000.0,
+    "sps": 8,
+    "pattern_periods": 1,
+    "pattern_length": 8191,
+    "resolution": "mode_group",
+    "level": "power",
+    "seed": 0,
+    "backward_waves": false
+  },
+  "nodes": [
+    {
+      "id": "las",
+      "kind": "laser",
+      "params": {
+        "power_dbm": 10.0,
+        "linewidth": 100000.0
+      }
+    },
+    {
+      "id": "fl",
+      "kind": "fiber_launch",
+      "params": {
+        "x": 1.5e-06,
+        "y": 0.0,
+        "z": 4e-05
+      }
+    },
+    {
+      "id": "fib",
+      "kind": "smf",
+      "params": {
+        "length": 2.0
+      }
+    },
+    {
+      "id": "pm",
+      "kind": "power_meter",
+      "params": {}
+    },
+    {
+      "id": "cam",
+      "kind": "camera",
+      "params": {
+        "sensor": "ingaas",
+        "magnification": 20.0,
+        "nd_db": 60.0
+      }
+    },
+    {
+      "id": "las_mm",
+      "kind": "laser",
+      "params": {
+        "power_dbm": 10.0,
+        "linewidth": 100000.0,
+        "seed": 8
+      }
+    },
+    {
+      "id": "fl_mm",
+      "kind": "fiber_launch",
+      "params": {
+        "x": 1e-05
+      }
+    },
+    {
+      "id": "fib_mm",
+      "kind": "mmf",
+      "params": {
+        "type": "om4",
+        "length": 2.0
+      }
+    },
+    {
+      "id": "pm_mm",
+      "kind": "power_meter",
+      "params": {}
+    },
+    {
+      "id": "cam_mm",
+      "kind": "camera",
+      "params": {
+        "sensor": "ingaas",
+        "magnification": 8.0,
+        "nd_db": 60.0,
+        "frames": 16,
+        "strain": 0.0002
+      }
+    }
+  ],
+  "wires": [
+    {
+      "from": "las.out",
+      "to": "fl.in"
+    },
+    {
+      "from": "fl.out",
+      "to": "fib.in"
+    },
+    {
+      "from": "fib.out",
+      "to": "pm.in"
+    },
+    {
+      "from": "fib.out",
+      "to": "cam.in"
+    },
+    {
+      "from": "las_mm.out",
+      "to": "fl_mm.in"
+    },
+    {
+      "from": "fl_mm.out",
+      "to": "fib_mm.in"
+    },
+    {
+      "from": "fib_mm.out",
+      "to": "pm_mm.in"
+    },
+    {
+      "from": "fib_mm.out",
+      "to": "cam_mm.in"
+    }
+  ],
+  "layout": {
+    "positions": {
+      "las": [
+        0,
+        0
+      ],
+      "fl": [
+        300,
+        0
+      ],
+      "fib": [
+        600,
+        0
+      ],
+      "pm": [
+        900,
+        -60
+      ],
+      "cam": [
+        900,
+        60
+      ],
+      "las_mm": [
+        0,
+        330
+      ],
+      "fl_mm": [
+        300,
+        330
+      ],
+      "fib_mm": [
+        600,
+        330
+      ],
+      "pm_mm": [
+        900,
+        270
+      ],
+      "cam_mm": [
+        900,
+        390
+      ]
+    },
+    "sizes": {
+      "cam": [
+        250,
+        230
+      ],
+      "cam_mm": [
+        250,
+        230
+      ]
+    },
+    "notes": [
+      {
+        "id": "note1",
+        "x": 0,
+        "y": -460,
+        "w": 1300,
+        "h": 380,
+        "text": "# Fiber launch with cameras: free-space laser into single-mode and multimode fiber\n\n**Top: single-mode.** A laser beam (10 dBm at 1550 nm, collimated, 2 mm) is focused by an **11 mm lens** onto a **G.652 fiber** in a **3-axis stage** (X, Y across the beam, Z along it), like a Thorlabs NanoMax fiber launch. The spot is **10.9 µm**, close to the fiber's mode field: perfectly aligned, **99 %** of the beam couples. The stage starts **misaligned** (X = 1.5 µm, Z = 40 µm): the power meter reads **8.93 dBm**, aligned **9.75 dBm** (-0.20 dB lens loss). **Align it:** select `fl`, turn X and Z to 0, and follow the **alignment map**. The InGaAs camera `cam` shows the single-mode spot, D4σ 11.1 µm.\n\n**Bottom: multimode.** The same launch into **2 m of OM4** with the stage **10 µm off-centre**: the light fills the 50 µm core with higher-order modes, and the narrow laser makes them interfere: the camera `cam_mm` shows **speckle** (contrast 0.55), D4σ 25.9 µm. Centred, only the low-order modes light up (D4σ 21.7 µm). The camera plays a **speckle movie**: the fiber is stretched by 200 µε and back (like touching it), which shifts the modes' phases and moves the pattern (correlation 0.59 between the first and the middle frame). [Fiber launch](https://github.com/lightstone-photonics/lightstone/blob/main/docs/model/fiber-launch.md) · [Camera](https://github.com/lightstone-photonics/lightstone/blob/main/docs/model/camera.md)"
+      },
+      {
+        "id": "note2",
+        "x": 0,
+        "y": 690,
+        "w": 1300,
+        "h": 250,
+        "text": "### Try this\n\n- **Tolerances:** single-mode fiber is unforgiving: 2 µm of lateral offset cost 0.6 dB, 100 µm of focus error 2.4 dB (Rayleigh range 60 µm). Multimode fiber guides an offset spot too (9.80 dBm here), but excites more modes.\n- **Wrong lens:** a 6 mm lens makes a spot about half the mode size: 1.3 dB less, even aligned.\n- **Speckle:** move `fl_mm`'s stage X and watch the pattern change; set the movie's strain to 0 and the pattern stands still, or sweep the laser instead (a few hundred GHz moves it over 2 m, much less over 1 km); give `las_mm` a broad spectrum (linewidth 400 GHz) and use 1 km of fiber: the speckle averages out, as with a VCSEL. A polarizer on the camera (`cam_mm`) raises the contrast toward 1; a new *fiber realization* draws other mode phases.\n- **3D bench:** turn the stages' micrometers and watch the camera monitors."
+      }
+    ],
+    "frames": [
+      {
+        "id": "frame1",
+        "label": "Single-mode launch",
+        "x": -20,
+        "y": -100,
+        "w": 1210,
+        "h": 300
+      },
+      {
+        "id": "frame2",
+        "label": "Multimode launch",
+        "x": -20,
+        "y": 230,
+        "w": 1210,
+        "h": 400
+      }
+    ],
+    "example": {
+      "label": "Fiber launch with cameras: laser into single-mode and multimode fiber",
+      "note": "Lens + 3-axis stage into G.652 (starts misaligned) and into OM4; cameras show the spot and the speckle",
+      "describes": "A collimated 1550 nm laser beam focused by an 11 mm lens into single-mode fiber on a 3-axis stage, and a second one into OM4 multimode fiber with an offset launch; power meters and InGaAs cameras at the fiber ends.",
+      "from_standard": [
+        "G.652 single-mode fiber",
+        "OM4 multimode fiber (minimum spec)"
+      ],
+      "lightstone_defaults": [
+        "lens f = 11 mm, input beam 2 mm, 0.2 dB lens loss, 5 mm clear aperture",
+        "lasers 10 dBm at 1550 nm, 100 kHz",
+        "cameras: 128 px, 5 µm pitch, 20× / 8×, 60 dB ND filter (10 mW would saturate), auto exposure",
+        "speckle movie: 16 frames, 200 µε fiber strain"
+      ],
+      "validated": "The launch coupling is validated against the closed forms for Gaussian beams (V29); the camera's spot size, power and speckle statistics (V30). The speckle pattern is one random realization of the fiber."
+    }
+  }
+}

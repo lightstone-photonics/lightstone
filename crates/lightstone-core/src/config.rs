@@ -153,6 +153,13 @@ pub struct LaunchConfig {
     pub offset: f64,
     /// Tilt angle of the beam in the x–z plane, measured in air \[rad\].
     pub tilt: f64,
+    /// Offset of the beam along y \[m\] (fiber launch stage).
+    pub offset_y: f64,
+    /// Tilt angle in the y–z plane, in air \[rad\].
+    pub tilt_y: f64,
+    /// Distance from the beam's waist to the facet along the beam \[m\]: the facet sits
+    /// `defocus` behind the focus (0 = waist at the facet, `beam_radius` is the waist).
+    pub defocus: f64,
 }
 
 impl Default for LaunchConfig {
@@ -162,6 +169,9 @@ impl Default for LaunchConfig {
             vcsel_mode_groups: 4,
             offset: 0.0,
             tilt: 0.0,
+            offset_y: 0.0,
+            tilt_y: 0.0,
+            defocus: 0.0,
         }
     }
 }

@@ -172,6 +172,7 @@ impl LaneConfig {
             vcsel_mode_groups: self.source.vcsel_mode_groups,
             offset,
             tilt,
+            ..LaunchConfig::default()
         }
     }
 

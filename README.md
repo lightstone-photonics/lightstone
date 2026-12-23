@@ -30,7 +30,7 @@
 - Measured fibers: the OM3/OM4/OM5 presets are minimum-spec fibers calibrated at 850 nm. Away from 850 nm they are optimistic (V18: OM4 bandwidth +24 % at 918 nm against the TIA worst case), so WDM results at 880–940 nm are too.
 - Comparison with measured waveforms; V20 uses a published TDECQ value with unknown RIN. **If you have measured eye diagrams, SER or TDECQ of a multimode link, please open an issue** – that is the most useful contribution right now.
 
-Lightstone is *compared with* IEEE 802.3 and TIA material; it is not certified or endorsed by them. Known limits are listed in [`docs/validation.md`](docs/validation.md), Section 14, and in each component's model document.
+Lightstone is *compared with* IEEE 802.3 and TIA material; it is not certified or endorsed by them. Known limits are listed in [`docs/validation.md`](docs/validation.md), Section 16, and in each component's model document.
 
 ## Roadmap
 

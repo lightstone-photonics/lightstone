@@ -130,6 +130,10 @@ pub fn default_params(kind: &str) -> Option<serde_json::Value> {
             crate::coherent::CoherentDspParams::default(),
         )),
         "erbium_fiber" => crate::edfa::ErbiumFiberParams::default_json(),
+        "fiber_launch" => v(serde_json::to_value(
+            crate::launch::FiberLaunchParams::default(),
+        )),
+        "camera" => v(serde_json::to_value(crate::camera::CameraParams::default())),
         "pump_laser" => v(serde_json::to_value(crate::edfa::PumpLaserParams::default())),
         "mode_mux" | "mode_demux" => v(serde_json::to_value(
             crate::sdm::ModeGroupMuxParams::default(),
@@ -206,6 +210,16 @@ pub fn register_builtins(r: &mut Registry) {
         }
         p.fiber.check()?;
         Ok(Box::new(crate::edfa::ErbiumFiber(p)))
+    });
+    r.register_builtin("camera", |p, _| {
+        let p: crate::camera::CameraParams = parse(p)?;
+        p.check()?;
+        Ok(Box::new(crate::camera::Camera(p)))
+    });
+    r.register_builtin("fiber_launch", |p, _| {
+        let p: crate::launch::FiberLaunchParams = parse(p)?;
+        p.check()?;
+        Ok(Box::new(crate::launch::FiberLaunch(p)))
     });
     r.register_builtin("pump_laser", |p, _| {
         let p: crate::edfa::PumpLaserParams = parse(p)?;
@@ -933,6 +947,7 @@ fn emit(ctx: &mut ProcessCtx, drive: &ElectricalSignal, e: &Emitter) -> Result<O
                 tilt: 0.0,
                 factor: 1.0,
                 launch_groups: None,
+                beam: None,
             },
             h_extra: None,
             jones: None,
@@ -1079,11 +1094,17 @@ impl Component for Connector {
                     offset,
                     tilt,
                     factor,
+                    beam,
                     ..
                 } => {
-                    // The last connector before the fiber defines the launch.
+                    // The last connector before the fiber defines the launch (lateral offset
+                    // and tilt; a fiber launch's focus and waist stay).
                     *offset = c.offset;
                     *tilt = c.tilt;
+                    if let Some(b) = beam.as_mut() {
+                        b.offset_y = 0.0;
+                        b.tilt_y = 0.0;
+                    }
                     *factor *= t;
                 }
                 Propagation::Guided { .. } => {
@@ -1567,12 +1588,26 @@ impl Component for Fiber {
                     tilt,
                     factor,
                     launch_groups,
+                    beam,
                 } => {
-                    let launch = LaunchConfig {
-                        beam_radius: c.source.beam_radius,
-                        vcsel_mode_groups: c.source.vcsel_mode_groups,
-                        offset: *offset,
-                        tilt: *tilt,
+                    let launch = match beam {
+                        // A fiber launch system's focused beam (`eq:launch-focus`).
+                        Some(b) => LaunchConfig {
+                            beam_radius: b.waist,
+                            vcsel_mode_groups: c.source.vcsel_mode_groups,
+                            offset: *offset,
+                            tilt: *tilt,
+                            offset_y: b.offset_y,
+                            tilt_y: b.tilt_y,
+                            defocus: b.defocus,
+                        },
+                        None => LaunchConfig {
+                            beam_radius: c.source.beam_radius,
+                            vcsel_mode_groups: c.source.vcsel_mode_groups,
+                            offset: *offset,
+                            tilt: *tilt,
+                            ..LaunchConfig::default()
+                        },
                     };
                     let (cpl, emb) = match launch_groups {
                         // Mode-group multiplexer: power by group, split over the group's modes.

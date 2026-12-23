@@ -395,6 +395,7 @@ fn launch() -> Propagation {
         tilt: 0.0,
         factor: 1.0,
         launch_groups: None,
+        beam: None,
     }
 }
 

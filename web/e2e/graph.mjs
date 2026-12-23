@@ -398,12 +398,20 @@ check(eyeBox1.width > eyeBox0.width + 60 && thumb1.width > thumb0.width + 60 && 
   `eye diagram node resizes by dragging (on screen ${Math.round(eyeBox0.width)} → ${Math.round(eyeBox1.width)} px wide), and its eye grows (${Math.round(thumb0.width)}×${Math.round(thumb0.height)} → ${Math.round(thumb1.width)}×${Math.round(thumb1.height)} px)`);
 await shot('resized');
 // Ports stay whole on a resized node: the outer half of the input port (outside the node
-// border) must still be the port, not clipped away.
-const outerHalfIsPort = await nodeEl('eye').locator('.svelte-flow__handle').first().evaluate((h) => {
-  const b = h.getBoundingClientRect();
-  return document.elementFromPoint(b.left + b.width * 0.15, b.top + b.height / 2) === h;
+// border) must still be the port, not clipped away. Scroll the page so the port is in the
+// window first: the editor is taller than the window, and outside it elementFromPoint finds
+// nothing.
+await page.evaluate(() => {
+  const h = document.querySelector('.svelte-flow__node[data-id="eye"] .svelte-flow__handle').getBoundingClientRect();
+  window.scrollBy(0, h.top - window.innerHeight / 2);
 });
-check(outerHalfIsPort, 'ports of a resized node are not clipped by its border');
+await page.waitForTimeout(200);
+const portHit = await nodeEl('eye').locator('.svelte-flow__handle').first().evaluate((h) => {
+  const b = h.getBoundingClientRect();
+  const t = document.elementFromPoint(b.left + b.width * 0.15, b.top + b.height / 2);
+  return t === h ? '' : `${t?.tagName.toLowerCase()}.${[...(t?.classList ?? [])].join('.')} at ${Math.round(b.left)},${Math.round(b.top)}`;
+});
+check(!portHit, `ports of a resized node are not clipped by its border${portHit ? ` (covered by ${portHit})` : ''}`);
 const decLines = await badgeAll('rx');
 check(/^μ .*V · σ .*V rms$/.test(decLines[0] ?? ''), `receiver output node shows mean and RMS noise: ${decLines.join(' | ')}`);
 check((await page.$$eval('.inspector .math .katex', (x) => x.length)) > 0, 'inspector shows the model doc with formulas');
@@ -1243,6 +1251,81 @@ const cohBudget = (await p4.locator('.inspector .card.margin table.budget').text
 const cohMargin = Number(cohBudget.match(/Margin\s*\+?(-?[\d.]+) dB/)?.[1]);
 check(Math.abs(cohMargin - 28.9) < 0.15 && /las/.test(cohBudget) && /fib/.test(cohBudget),
   `link budget, coherent parts (loss before the attenuator, HD-FEC): margin ${cohMargin} dB (Python 28.9 dB)`);
+// Fiber launch: the example starts misaligned; the alignment map is drawn; setting X and Z to 0
+// raises the power meter to the aligned value (9.75 dBm, as in Python).
+await p4.goto('http://localhost:4175/?example=fiber-launch-1550');
+await p4.waitForFunction(() => /dBm/.test(document.querySelector('.svelte-flow__node[data-id="pm"] .lcd')?.textContent ?? ''), null, { timeout: 90000 });
+const pmStart = Number((await p4.locator('.svelte-flow__node[data-id="pm"] .lcd .value').first().textContent()).trim());
+const flBadge = (await p4.locator('.svelte-flow__node[data-id="fl"] .badge').allTextContents()).join(' | ');
+await p4.locator('.svelte-flow__node[data-id="fl"]').click();
+await p4.waitForSelector('.inspector canvas.map', { timeout: 30000 });
+await p4.waitForFunction(() => /Best on the map/.test(document.querySelector('.inspector .lmap')?.textContent ?? ''), null, { timeout: 60000 });
+const mapText = (await p4.locator('.inspector .lmap').textContent()).replace(/\s+/g, ' ');
+const mapLit = await p4.$eval('.inspector canvas.map', (c) => {
+  const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+  let n = 0;
+  for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] > 300) n++;
+  return n;
+});
+for (const k of ['x', 'z']) {
+  const rb = Number(await p4.getAttribute('.canvas .status', 'data-runs'));
+  await p4.$eval(`.inspector input[id$="-fl-${k}"]`, (el) => { el.value = '0'; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); });
+  await p4.waitForFunction((b) => Number(document.querySelector('.canvas .status')?.dataset.runs ?? 0) > b, rb, { timeout: 60000 });
+}
+await p4.waitForTimeout(800);
+const pmAligned = Number((await p4.locator('.svelte-flow__node[data-id="pm"] .lcd .value').first().textContent()).trim());
+await p4.screenshot({ path: `${process.env.SCREENSHOT ?? 'graph'}-fiber-launch.png` });
+check(Math.abs(pmStart - 8.93) < 0.02 && Math.abs(pmAligned - 9.75) < 0.02 && /coupled \d/.test(flBadge) && /Best on the map: 9\d\.\d %/.test(mapText) && mapLit > 1000,
+  `?example=fiber-launch-1550: ${pmStart} dBm misaligned → ${pmAligned} dBm aligned; node “${flBadge.slice(0, 40)}”; map “${mapText.match(/Best on the map[^.]*/)?.[0]}”`);
+// Cameras on the two fiber ends: a smooth single-mode spot, multimode speckle; the image is drawn.
+const camInfo = async (id) => p4.$eval(`.svelte-flow__node[data-id="${id}"] canvas.camimg`, (c) => {
+  const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+  let lit = 0;
+  for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 120) lit++;
+  const m = c.getAttribute('aria-label').match(/D4σ ([\d.]+) × [\d.]+ µm, speckle contrast ([\d.]+)/);
+  return { lit, d4: Number(m?.[1]), sc: Number(m?.[2]) };
+});
+const camSm = await camInfo('cam');
+const camMm = await camInfo('cam_mm');
+await p4.locator('.svelte-flow__node[data-id="cam_mm"]').click();
+await p4.waitForSelector('.inspector .cam table.results', { timeout: 30000 });
+const camInsp = (await p4.locator('.inspector .cam table.results').textContent()).replace(/\s+/g, ' ');
+const camSensor = await p4.locator('.inspector select.camsensor').inputValue();
+const camExp = await p4.locator('.inspector .cam .exp').first().textContent();
+// The speckle movie plays: the node's image changes over time; the inspector has the player.
+const camSig = () => p4.$eval('.svelte-flow__node[data-id="cam_mm"] canvas.camimg', (c) => {
+  const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+  let s = 0;
+  for (let i = 0; i < d.length; i += 4) s = (s * 31 + d[i]) % 1000003;
+  return s;
+});
+const sig0 = await camSig();
+await p4.waitForTimeout(700);
+const sig1 = await camSig();
+const movieText = (await p4.locator('.inspector .cam .movie').textContent()).replace(/\s+/g, ' ');
+check(sig0 !== sig1 && /frame \d+ \/ 16/.test(movieText) && /Pattern correlation/.test(camInsp),
+  `speckle movie plays on the node (image changed), inspector player “${movieText.trim()}”`);
+await p4.screenshot({ path: `${process.env.SCREENSHOT ?? 'graph'}-camera.png` });
+check(camSm.lit > 50 && camMm.lit > 200 && Math.abs(camSm.d4 - 11.1) < 0.5 && camSm.sc < 0.1 && camMm.sc > 0.3
+  && /Speckle contrast\s*0\.\d\d/.test(camInsp) && camSensor === 'ingaas' && /^auto/.test(camExp) && !/saturated/.test(camExp),
+  `fiber-launch-1550 cameras: SM D4σ ${camSm.d4} µm, contrast ${camSm.sc}; MM D4σ ${camMm.d4} µm, speckle ${camMm.sc}; inspector readouts, sensor ${camSensor}, exposure “${camExp}”`);
+// Camera fullscreen from the node: large image, readouts and line profiles; Escape closes.
+await p4.locator('.svelte-flow__node[data-id="cam_mm"] button.open').click();
+await p4.waitForSelector('.cam.full canvas.profile', { timeout: 10000 });
+await p4.waitForTimeout(300);
+const camFull = await p4.evaluate(() => {
+  const img = document.querySelector('.cam.full canvas.camimg').getBoundingClientRect();
+  const pr = document.querySelector('.cam.full canvas.profile');
+  const d = pr.getContext('2d').getImageData(0, 0, pr.width, pr.height).data;
+  let lit = 0;
+  for (let i = 0; i < d.length; i += 4) if (d[i] > 150 || d[i + 2] > 150) lit++;
+  return { w: Math.round(img.width), lit, title: document.querySelector('.cam.full .title')?.textContent };
+});
+await p4.screenshot({ path: `${process.env.SCREENSHOT ?? 'graph'}-camera-full.png` });
+await p4.keyboard.press('Escape');
+await p4.waitForTimeout(200);
+check(camFull.w > 700 && camFull.lit > 200 && /cam_mm/.test(camFull.title ?? '') && (await p4.locator('.cam.full').count()) === 0,
+  `camera fullscreen: image ${camFull.w} px wide, line profiles (${camFull.lit} px), “${camFull.title}”; Escape closes`);
 // Mode-group multiplexing over few-mode fiber: badges of the new kinds, three receivers analyzed.
 await p4.goto('http://localhost:4175/?example=mgdm-3x100g-fmf');
 await p4.waitForFunction(() => /Opened the example “Mode-group multiplexing/.test(document.querySelector('.message')?.textContent ?? '')

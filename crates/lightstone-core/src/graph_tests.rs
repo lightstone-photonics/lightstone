@@ -3783,3 +3783,388 @@ mod bias_and_isolator {
         assert!(tx < tx0 - 3.0, "{tx} vs {tx0}");
     }
 }
+
+// Fiber launch system (docs/model/fiber-launch.md; V29)
+mod fiber_launch {
+    use super::*;
+    use crate::config::LaunchConfig;
+    use crate::coupling::{couple_launch, DEFAULT_ANGULAR_POINTS};
+    use crate::launch::FiberLaunchParams;
+    use crate::modes::{solve, SolverParams};
+
+    fn run(launch: Value, fiber: Value) -> (f64, Option<String>) {
+        let mut g = GraphConfig::default();
+        g.node(
+            "las",
+            "laser",
+            json!({ "power_dbm": 10.0, "linewidth": 0.0 }),
+        )
+        .node("fl", "fiber_launch", launch)
+        .node("fib", "smf", fiber)
+        .node("pm", "power_meter", json!({}))
+        .wire("las.out", "fl.in")
+        .wire("fl.out", "fib.in")
+        .wire("fib.out", "pm.in");
+        let mut e = GraphEngine::new(g);
+        match e.run() {
+            Ok(()) => {
+                let Some(Report::PowerMeter { average_power }) = e.report("pm") else {
+                    panic!()
+                };
+                (*average_power, None)
+            }
+            Err(err) => (0.0, Some(err.to_string())),
+        }
+    }
+    use serde_json::Value;
+
+    /// V29 L5: the graph's power after the launch equals P·T_lens·T_clip·η with η the overlap of
+    /// the focused beam (w₀ = λf/(πw_in), stage offset, defocus, tilt) with the fiber's modes.
+    #[test]
+    fn l5_launch_power_matches_overlap() {
+        let fiber = json!({ "length": 1.0, "attenuation_db_per_km": 0.0 });
+        let f = crate::components::fiber_config("smf", &fiber).unwrap();
+        let set = solve(&SolverParams::from_fiber(&f, 1550e-9));
+        for l in [
+            json!({}),
+            json!({ "x": 2e-6, "y": -1e-6 }),
+            json!({ "z": 60e-6 }),
+            json!({ "tilt_x": 0.03, "z": -20e-6 }),
+            json!({ "focal_length": 6e-3, "beam_diameter": 1.5e-3 }),
+        ] {
+            let p: FiberLaunchParams = serde_json::from_value(l.clone()).unwrap();
+            let (pw, err) = run(l.clone(), fiber.clone());
+            assert!(err.is_none(), "{err:?}");
+            let c = couple_launch(
+                &set,
+                &LaunchConfig {
+                    beam_radius: p.waist(1550e-9),
+                    vcsel_mode_groups: 1,
+                    offset: p.x,
+                    tilt: p.tilt_x,
+                    offset_y: p.y,
+                    tilt_y: p.tilt_y,
+                    defocus: p.z,
+                },
+                DEFAULT_ANGULAR_POINTS,
+            );
+            let expect = 10e-3
+                * p.clip()
+                * crate::units::db_to_lin(-p.insertion_loss_db)
+                * c.guided_fraction;
+            assert!(
+                ((pw - expect) / expect).abs() < 1e-9,
+                "{l}: {pw} vs {expect}"
+            );
+        }
+        // The default lens (11 mm, 2 mm beam: w₀ = 5.4 µm) matches G.652 at 1550 nm (99 %
+        // coupled); 2 µm offset costs 0.6 dB, 100 µm of focus error 2.4 dB.
+        let best = run(json!({}), fiber.clone()).0;
+        assert!(best > 10e-3 * 0.9, "{best}");
+        let db = |a: f64| 10.0 * (best / a).log10();
+        let off = db(run(json!({ "x": 2e-6 }), fiber.clone()).0);
+        let foc = db(run(json!({ "z": 100e-6 }), fiber.clone()).0);
+        assert!((0.5..0.7).contains(&off), "2 µm offset: {off:.2} dB");
+        assert!((2.2..2.7).contains(&foc), "100 µm defocus: {foc:.2} dB");
+        // ±x and ±z (matched waist) are symmetric.
+        let a = run(json!({ "x": 1.5e-6 }), fiber.clone()).0;
+        let b = run(json!({ "x": -1.5e-6 }), fiber.clone()).0;
+        assert!(((a - b) / a).abs() < 1e-6);
+    }
+
+    /// V29 L6: a fiber launch after a fiber is refused.
+    #[test]
+    fn l6_free_space_only() {
+        let mut g = GraphConfig::default();
+        g.node("las", "laser", json!({}))
+            .node("f0", "smf", json!({ "length": 1.0 }))
+            .node("fl", "fiber_launch", json!({}))
+            .node("f1", "smf", json!({ "length": 1.0 }))
+            .node("pm", "power_meter", json!({}))
+            .wire("las.out", "f0.in")
+            .wire("f0.out", "fl.in")
+            .wire("fl.out", "f1.in")
+            .wire("f1.out", "pm.in");
+        let err = GraphEngine::new(g).run().unwrap_err().to_string();
+        assert!(err.contains("free-space light"), "{err}");
+    }
+}
+
+// Camera at a fiber's end face (docs/model/camera.md; V30)
+mod camera {
+    use super::*;
+    use serde_json::Value;
+
+    /// Laser at 1310 nm → fiber launch → fiber → camera + power meter.
+    fn run(
+        laser: Value,
+        launch: Value,
+        fiber_kind: &str,
+        fiber: Value,
+        cam: Value,
+    ) -> (Value, f64, Vec<(String, String)>) {
+        let mut g = GraphConfig::default();
+        g.settings.resolution = Resolution::Mode;
+        g.node("las", "laser", laser)
+            .node("fl", "fiber_launch", launch)
+            .node("fib", fiber_kind, fiber)
+            .node("pm", "power_meter", json!({}))
+            .node("cam", "camera", cam)
+            .wire("las.out", "fl.in")
+            .wire("fl.out", "fib.in")
+            .wire("fib.out", "pm.in")
+            .wire("fib.out", "cam.in");
+        let mut e = GraphEngine::new(g);
+        e.run().unwrap();
+        let Some(Report::Data { value, .. }) = e.report("cam") else {
+            panic!()
+        };
+        let Some(Report::PowerMeter { average_power }) = e.report("pm") else {
+            panic!()
+        };
+        ((**value).clone(), *average_power, e.warnings())
+    }
+    fn parabolic() -> Value {
+        json!({ "length": 2.0, "attenuation_db_per_km": 0.0, "core_radius": 25e-6, "na": 0.2,
+                "profile": { "kind": "graded", "alpha": 2.0 } })
+    }
+    fn f(v: &Value, k: &str) -> f64 {
+        v[k].as_f64().unwrap_or_else(|| panic!("{k}: {}", v[k]))
+    }
+
+    /// V30 C1: a matched, centred Gaussian launch into a parabolic fiber excites only its
+    /// Gaussian LP01 (w₁² = 2a²/V): the camera's D4σ is 2w₁, the image power equals the power
+    /// meter's, and there is no speckle.
+    #[test]
+    fn c1_lp01_spot() {
+        let lam = 1310e-9;
+        let set = crate::modes::solve(&crate::modes::SolverParams::from_fiber(
+            &crate::components::fiber_config("custom_fiber", &parabolic()).unwrap(),
+            lam,
+        ));
+        let w1 = (2.0 * set.core_radius.powi(2) / set.v_number).sqrt();
+        let f_lens = 11e-3;
+        let d = 2.0 * lam * f_lens / (std::f64::consts::PI * w1);
+        let (r, pm, _) = run(
+            json!({ "wavelength": lam, "linewidth": 0.0 }),
+            json!({ "beam_diameter": d, "focal_length": f_lens, "clear_aperture": 0.05 }),
+            "custom_fiber",
+            parabolic(),
+            json!({ "sensor": "ingaas", "magnification": 4.0, "pixels": 192 }),
+        );
+        let d4 = r["d4sigma"][0].as_f64().unwrap();
+        assert!(
+            (d4 / (2.0 * w1) - 1.0).abs() < 0.01,
+            "D4σ {d4} vs 2w₁ {}",
+            2.0 * w1
+        );
+        assert!(
+            (f(&r, "power") / pm - 1.0).abs() < 2e-3,
+            "{} vs {pm}",
+            f(&r, "power")
+        );
+        assert!(
+            f(&r, "speckle_contrast") < 0.02,
+            "{}",
+            f(&r, "speckle_contrast")
+        );
+        assert!(r["centroid"][0].as_f64().unwrap().abs() < 0.2e-6);
+    }
+
+    /// V30 C2–C3: an offset launch fills the multimode core; the image keeps the power. A narrow
+    /// laser gives fully developed speckle (contrast ≈ 1 behind a polarizer, ≈ 1/√2 for two
+    /// scrambled polarizations); a broad spectrum over 1 km averages it away.
+    #[test]
+    fn c2_c3_speckle() {
+        let cam = |pol: bool| json!({ "sensor": "ingaas", "magnification": 4.0, "pixels": 128, "polarizer": pol });
+        let off = json!({ "x": 12e-6, "focal_length": 4e-3 });
+        let narrow = json!({ "wavelength": 1310e-9, "linewidth": 100e3 });
+        let (a, pm, _) = run(
+            narrow.clone(),
+            off.clone(),
+            "custom_fiber",
+            parabolic(),
+            cam(false),
+        );
+        assert!(
+            (f(&a, "power") / pm - 1.0).abs() < 0.01,
+            "{} vs {pm}",
+            f(&a, "power")
+        );
+        let (b, _, _) = run(
+            narrow.clone(),
+            off.clone(),
+            "custom_fiber",
+            parabolic(),
+            cam(true),
+        );
+        let (ca, cb) = (f(&a, "speckle_contrast"), f(&b, "speckle_contrast"));
+        assert!((0.7..1.2).contains(&cb), "polarized contrast {cb}");
+        assert!(
+            (ca / cb - std::f64::consts::FRAC_1_SQRT_2).abs() < 0.2,
+            "{ca} / {cb}"
+        );
+        // Broad source, long fiber: many independent speckle patterns average out.
+        let mut long = parabolic();
+        long["length"] = json!(1000.0);
+        let (c, _, _) = run(
+            json!({ "wavelength": 1310e-9, "linewidth": 400e9 }),
+            off,
+            "custom_fiber",
+            long,
+            cam(true),
+        );
+        assert!(
+            f(&c, "speckle_contrast") < 0.35 * cb,
+            "broad {} vs narrow {cb}",
+            f(&c, "speckle_contrast")
+        );
+        assert!(f(&c, "spectral_samples") > 10.0);
+    }
+
+    /// V30 C4: a silicon CMOS camera does not see 1550 nm (warning); free-space light is refused.
+    #[test]
+    fn c4_sensor_and_input() {
+        let (r, _, w) = run(
+            json!({}),
+            json!({}),
+            "smf",
+            json!({ "length": 2.0 }),
+            json!({}),
+        );
+        assert_eq!(f(&r, "quantum_efficiency"), 0.0);
+        assert!(w.iter().any(|(_, m)| m.contains("InGaAs")), "{w:?}");
+        // ND filter: the readouts are of the end face (unchanged power); at 10 dBm the 10 µs
+        // minimum exposure saturates without it, and 60 dB bring the auto exposure in range.
+        let cam = |nd: f64| json!({ "sensor": "ingaas", "magnification": 20.0, "nd_db": nd });
+        let (a, _, wa) = run(
+            json!({}),
+            json!({}),
+            "smf",
+            json!({ "length": 2.0 }),
+            cam(0.0),
+        );
+        let (b, _, wb) = run(
+            json!({}),
+            json!({}),
+            "smf",
+            json!({ "length": 2.0 }),
+            cam(60.0),
+        );
+        assert!((f(&a, "power") / f(&b, "power") - 1.0).abs() < 1e-12);
+        assert!(f(&a, "saturated_pixels") > 0.0 && wa.iter().any(|(_, m)| m.contains("ND")));
+        assert!(f(&b, "saturated_pixels") == 0.0 && wb.is_empty(), "{wb:?}");
+        assert!(f(&b, "exposure") > 10e-6);
+        let mut g = GraphConfig::default();
+        g.node("las", "laser", json!({}))
+            .node("cam", "camera", json!({}))
+            .wire("las.out", "cam.in");
+        let err = GraphEngine::new(g).run().unwrap_err().to_string();
+        assert!(err.contains("fiber"), "{err}");
+    }
+
+    /// V30 C5: the speckle movie (`eq:camera-drift`). Without drift every frame is the still
+    /// image; a laser sweep changes the pattern only when Δν·Δτ approaches 1 (so short fiber
+    /// barely moves and 1 km decorrelates); stretching the fiber changes it through the modes'
+    /// optical lengths; single-mode fiber has nothing to beat (its spot stays). Every frame
+    /// keeps the power.
+    #[test]
+    fn c5_speckle_movie() {
+        let narrow = json!({ "wavelength": 1310e-9, "linewidth": 100e3 });
+        let off = json!({ "x": 12e-6, "focal_length": 4e-3 });
+        let cam = |extra: Value| {
+            let mut c = json!({ "sensor": "ingaas", "magnification": 4.0, "pixels": 96, "polarizer": true,
+                                "frames": 9, "nd_db": 30.0 });
+            for (k, v) in extra.as_object().unwrap() {
+                c[k] = v.clone();
+            }
+            c
+        };
+        let movie = |r: &Value| -> Vec<f64> {
+            let sum = |a: &Value| {
+                a.as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|v| v.as_f64().unwrap())
+                    .sum::<f64>()
+            };
+            let s0 = sum(&r["image"]);
+            r["movie"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|fr| sum(fr) / s0)
+                .collect()
+        };
+        let still = run(
+            narrow.clone(),
+            off.clone(),
+            "custom_fiber",
+            parabolic(),
+            cam(json!({})),
+        )
+        .0;
+        assert_eq!(r_len(&still["movie"]), 8);
+        assert!(f(&still, "frame_correlation") > 0.999_999);
+        // The same 200 GHz laser sweep: 2 m of fiber keeps most of the pattern, 1 km
+        // (500 times the modal delays) decorrelates it.
+        let sweep = cam(json!({ "sweep_hz": 200e9 }));
+        let short = run(
+            narrow.clone(),
+            off.clone(),
+            "custom_fiber",
+            parabolic(),
+            sweep.clone(),
+        )
+        .0;
+        let mut long = parabolic();
+        long["length"] = json!(1000.0);
+        let swept = run(narrow.clone(), off.clone(), "custom_fiber", long, sweep).0;
+        let (cs, cl) = (
+            f(&short, "frame_correlation"),
+            f(&swept, "frame_correlation"),
+        );
+        assert!(cs > 0.9 && cl < 0.6, "2 m {cs}, 1 km {cl}");
+        // Strain: 1 nε leaves the 2 m pattern, 100 µε changes it; power kept in every frame.
+        let tiny = run(
+            narrow.clone(),
+            off.clone(),
+            "custom_fiber",
+            parabolic(),
+            cam(json!({ "strain": 1e-9 })),
+        )
+        .0;
+        assert!(
+            f(&tiny, "frame_correlation") > 0.99,
+            "{}",
+            f(&tiny, "frame_correlation")
+        );
+        let pulled = run(
+            narrow.clone(),
+            off.clone(),
+            "custom_fiber",
+            parabolic(),
+            cam(json!({ "strain": 1e-4 })),
+        )
+        .0;
+        assert!(
+            f(&pulled, "frame_correlation") < 0.5,
+            "{}",
+            f(&pulled, "frame_correlation")
+        );
+        for p in movie(&pulled) {
+            assert!((p - 1.0).abs() < 0.03, "frame power {p}");
+        }
+        // Single-mode fiber: one mode, no beating.
+        let sm = run(json!({}), json!({}), "smf", json!({ "length": 2.0 }),
+            json!({ "sensor": "ingaas", "magnification": 20.0, "nd_db": 60.0, "frames": 5, "strain": 1e-3, "sweep_hz": 1e12 })).0;
+        assert!(
+            f(&sm, "frame_correlation") > 0.999_999,
+            "{}",
+            f(&sm, "frame_correlation")
+        );
+    }
+    fn r_len(v: &Value) -> usize {
+        v.as_array().map_or(0, |a| a.len())
+    }
+}

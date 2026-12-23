@@ -39,6 +39,8 @@ The references are analytic results, an independent NumPy implementation (`refer
 | V25 | Mode-group multiplexing | Few-mode fiber, mode-group multiplexer and demultiplexer, distributed coupling between groups | Closed forms; exact coupled-power equations | < 10⁻¹² (lumped), < 10⁻⁸ (box transfer), O((κL)²) (first order) |
 | V26 | Optical amplifier | Erbium-doped fiber amplifier, single- and few-mode: gain, saturation, ASE, noise figure, overlap integrals per mode group, beat noise | Closed forms (unpumped, fully inverted, saturated two-level solution, quantum-limit NF) | 0.01–0.05 dB; beat noise 10⁻⁶ |
 | V27 | Polarization-mode dispersion | Random-section PMD of single-mode fiber: first order at the power/stokes levels, exact at the field level; DGD statistics | Exact two-path response (one section); Maxwell statistics; field model vs first order | < 10⁻⁸; 3 %; 2 × 10⁻³ |
+| V29 | Fiber launch | Lens, 3-axis stage and tilt into single-mode and multimode fiber | Gaussian-beam coupling with offset, tilt, focus error | 0.2 % |
+| V30 | Camera | Near field of a fiber's end face with speckle, spectral averaging and a CMOS/InGaAs sensor | Gaussian LP01 spot (D4σ = 2w); speckle statistics (contrast 1, 1/√2); image power = power meter | 1 %; 0.2 (contrast); 0.2 % |
 | V28 | Coherent transmission | QAM source, IQ transmitter, coherent receiver with DSP (CD compensation, frequency and phase recovery, equalizer), single polarization, QPSK and 16-QAM | Noise-free recovery; SNR from the noise PSD; BER vs SNR (Gray QAM); OSNR relation | EVM < 10⁻³ %; 0.1 dB; statistics; 0.15 dB |
 | V29 | IQ-modulator bias and optical isolator | Static bias errors of the nested MZM (I, Q, quadrature) from parameters or a bias controller; optical isolator | Closed form of the carrier leakage; bias controller = static parameters; isolator = attenuator | 10⁻⁹; 10⁻⁹; 10⁻¹² |
 | V18 | Fiber | OM3/OM4 effective bandwidth 844–918 nm (presets, modes at each λ, same dispersion term) | IEEE 802.3cm table (TIA worst-case EMB + 10G-model dispersion) | 850 nm within 1 %; gap pinned: OM4 +20…28 %, OM3 +6…12 % at 918 nm (documented, not a pass criterion) |
@@ -285,7 +287,33 @@ Not compared with a measured fiber. The section model and its Maxwell statistics
 
 Not compared with a measured transceiver. Not modeled yet: dual polarization, IQ imbalance and skew, ADC resolution, fiber nonlinearity.
 
-## 13. Results by test
+## 13. V29: fiber launch (lens and 3-axis stage)
+
+**Model** (`docs/model/fiber-launch.md`). A lens focuses a collimated Gaussian beam to the waist w₀ = λf/(πw_in). The stage sets the fiber facet's offset (X, Y) and its distance Z behind the focus; a tilt sets the beam angle. The facet field (radius w(Z), curvature 1/R(Z), offset, tilt) is overlapped with the fiber's modes by the same coupling code as every launch.
+
+**Tests** (`coupling.rs`, `launch.rs`, `graph_tests.rs` `fiber_launch`):
+- **L1–L3**, closed forms (Joyce & DeLoach 1984) for a Gaussian beam into the exactly Gaussian LP01 mode of a parabolic-index fiber: offset in x and y, tilt in x and y, focus error, matched and unmatched waists, within 0.2 %.
+- **L4**, combined offset, tilt and focus error: the single-Gaussian and the LG-mixture code agree to 10⁻⁹; power is conserved.
+- **L5**, the node in a graph: power after the fiber = laser × lens × clipping × overlap (10⁻⁹) for five settings; on G.652 at 1550 nm with the default lens: 99 % coupled, 2 µm offset 0.6 dB, 100 µm focus error 2.4 dB.
+- **L6**: a launch after a fiber is refused.
+- **Alignment map**: maximum at the aligned position, symmetric in X; 32 angular points equal 256 to 10⁻¹⁵.
+
+Not compared with a measured launch.
+
+## 14. V30: camera at a fiber's end face (near field and speckle)
+
+**Model** (`docs/model/camera.md`). The near field is the sum of the fiber's guided mode orientations with their output power and random phases (one seeded realization of the fiber), averaged over the source's spectrum through the modal delays. Two scrambled polarizations add as independent patterns. A CMOS or InGaAs sensor (typical quantum efficiency) turns it into electrons with shot and read noise.
+
+**Tests** (`graph_tests.rs` `camera`):
+- **C1**, a matched, centred Gaussian launch into a parabolic-index fiber excites only the Gaussian LP01 mode: D4σ = 2w₁ within 1 %, image power = power meter within 0.2 %, speckle contrast < 0.02.
+- **C2**, a narrow laser launched off centre into multimode fiber: fully developed speckle behind a polarizer (contrast 0.7 … 1.2), 1/√2 of that with two polarizations (Goodman 2007), power kept within 1 %.
+- **C3**, a 400 GHz wide source over 1 km: contrast below 0.35 of the narrow laser's.
+- **C4**: a silicon sensor at 1550 nm sees nothing and warns; free-space light at the camera is refused.
+- **C5**, the speckle movie: no drift, identical frames; a 200 GHz laser sweep keeps the 2 m pattern (> 0.9) and decorrelates 1 km (< 0.6); 100 µε of strain changes the 2 m pattern (< 0.5) with the power kept in every frame; single-mode fiber never changes.
+
+Not compared with measured camera images. The far field is not modeled yet.
+
+## 15. Results by test
 
 | ID | Where | Result |
 |---|---|---|
@@ -311,12 +339,14 @@ Not compared with a measured transceiver. Not modeled yet: dual polarization, IQ
 | V26 | `graph_tests.rs` (`edfa`, `edfa_parts`), `tests/python/test_v26_edfa.py` | Pass. Gain unpumped, fully inverted and saturated within 0.01–0.05 dB of the closed forms; NF at the quantum limit; few-mode overlap integrals; beat noise exact (Section 10) |
 | V27 | `graph_tests.rs` (`pmd`), `tests/python/test_v27_pmd.py` | Pass. One section exact; mean DGD and Maxwell ratio within 3 %; field and first order within 2 × 10⁻³ at ⟨Δτ⟩ ≈ 1 ps (Section 11) |
 | V28 | `graph_tests.rs` (`coherent`), `tests/python/test_v28_coherent.py` | Pass. Noise-free recovery after 80 km, SNR and BER against theory for QPSK and 16-QAM, OSNR relation, frequency offset and phase noise; the parts reproduce the combined nodes within 0.02 dB (Section 12) |
+| V29 | `coupling.rs`, `launch.rs`, `graph_tests.rs` (`fiber_launch`) | Pass. Offset, tilt and focus error against the Gaussian closed forms within 0.2 %; the node's power chain to 10⁻⁹ (Section 13) |
+| V30 | `graph_tests.rs` (`camera`) | Pass. LP01 spot D4σ within 1 % of 2w₁; speckle contrast ≈ 1 behind a polarizer and 1/√2 without; spectral averaging; image power = power meter; the speckle movie under strain and laser sweep (Section 14) |
 | V29 | `graph_tests.rs` (`bias_and_isolator`) | Pass. Carrier leakage of five bias-error combinations equals the closed form; the controller's voltages equal the static parameters; locked leaves < 10⁻³ of the open-loop leakage; zero errors reproduce the unbiased result; the isolator equals an attenuator of the same loss |
 | V15 | `tests/python` | Pass, with the tolerances in Section 1. The original 10⁻⁹ target was not reachable: finite-difference derivatives of n_eff(λ) amplify the ~10⁻¹³ eigenvalue differences between the two solvers |
 
 ---
 
-## 14. Known limitations
+## 16. Known limitations
 
 - TDECQ uses MMSE taps and symbol-aware histograms; V19 sizes the deviations against an independent implementation of the IEEE method (0.02–0.09 dB conservative). Not compared with a commercial scope or measured TDECQ.
 - α is a calibrated parameter, not a measured profile. Profile dispersion is modeled since v0.12 (germania-doped core).
@@ -332,6 +362,6 @@ Not compared with a measured transceiver. Not modeled yet: dual polarization, IQ
 
 ---
 
-## 15. Browser performance
+## 17. Browser performance
 
 Measured in headless Chromium in a development VM (software rendering), not on a laptop: a fiber-length change ≈ 95–100 ms engine time (≈ 125 ms until painted), a connector-offset change ≈ 150 ms (includes re-coupling); TDECQ runs only on slider release (≈ 70 ms).

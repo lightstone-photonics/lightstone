@@ -713,6 +713,45 @@ impl Graph {
         .to_string()
     }
 
+    /// Alignment map of the launch into `fiber` (the first span after a `fiber_launch`): the
+    /// fraction of the beam coupled into the fiber's guided modes on an `n` × `n` grid of axis
+    /// `a` (columns, −span_a … span_a) against axis `b` (rows, top = +span_b), axes "x", "y",
+    /// "z", "tilt_x", "tilt_y" (m, rad); the other launch parameters as in the last run.
+    pub fn launch_map(
+        &mut self,
+        fiber: &str,
+        a: &str,
+        span_a: f64,
+        b: &str,
+        span_b: f64,
+        n: usize,
+    ) -> Result<Vec<f64>, JsError> {
+        use lightstone_core::launch::{coupling_map, Axis};
+        let Some(Report::FiberSpan {
+            basis,
+            launch: Some(l),
+        }) = self.engine.report(fiber).cloned()
+        else {
+            return Err(JsError::new(&format!(
+                "“{fiber}” is not the first fiber after a launch (run the graph first)"
+            )));
+        };
+        let (Some(ax), Some(bx)) = (Axis::parse(a), Axis::parse(b)) else {
+            return Err(JsError::new("axes: x, y, z, tilt_x, tilt_y"));
+        };
+        if !(2..=64).contains(&n) {
+            return Err(JsError::new("launch map: n must be 2 … 64"));
+        }
+        Ok(coupling_map(
+            &basis,
+            &l.launch,
+            (ax, span_a),
+            (bx, span_b),
+            n,
+            32,
+        ))
+    }
+
     /// Facet image of a `fiber` node (see the system view's `render_facet` for `kind`):
     /// launch beam (first span only), guided intensity at the span's output, or a mode field.
     pub fn facet(

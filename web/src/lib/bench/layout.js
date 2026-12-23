@@ -38,6 +38,8 @@ export const FOOT = {
   optical_isolator: [0.08, 0.03, 0.03],
   bias_controller: [0.2, 0.14, 0.07],
   connector: [0.04, 0.025, 0.02],
+  fiber_launch: [0.15, 0.1, 0.09],
+  camera: [0.09, 0.08, 0.1],
   splitter: [0.09, 0.04, 0.012],
   combiner: [0.09, 0.04, 0.012],
   probe: [0.09, 0.04, 0.012],
@@ -71,7 +73,7 @@ export const INSTRUMENT = {
   coherent_dsp: [0.44, 0.34, 0.26],
   coherent_receiver: [0.44, 0.34, 0.26],
   poincare_analyzer: [0.3, 0.28, 0.14],
-  power_meter: [0.22, 0.25, 0.11],
+  power_meter: [0.15, 0.09, 0.24],
   iq_dac: [0.4, 0.32, 0.18],
   prbs13q: [0.36, 0.3, 0.14],
   qam_source: [0.33, 0.23, 0.22],
@@ -79,6 +81,8 @@ export const INSTRUMENT = {
 
 /** Footprint of a kind not modelled yet: a labelled box. */
 export const GENERIC = [0.08, 0.06, 0.04];
+/** Table parts with a display on the shelf (a monitor with the camera's software) [w, d, h]. */
+export const DISPLAY_OF = { camera: [0.34, 0.16, 0.3] };
 
 export const placeOf = (kind) => (INSTRUMENT[kind] ? 'shelf' : 'table');
 export const footOf = (kind) => INSTRUMENT[kind] ?? FOOT[kind] ?? GENERIC;
@@ -186,6 +190,9 @@ export function benchLayout(graph, ports, portValues = {}) {
   });
   const onTable = parts.filter((p) => p.place === 'table');
   const onShelf = parts.filter((p) => p.place === 'shelf');
+  // A camera stands on the table; its display (a monitor with the profiler software) is on the
+  // shelf, in the instruments' row (`p.display`, world coordinates, with its USB cable).
+  const cams = onTable.filter((p) => DISPLAY_OF[p.kind]);
   deoverlap(onTable, 0.03);
   // Table: around the parts, in 0.3 m steps (breadboards come in 300 mm multiples), at least 0.9 × 0.6 m.
   const snap = (v, f) => f(v / 0.3) * 0.3;
@@ -196,18 +203,37 @@ export function benchLayout(graph, ports, portValues = {}) {
   if (table.z1 - table.z0 < 0.6) table.z1 = table.z0 + 0.6;
   // Shelf behind the table; instruments in one row, ordered by their graph x.
   let shelf = null;
-  if (onShelf.length) {
+  if (onShelf.length || cams.length) {
     const front = table.z0 - 0.02; // the shelf's front edge
     for (const p of onShelf) {
       p.z = front - p.d / 2 - 0.01; // fronts flush with the shelf's front edge
       p.y = SHELF_Y;
     }
+    const disp = cams.map((p) => {
+      const [w, d, h] = DISPLAY_OF[p.kind];
+      return { cam: p, x: p.x, y: SHELF_Y, z: front - d / 2 - 0.01, w, d, h };
+    });
     // One row: overlap only along x.
-    const row = onShelf.map((p) => ({ ref: p, x: p.x, z: 0, w: p.w, d: 0.01 }));
+    const row = [...onShelf, ...disp].map((p) => ({ ref: p, x: p.x, z: 0, w: p.w, d: 0.01 }));
     deoverlap(row, 0.04);
     for (const r of row) r.ref.x = r.x;
-    const sx = [Math.min(...onShelf.map((p) => p.x - p.w / 2)) - 0.05, Math.max(...onShelf.map((p) => p.x + p.w / 2)) + 0.05];
+    const all = [...onShelf, ...disp];
+    const sx = [Math.min(...all.map((p) => p.x - p.w / 2)) - 0.05, Math.max(...all.map((p) => p.x + p.w / 2)) + 0.05];
     shelf = { x0: Math.min(sx[0], table.x0), x1: Math.max(sx[1], table.x1), z0: table.z0 - SHELF_D - 0.02, z1: table.z0 - 0.02, y: SHELF_Y };
+    for (const d of disp) {
+      const { cam, ...at } = d;
+      // USB cable: from the camera's back, along the table to its back edge, up the shelf
+      // front, past the stand's base plate into the back of the monitor's neck.
+      const c0 = [cam.x + 0.005, 0.06, cam.z - 0.023];
+      const edge = table.z0 + 0.04;
+      const nz = at.z - at.d * 0.12 - 0.008; // back of the monitor's neck
+      const l0 = [at.x, SHELF_Y + 0.03, nz];
+      const side = at.x - at.w * 0.21 - 0.02; // beside the stand's base plate
+      const cable = [c0, [c0[0] + 0.02, 0.02, c0[2] - 0.01], [c0[0] + 0.03, 0.006, c0[2] - 0.04], [c0[0] * 0.5 + side * 0.5, 0.006, edge],
+        [side, SHELF_Y - 0.06, front + 0.02], [side, SHELF_Y + 0.004, front - 0.03], [side, SHELF_Y + 0.004, nz - 0.02],
+        [at.x - 0.02, SHELF_Y + 0.012, nz - 0.01], l0];
+      cam.display = { ...at, cable };
+    }
   }
   // Connectors.
   const byId = Object.fromEntries(parts.map((p) => [p.id, p]));
@@ -283,4 +309,24 @@ export const CONTROLS = {
   waveplate: { path: 'angle', label: 'Waveplate angle', min: -Math.PI / 2, max: Math.PI / 2, step: Math.PI / 360, unit: '°', scale: 180 / Math.PI, def: 0 },
   polarizer: { path: 'angle', label: 'Polarizer angle', min: -Math.PI / 2, max: Math.PI / 2, step: Math.PI / 360, unit: '°', scale: 180 / Math.PI, def: 0 },
   polarization_controller: { path: 'angles.#', label: 'Paddle # angle', min: -Math.PI / 2, max: Math.PI / 2, step: Math.PI / 360, unit: '°', scale: 180 / Math.PI, def: 0 },
+  // A fiber launch: the stage's three micrometers and the two tilt screws of the lens mount.
+  fiber_launch: [
+    { path: 'x', label: 'Stage X', min: -10e-6, max: 10e-6, step: 0.05e-6, unit: 'µm', scale: 1e6, def: 0 },
+    { path: 'y', label: 'Stage Y', min: -10e-6, max: 10e-6, step: 0.05e-6, unit: 'µm', scale: 1e6, def: 0 },
+    { path: 'z', label: 'Stage Z', min: -300e-6, max: 300e-6, step: 1e-6, unit: 'µm', scale: 1e6, def: 0 },
+    { path: 'tilt_x', label: 'Tilt X', min: -0.06, max: 0.06, step: 0.0005, unit: 'mrad', scale: 1e3, def: 0 },
+    { path: 'tilt_y', label: 'Tilt Y', min: -0.06, max: 0.06, step: 0.0005, unit: 'mrad', scale: 1e3, def: 0 },
+  ],
 };
+
+/** The controls of a part as a list (paddles expanded to one per paddle). */
+export function controlsOf(kind, params = {}, node = '') {
+  const c = CONTROLS[kind];
+  if (!c) return [];
+  if (Array.isArray(c)) return c.map((x) => ({ node, ...x }));
+  if (c.path.includes('#')) {
+    const n = (params.loops ?? [3, 6, 3]).length;
+    return Array.from({ length: n }, (_, i) => ({ node, ...c, path: c.path.replace('#', String(i)), label: c.label.replace('#', String(i + 1)) }));
+  }
+  return [{ node, ...c }];
+}

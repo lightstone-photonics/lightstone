@@ -429,3 +429,37 @@
   checked: 2026-12-17
   used_by: [qam-source, coherent-receiver, iq-dac, coherent-dsp]
   note: "Gray-coded square QAM, symbol and bit error probabilities in AWGN."
+
+- id: kogelnik-li-1966
+  title: "H. Kogelnik, T. Li, 'Laser beams and resonators', Applied Optics 5(10), 1550–1567, 1966"
+  type: paper
+  url: https://opg.optica.org/ao/abstract.cfm?uri=ao-5-10-1550
+  access: paywalled
+  checked: 2026-12-23
+  used_by: [fiber-launch]
+
+- id: joyce-deloach-1984
+  title: "W. B. Joyce, B. C. DeLoach, 'Alignment of Gaussian beams', Applied Optics 23(23), 4187–4196, 1984"
+  type: paper
+  url: https://opg.optica.org/ao/abstract.cfm?uri=ao-23-23-4187
+  access: paywalled
+  checked: 2026-12-23
+  used_by: [fiber-launch]
+
+- id: goodman-speckle-2007
+  title: "J. W. Goodman, 'Speckle Phenomena in Optics: Theory and Applications', Roberts & Company, 2007"
+  type: book
+  url: null
+  access: paywalled
+  checked: 2026-12-09
+  used_by: [camera]
+  note: "Contrast of fully developed speckle (1), of two independent polarizations (1/√2), and its reduction by averaging independent patterns."
+
+- id: iso-11146-2021
+  title: "ISO 11146-1:2021, 'Lasers and laser-related equipment — Test methods for laser beam widths, divergence angles and beam propagation ratios — Part 1: Stigmatic and simple astigmatic beams'"
+  type: standard
+  url: https://www.iso.org/standard/77769.html
+  access: paywalled
+  checked: 2026-12-09
+  used_by: [camera]
+  note: "Second-moment (D4σ) beam diameter."

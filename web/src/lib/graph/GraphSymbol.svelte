@@ -104,6 +104,19 @@
     <rect x="3" y="3" width="38" height="22" rx="2" class="b" />
     <line x1="22" y1="6" x2="22" y2="22" class="l thin" /><line x1="8" y1="14" x2="36" y2="14" class="l thin" />
     {#each [[16, 10], [28, 10], [16, 18], [28, 18]] as [x, y]}<circle cx={x} cy={y} r="1.6" style="fill: #ffd84d" />{/each}
+  {:else if kind === 'camera'}
+    <!-- Camera body with a lens; the sensor shows a spot. -->
+    <line x1="1" y1="14" x2="7" y2="14" class="o" />
+    <rect x="7" y="9" width="7" height="10" rx="1" class="b" />
+    <rect x="14" y="4" width="27" height="20" rx="2" class="b" />
+    <circle cx="27.5" cy="14" r="5" style="fill: #f6a03a; opacity: 0.85" />
+  {:else if kind === 'fiber_launch'}
+    <!-- Beam into a lens, focused onto a fiber in a 3-axis stage. -->
+    <path d="M1,9 L13,9 M1,19 L13,19" class="o thin" />
+    <ellipse cx="15" cy="14" rx="2.5" ry="9" class="b" />
+    <path d="M17,6 L29,13.5 M17,22 L29,14.5" class="o thin" />
+    <rect x="27" y="9" width="12" height="10" rx="1.5" class="b" />
+    <line x1="30" y1="14" x2="43" y2="14" class="o" />
   {:else if kind === 'smf'}
     {#each [8, 15, 22, 29, 36] as x}<ellipse cx={x} cy="14" rx="5" ry="10" class="coil" style="stroke: #f2d24b" />{/each}
   {:else if kind === 'mmf' || kind === 'custom_fiber'}

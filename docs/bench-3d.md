@@ -9,7 +9,7 @@ It is **illustrative**: not to scale, not a layout, not simulated in 3D. The vie
 **Placement.**
 - Every node stands where it is on the graph canvas: graph x along the table, graph y from back to front, 1 px = 1 mm. Parts that would overlap are pushed apart along the table.
 - The table has an M6 hole grid on 25 mm centres and grows in 300 mm steps around the parts, as breadboards come in 300 mm multiples.
-- Bench-top instruments stand in one row on a shelf behind the table, in the order of their graph x. They include the analyzers, the AWG (IQ DAC), the pattern generator and the QAM source.
+- Bench-top instruments stand in one row on a shelf behind the table, in the order of their graph x. They include the analyzers, the AWG (IQ DAC), the pattern generator and the QAM source. A camera stands on the table at the fiber end; its display, a monitor with the beam-profiler software, stands on the shelf in the same row, connected by a USB cable.
 
 **Cables.** One cable per wire, from the source's output connector to the target's input connector:
 
@@ -34,7 +34,9 @@ Cables between table parts lie on the table. Cables to the shelf run along the t
 | eye diagram | live colour-graded eye: the last 50, 200 or 1000 symbols sliding through the pattern (*Eye screens* in the panel), or the build-up of the whole pattern |
 | PAM-4 analyzer, TDECQ | the node's readout (SER, BER, TDECQ …) |
 | Poincaré analyzer | the sources' polarization states, seen along s₃ |
-| power meter, EDFA, lasers, attenuator | their readout or settings |
+| power meter | backlit LCD with the reading in large digits (dBm), the same in W, and an auto-range bar |
+| EDFA, lasers, attenuator | their readout or settings |
+| camera | its monitor on the shelf, with beam-profiler software titled with the camera's name: the live false-colour image of the fiber's end face, power, D4σ, centroid, speckle contrast and exposure |
 
 ## 3D models
 
@@ -63,6 +65,8 @@ Each kind has a model built from simple shapes and procedural textures (`web/src
 | `optical_isolator` | fiber isolator module with the direction of light (▶▶▶), isolation and insertion loss printed on top |
 | `bias_controller` | bench unit with a display of the lock state, the residual or the drift of the three bias points, a knob and LEDs; its bias outputs (violet cables) are on the back face and go to the front face of the modulator |
 | `connector` | mating sleeve with APC rings |
+| `fiber_launch` | fiber launch system: lens in a mount on a post with two tilt screws, a 3-axis flexure stage with three micrometers and the fiber chuck, the converging beam from the lens to the facet; the chuck moves with the stage (exaggerated: µm shown as mm) |
+| `camera` | camera body with an objective on a post, sensor type and magnification on the label, on the table; a USB cable up to its monitor on the shelf |
 | `splitter`, `combiner`, `probe`, `wdm_*`, `bandpass_filter` | fused-coupler tube on a tray, with the split ratio or function printed |
 | `mode_mux`, `mode_demux` | photonic lantern: a glass taper in a holder |
 | `edfa` | 19-inch-style unit with rack ears: gain, noise figure and pump on the screen |
@@ -74,6 +78,7 @@ Each kind has a model built from simple shapes and procedural textures (`web/src
 | `iq_dac` | arbitrary waveform generator (2 channels) |
 | `prbs13q` | pattern generator |
 | `qam_source` | laptop with keyboard, showing the constellation |
+| `power_meter` | handheld power meter on its kickstand: rubber bumper, large LCD, softkeys and navigation pad, the fiber adapter at the bottom of the front, the sensor port on top |
 | analyzers | instruments as in the table above |
 
 Kinds without a model are a grey box with an orange label.
@@ -110,6 +115,7 @@ The bench changes the graph like the editor does. Every change re-runs the simul
 | IQ DAC (AWG) | knob: drive voltage | 0 … 6 Vpp |
 | waveplate, polarizer | rotation mount: angle | −90° … +90° |
 | polarization controller | each paddle: angle | −90° … +90° |
+| fiber launch | micrometers: stage X, Y; stage Z; tilt screws: tilt X, Y | ±10 µm; ±300 µm; ±60 mrad |
 
 **Plugging cables.**
 - **Plug:** click an open jack, then the jack it should connect to; open jacks have dust caps. Or use *Plug…* and *Connect here* in the panels.

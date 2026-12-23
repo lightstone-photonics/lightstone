@@ -67,6 +67,57 @@ export function drawReadout(g, w, h, title, disp, lines = []) {
   }
 }
 
+// ---- handheld optical power meter: a backlit LCD with large digits ---------------------------------
+/**
+ * Power meter screen: the reading in large digits (dBm), the same in W below, an auto range (the
+ * decade above the reading) with a bar of the reading in it. `watts`: the power meter's average
+ * power, or null before a run.
+ */
+export function drawPowerMeter(g, w, h, watts) {
+  const LCD = '#dfe7de', INKP = '#10161a', DIMP = '#56635c';
+  g.fillStyle = LCD;
+  g.fillRect(0, 0, w, h);
+  const sans = (px, bold = true) => `${bold ? 'bold ' : ''}${px}px system-ui, "Helvetica Neue", Arial, sans-serif`;
+  const put = (s, x, y, font, color = INKP, align = 'left') => {
+    g.font = font;
+    g.fillStyle = color;
+    g.textAlign = align;
+    g.textBaseline = 'alphabetic';
+    g.fillText(s, x, y);
+  };
+  // Status bar.
+  g.fillStyle = '#2c3a33';
+  g.fillRect(0, 0, w, h * 0.12);
+  put('POWER', w * 0.03, h * 0.09, sans(h * 0.07), LCD);
+  put('RANGE AUTO', w * 0.97, h * 0.09, sans(h * 0.07, false), LCD, 'right');
+  if (!(watts > 0)) {
+    put('– – –', w / 2, h * 0.55, sans(h * 0.3), DIMP, 'center');
+    return;
+  }
+  const dbm = 10 * Math.log10(watts / 1e-3);
+  // Large digits, the unit beside them.
+  const main = dbm.toFixed(2);
+  let fs = h * 0.42;
+  g.font = sans(fs);
+  while (g.measureText(main).width > w * 0.62 && fs > 10) g.font = sans((fs *= 0.92));
+  put(main, w * 0.7, h * 0.56, sans(fs), INKP, 'right');
+  put('dBm', w * 0.72, h * 0.56, sans(h * 0.12), INKP);
+  // The reading in watts, with an SI prefix.
+  put(siu(watts, 'W', 4), w * 0.7, h * 0.72, sans(h * 0.12, false), INKP, 'right');
+  // Range bar: the decade above the reading.
+  const range = 10 ** Math.ceil(Math.log10(watts) + 1e-9);
+  const bx = w * 0.04, by = h * 0.77, bw = w * 0.92, bh = h * 0.07;
+  g.strokeStyle = INKP;
+  g.lineWidth = Math.max(1, h / 160);
+  g.strokeRect(bx, by, bw, bh);
+  g.fillStyle = INKP;
+  g.fillRect(bx, by, bw * Math.min(1, watts / range), bh);
+  for (let i = 1; i < 10; i++) g.fillRect(bx + (bw * i) / 10, by + bh, Math.max(1, h / 200), bh * 0.4);
+  put('0', bx, h * 0.94, sans(h * 0.06, false), DIMP);
+  put(siu(range, 'W'), bx + bw, h * 0.94, sans(h * 0.06, false), DIMP, 'right');
+  g.textAlign = 'left';
+}
+
 // ---- scope-style analyzer screens: the same look as the graph-mode views --------------------------
 // (ElectricalScope, ScopeEye, ConstellationView, OsaView): black plot area, dotted 10 × 8
 // graticule with centre ticks, grey frame, axis readouts every second division, the channel

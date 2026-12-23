@@ -237,14 +237,31 @@ pub fn lg_field(md: LgMode, w: f64, rho: f64, theta: f64) -> f64 {
     c * s.powi(l as i32) * laguerre(md.p, l, s * s) * (-(rho * rho) / (w * w)).exp() * ang
 }
 
+/// Gaussian beam at the facet (`eq:launch-focus`): a beam of waist w₀ = `beam_radius` whose
+/// waist lies `defocus` = z before the facet has the radius w(z) = w₀√(1 + (z/z_R)²) and the
+/// wavefront curvature 1/R(z) = z/(z² + z_R²), z_R = πw₀²/λ (in air). Returns (w, k/(2R)), the
+/// field's quadratic phase coefficient: E ∝ exp(−ρ²/w² − j·k ρ²/(2R)).
+pub fn facet_beam(w0: f64, defocus: f64, wavelength: f64) -> (f64, f64) {
+    let z = defocus;
+    let zr = PI * w0 * w0 / wavelength;
+    let w = w0 * (1.0 + (z / zr).powi(2)).sqrt();
+    let k = 2.0 * PI / wavelength;
+    (w, k * z / (2.0 * (z * z + zr * zr)))
+}
+
 /// Couple the multimode VCSEL launch (incoherent equal-power mixture of LG modes, see
 /// [`LaunchConfig`]) into the fiber modes. `eq:launch-incoherent`
 pub fn couple_launch(set: &ModeSet, launch: &LaunchConfig, angular_points: usize) -> Coupling {
     let lgs = lg_modes(launch.vcsel_mode_groups);
-    let w = launch.beam_radius;
+    // Each LG mode of waist w₀ spreads alike away from its waist; the Gouy phases differ per
+    // mode but drop out of an incoherent mixture.
+    let (w, curv) = facet_beam(launch.beam_radius, launch.defocus, set.wavelength);
     let k0 = 2.0 * PI / set.wavelength;
     let kx = k0 * launch.tilt.sin();
+    let ky = k0 * launch.tilt_y.sin();
     let dx = launch.offset;
+    let dy = launch.offset_y;
+    let doff = (dx * dx + dy * dy).sqrt();
     let share = 1.0 / lgs.len() as f64;
     // Rings farther than this from the beam center carry < e^-40 of any LG mode's field.
     let reach = w * ((2.0 * launch.vcsel_mode_groups.max(1) as f64).sqrt() + 6.5);
@@ -267,7 +284,7 @@ pub fn couple_launch(set: &ModeSet, launch: &LaunchConfig, angular_points: usize
             let (s, co) = phi.sin_cos();
             let x = r * co;
             let y = r * s;
-            let (bx, by) = (x - dx, y);
+            let (bx, by) = (x - dx, y - dy);
             let rho2 = bx * bx + by * by;
             let rho = rho2.sqrt();
             let (ct, st) = if rho > 0.0 {
@@ -289,14 +306,14 @@ pub fn couple_launch(set: &ModeSet, launch: &LaunchConfig, angular_points: usize
                 sl[l] = sl[l - 1] * ct + cl[l - 1] * st;
                 pw[l] = pw[l - 1] * sn;
             }
-            let tilt = Complex64::from_polar(1.0, kx * x);
+            let tilt = Complex64::from_polar(1.0, kx * x + ky * y - curv * rho2);
             for ((o, &lg), &c) in out.iter_mut().zip(&lgs).zip(&consts) {
                 let l = lg.l as usize;
                 let ang = if lg.sin { sl[l] } else { cl[l] };
                 *o = tilt * (c * pw[l] * laguerre(lg.p, lg.l, lag_x) * env * ang);
             }
         },
-        |r| (r - dx.abs()).abs() <= reach,
+        |r| (r - doff).abs() <= reach,
         angular_points,
         &vec![Some(1.0); lgs.len()],
     );
@@ -324,18 +341,21 @@ pub fn couple_launch(set: &ModeSet, launch: &LaunchConfig, angular_points: usize
 /// Couple the Gaussian launch beam described by `launch` into the modes of `set`.
 pub fn couple_gaussian(set: &ModeSet, launch: &LaunchConfig, angular_points: usize) -> Coupling {
     let w = launch.beam_radius;
+    let (w, curv) = facet_beam(w, launch.defocus, set.wavelength);
     let amp = (2.0 / (PI * w * w)).sqrt();
     let k0 = 2.0 * PI / set.wavelength;
     let kx = k0 * launch.tilt.sin();
-    let dx = launch.offset;
+    let ky = k0 * launch.tilt_y.sin();
+    let (dx, dy) = (launch.offset, launch.offset_y);
     couple_field(
         set,
         |r, phi| {
             let (s, c) = phi.sin_cos();
             let x = r * c;
             let y = r * s;
-            let mag = amp * (-((x - dx).powi(2) + y * y) / (w * w)).exp();
-            Complex64::from_polar(mag, kx * x)
+            let rho2 = (x - dx).powi(2) + (y - dy).powi(2);
+            let mag = amp * (-rho2 / (w * w)).exp();
+            Complex64::from_polar(mag, kx * x + ky * y - curv * rho2)
         },
         angular_points,
         Some(1.0),
@@ -390,6 +410,7 @@ mod tests {
                     beam_radius: w0,
                     offset: 0.0,
                     tilt: 0.0,
+                    ..LaunchConfig::default()
                 },
                 DEFAULT_ANGULAR_POINTS,
             );
@@ -400,6 +421,138 @@ mod tests {
                 "w0 {w0}: {eta} vs {exact}"
             );
         }
+    }
+
+    /// The LP01 field of the parabolic fiber is Gaussian with w₁² = 2a²/V, so the coupling of a
+    /// Gaussian launch has closed forms (Joyce & DeLoach 1984; V29).
+    fn lp01_w(set: &ModeSet) -> f64 {
+        (2.0 * set.core_radius.powi(2) / set.v_number).sqrt()
+    }
+    fn lp01(set: &ModeSet, l: LaunchConfig) -> f64 {
+        let c = couple_launch(
+            set,
+            &LaunchConfig {
+                vcsel_mode_groups: 1,
+                ..l
+            },
+            DEFAULT_ANGULAR_POINTS,
+        );
+        c.modes[0].power
+    }
+
+    /// V29 L1: lateral offset in x and y, η = η₀·exp(−2d²/(w₀² + w₁²)).
+    #[test]
+    fn v29_l1_offset() {
+        let set = om4_parabolic();
+        let w1 = lp01_w(&set);
+        for (w0, dx, dy) in [
+            (w1, 3e-6, 0.0),
+            (w1, 0.0, 3e-6),
+            (5e-6, 2e-6, 2e-6),
+            (9e-6, 4e-6, -1e-6),
+        ] {
+            let eta = lp01(
+                &set,
+                LaunchConfig {
+                    beam_radius: w0,
+                    offset: dx,
+                    offset_y: dy,
+                    ..LaunchConfig::default()
+                },
+            );
+            let d2 = dx * dx + dy * dy;
+            let exact = (2.0 * w0 * w1 / (w0 * w0 + w1 * w1)).powi(2)
+                * (-2.0 * d2 / (w0 * w0 + w1 * w1)).exp();
+            assert!(
+                ((eta - exact) / exact).abs() < 2e-3,
+                "w0 {w0} d ({dx}, {dy}): {eta} vs {exact}"
+            );
+        }
+    }
+
+    /// V29 L2: tilt in x and y, η = η₀·exp(−k²θ²w₀²w₁²/(2(w₀² + w₁²))).
+    #[test]
+    fn v29_l2_tilt() {
+        let set = om4_parabolic();
+        let w1 = lp01_w(&set);
+        let k = 2.0 * PI / set.wavelength;
+        for (w0, tx, ty) in [(w1, 0.02, 0.0), (w1, 0.0, 0.02), (5e-6, 0.015, 0.015)] {
+            let eta = lp01(
+                &set,
+                LaunchConfig {
+                    beam_radius: w0,
+                    tilt: tx,
+                    tilt_y: ty,
+                    ..LaunchConfig::default()
+                },
+            );
+            let kt2 = k * k * (tx.sin().powi(2) + ty.sin().powi(2));
+            let exact = (2.0 * w0 * w1 / (w0 * w0 + w1 * w1)).powi(2)
+                * (-kt2 * w0 * w0 * w1 * w1 / (2.0 * (w0 * w0 + w1 * w1))).exp();
+            assert!(
+                ((eta - exact) / exact).abs() < 2e-3,
+                "w0 {w0} θ ({tx}, {ty}): {eta} vs {exact}"
+            );
+        }
+    }
+
+    /// V29 L3: focus error z, η = 4 / ((w/w₁ + w₁/w)² + (k w w₁/(2R))²) with w = w(z), R = R(z);
+    /// for a matched waist 1/(1 + (z/(2z_R))²).
+    #[test]
+    fn v29_l3_defocus() {
+        let set = om4_parabolic();
+        let w1 = lp01_w(&set);
+        let lam = set.wavelength;
+        let k = 2.0 * PI / lam;
+        for (w0, z) in [(w1, 50e-6), (w1, -80e-6), (5e-6, 30e-6), (9e-6, 200e-6)] {
+            let eta = lp01(
+                &set,
+                LaunchConfig {
+                    beam_radius: w0,
+                    defocus: z,
+                    ..LaunchConfig::default()
+                },
+            );
+            let zr = PI * w0 * w0 / lam;
+            let w = w0 * (1.0 + (z / zr).powi(2)).sqrt();
+            let inv_r = z / (z * z + zr * zr);
+            let exact = 4.0 / ((w / w1 + w1 / w).powi(2) + (k * w * w1 * inv_r / 2.0).powi(2));
+            assert!(
+                ((eta - exact) / exact).abs() < 2e-3,
+                "w0 {w0} z {z}: {eta} vs {exact}"
+            );
+            if w0 == w1 {
+                let simple = 1.0 / (1.0 + (z / (2.0 * zr)).powi(2));
+                assert!((exact - simple).abs() < 1e-12);
+            }
+        }
+    }
+
+    /// V29 L4: couple_gaussian (single-mode Gaussian launch) agrees with couple_launch for one
+    /// mode group with offset, tilt and defocus together; power is conserved.
+    #[test]
+    fn v29_l4_combined() {
+        let set = om4_parabolic();
+        let l = LaunchConfig {
+            vcsel_mode_groups: 1,
+            beam_radius: 6e-6,
+            offset: 2e-6,
+            offset_y: -1e-6,
+            tilt: 0.01,
+            tilt_y: -0.008,
+            defocus: 40e-6,
+        };
+        let a = couple_launch(&set, &l, DEFAULT_ANGULAR_POINTS);
+        let b = couple_gaussian(&set, &l, DEFAULT_ANGULAR_POINTS);
+        for (x, y) in a.modes.iter().zip(&b.modes) {
+            assert!(
+                (x.power - y.power).abs() < 1e-9,
+                "{} vs {}",
+                x.power,
+                y.power
+            );
+        }
+        assert!(a.guided_fraction <= 1.0 + 1e-9 && a.guided_fraction > 0.5);
     }
 
     /// V5: power conservation — Σ|c|² ≤ 1, and = 1 for an input that is itself a mode.
@@ -414,6 +567,7 @@ mod tests {
                     beam_radius: 6e-6,
                     offset: off,
                     tilt,
+                    ..LaunchConfig::default()
                 },
                 DEFAULT_ANGULAR_POINTS,
             );
@@ -456,6 +610,7 @@ mod tests {
                     beam_radius: 6e-6,
                     offset: off,
                     tilt: 0.0,
+                    ..LaunchConfig::default()
                 },
                 DEFAULT_ANGULAR_POINTS,
             )
@@ -489,6 +644,7 @@ mod tests {
                     beam_radius: 6e-6,
                     offset: off,
                     tilt: 0.0,
+                    ..LaunchConfig::default()
                 },
                 DEFAULT_ANGULAR_POINTS,
             );
@@ -560,6 +716,7 @@ mod launch_tests {
             vcsel_mode_groups: 1,
             offset: 7e-6,
             tilt: 0.02,
+            ..LaunchConfig::default()
         };
         let a = couple_launch(&s, &l, DEFAULT_ANGULAR_POINTS);
         let b = couple_gaussian(&s, &l, DEFAULT_ANGULAR_POINTS);

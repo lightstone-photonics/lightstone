@@ -196,7 +196,7 @@ function signTexture(kind) {
 }
 
 /**
- * The lab around the table: floor, walls, ceiling with light panels and ducts, a second bench,
+ * The lab around the table: floor, walls, ceiling with light panels and ducts,
  * an equipment rack, shelving, a door, windows and signs. Everything is far from the table so
  * the lighting and fog make it recede.
  */
@@ -297,33 +297,8 @@ export function lab(layout) {
   exit.position.set(left + 2.2, FLOOR_Y + 2.25, back + 0.011);
   g.add(exit);
 
-  // A second, farther optical table with a few parts on it, and a rack.
-  const far = new THREE.Group();
-  const steel = mat({ color: 0xaeb3ba, metalness: 0.85, roughness: 0.4, roughnessMap: surfaceMaps().brushed });
-  const tb = new THREE.Mesh(new RoundedBoxGeometry(2.4, 0.2, 1.2, 3, 0.01), steel);
-  tb.position.y = -0.1;
-  far.add(tb);
-  for (const [x, z] of [[-1.05, -0.5], [1.05, -0.5], [-1.05, 0.5], [1.05, 0.5]]) {
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.56, 0.12), mat({ color: 0x23262b, roughness: 0.6, metalness: 0.4 }));
-    leg.position.set(x, -0.48, z);
-    far.add(leg);
-  }
+  // An equipment rack at the back.
   const r = rng(7);
-  const parts = [0x2b2f36, 0x3a3f48, 0xb9bec6, 0x1f5b34];
-  for (let i = 0; i < 9; i++) {
-    const b = new THREE.Mesh(new RoundedBoxGeometry(0.1 + r() * 0.2, 0.05 + r() * 0.12, 0.1 + r() * 0.2, 3, 0.006), mat({ color: parts[i % 4], metalness: 0.5, roughness: 0.4, clearcoat: 0.3 }));
-    b.position.set(-1 + r() * 2, b.geometry.parameters.height / 2, -0.4 + r() * 0.8);
-    far.add(b);
-    if (i % 3 === 0) {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.0127, 0.0127, 0.12, 20), mat({ color: 0xc8ccd2, metalness: 1, roughness: 0.25 }));
-      post.position.set(-1 + r() * 2, 0.06, -0.4 + r() * 0.8);
-      far.add(post);
-    }
-  }
-  far.position.set(left + 4.6, 0, back + 1.4);
-  for (const o of far.children) o.castShadow = o.receiveShadow = true;
-  g.add(far);
-
   const rackG = new THREE.Group();
   const rackFrame = mat({ color: 0x1a1c20, roughness: 0.5, metalness: 0.5 });
   const rk = new THREE.Mesh(new RoundedBoxGeometry(0.62, 1.9, 0.8, 2, 0.01), rackFrame);

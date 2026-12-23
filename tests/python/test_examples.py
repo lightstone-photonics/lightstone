@@ -50,6 +50,10 @@ def test_example_runs_and_channels_meet_kp4(name):
     g = lightstone.Graph.from_json((EXAMPLES / name).read_text()).run()
     kinds = {n["id"]: n["kind"] for n in g.config["nodes"]}
     analyzers = [i for i, k in kinds.items() if k in ("pam4_analyzer", "coherent_receiver", "coherent_dsp")]
+    if not analyzers and any(k == "power_meter" for k in kinds.values()) and not any(k == "tdecq" for k in kinds.values()):
+        # Power-only examples (fiber launch): every power meter reads light.
+        assert all(g.report(i)["average_power"] > 0 for i, k in kinds.items() if k == "power_meter"), name
+        return
     if not analyzers:
         # Transmitter-only examples (e.g. the V21 validation graph) measure TDECQ instead.
         tq = [i for i, k in kinds.items() if k == "tdecq"]

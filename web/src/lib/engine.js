@@ -9,6 +9,7 @@ export function createEngine() {
     sweep: { busy: false, pending: null, resolve: new Map() },
     eye: { busy: false, pending: null, resolve: new Map() },
     trace: { busy: false, pending: null, resolve: new Map() },
+    map: { busy: false, pending: null, resolve: new Map() },
   };
   let onReady;
   const ready = new Promise((r) => (onReady = r));
@@ -26,7 +27,7 @@ export function createEngine() {
   worker.onmessage = (ev) => {
     const m = ev.data;
     if (m.type === 'ready') return onReady(m);
-    const channel = { graph: 'graph', sweep_point: 'sweep', eye_window: 'eye', trace: 'trace' }[m.type] ?? null;
+    const channel = { graph: 'graph', sweep_point: 'sweep', eye_window: 'eye', trace: 'trace', launch_map: 'map' }[m.type] ?? null;
     const chs = channel ? [channels[channel]] : Object.values(channels);
     for (const ch of chs) {
       const r = ch.resolve.get(m.id);
@@ -59,5 +60,7 @@ export function createEngine() {
     eyeWindow: (w) => request('eye', { type: 'eye_window', ...w }),
     /** Waveforms at inputs of an electrical analyzer (scope time view): { node, ports, first, count } → { traces: [Float32Array] }. */
     traces: (w) => request('trace', { type: 'trace', ...w }),
+    /** Alignment map of a fiber launch: { fiber, a, spanA, b, spanB, n } → { map: Float64Array } (row-major, top = +spanB). */
+    launchMap: (w) => request('map', { type: 'launch_map', ...w }),
   };
 }

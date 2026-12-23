@@ -17,6 +17,7 @@
 //!   (signal-spec 3.3).
 
 pub mod align;
+pub mod camera;
 pub mod coherent;
 pub mod component;
 pub mod components;
@@ -29,6 +30,7 @@ pub mod example;
 pub mod ffe;
 pub mod fiber;
 pub mod graph;
+pub mod launch;
 pub mod link;
 pub mod material;
 pub mod modes;

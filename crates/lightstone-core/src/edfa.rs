@@ -1240,6 +1240,7 @@ impl Component for PumpLaser {
                     tilt: 0.0,
                     factor: 1.0,
                     launch_groups: (!p.cladding).then(|| vec![(p.group, 1.0)]),
+                    beam: None,
                 },
                 h_extra: None,
                 jones: None,

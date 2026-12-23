@@ -10,7 +10,7 @@
    * light path with its power budget; warnings and laser classes stand on the parts.
    */
   import { onMount } from 'svelte';
-  import { partsList, CONTROLS } from './layout.js';
+  import { partsList, controlsOf } from './layout.js';
   import { benchChecks, lightPath, plugPair } from './checks.js';
   import { get } from '../params.js';
   import { eyeStream } from '../eyeStream.js';
@@ -418,15 +418,7 @@
   const selChecks = $derived(selNode ? checks.filter((c) => c.node === selNode.id) : []);
   const hasLight = (id) => (ports[id]?.inputs ?? []).concat(ports[id]?.outputs ?? []).some((p) => p.type === 'optical');
   /** Controls of the selected part (also as sliders in the panel). */
-  const selControls = $derived.by(() => {
-    if (!selNode || !CONTROLS[selNode.kind]) return [];
-    const c = CONTROLS[selNode.kind];
-    if (c.path.includes('#')) {
-      const n = (selNode.params?.loops ?? [3, 6, 3]).length;
-      return Array.from({ length: n }, (_, i) => ({ node: selNode.id, ...c, path: c.path.replace('#', String(i)), label: c.label.replace('#', String(i + 1)) }));
-    }
-    return [{ node: selNode.id, ...c }];
-  });
+  const selControls = $derived(selNode ? controlsOf(selNode.kind, selNode.params ?? {}, selNode.id) : []);
   const dbmTxt = (w) => (w > 0 ? `${(10 * Math.log10(w / 1e-3)).toFixed(1)}` : '—');
   /** Jacks of the selected part with what they are plugged to (data references left out). */
   const selJacks = $derived.by(() => {

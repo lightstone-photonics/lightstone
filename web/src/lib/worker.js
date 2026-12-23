@@ -60,6 +60,10 @@ self.onmessage = async (ev) => {
       // Scope view: a zoomed window or a chunk of symbols of an eye from the last editor run.
       const counts = graph.eye_window(msg.node, msg.width, msg.height, msg.t0, msg.t1, msg.vLo, msg.vHi, msg.first, msg.count);
       self.postMessage({ type: 'eye_window', id: msg.id, counts }, [counts.buffer]);
+    } else if (msg.type === 'launch_map') {
+      // Alignment map of a fiber launch (coupled fraction over two stage axes), from the last run.
+      const map = graph.launch_map(msg.fiber, msg.a, msg.spanA, msg.b, msg.spanB, msg.n);
+      self.postMessage({ type: 'launch_map', id: msg.id, map }, [map.buffer]);
     } else if (msg.type === 'trace') {
       // Electrical scope, time view: noiseless + noisy samples of each requested input.
       const traces = msg.ports.map((p) => graph.trace(msg.node, p, msg.first, msg.count));

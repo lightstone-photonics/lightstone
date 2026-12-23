@@ -1475,7 +1475,7 @@
     </aside>
   </div>
   {#if benchOpen}
-    <Bench3D {graph} {ports} {portValues} {reports} eyes={result?.eyes ?? {}} {warnings} {issues} {selected} margins={Object.fromEntries(Object.keys(margins).map((k) => [k, marginOf(k)]).filter(([, v]) => v))}
+    <Bench3D {engine} {graph} {ports} {portValues} {reports} eyes={result?.eyes ?? {}} {warnings} {issues} {selected} margins={Object.fromEntries(Object.keys(margins).map((k) => [k, marginOf(k)]).filter(([, v]) => v))}
       labelOf={(k) => LABEL[k] ?? k} displayOf={display} badgeOf={badge}
       onselect={(id) => select(id)} onclose={() => (benchOpen = false)}
       onparam={(id, path, value) => {

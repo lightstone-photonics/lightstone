@@ -13,6 +13,7 @@
   import { partsList, CONTROLS } from './layout.js';
   import { benchChecks, lightPath, plugPair } from './checks.js';
   import { get } from '../params.js';
+  import { eyeStream } from '../eyeStream.js';
 
   let {
     graph,
@@ -23,6 +24,7 @@
     warnings = [],
     issues = [],
     margins = {},
+    engine = null,
     selected = null,
     labelOf = (k) => k,
     displayOf = () => null,
@@ -40,6 +42,8 @@
   let ready = $state(false);
   let showLight = $state(true);
   let showLabels = $state(true);
+  // Eye screens: the last `eyePersist` symbols stream live (0 = the build-up animation).
+  let eyePersist = $state(200);
   let realistic = $state(false); // ambient occlusion, bloom (off: plain render, faster)
   let hover = $state(null); // { x, y, title, lines }
   let info = $state({ parts: 0, cables: 0 });
@@ -347,6 +351,7 @@
           return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height };
         };
         canvas.benchFocus = (id) => focusOn(id);
+        canvas.benchEyeStream = (id) => eyeFrames[id] ?? null;
         ro = new ResizeObserver(resize);
         ro.observe(canvas.parentElement);
         loop();
@@ -363,6 +368,39 @@
       bench?.dispose();
       renderer?.dispose();
     };
+  });
+
+  // Streams of the eye screens, restarted when an eye's result or the persistence changes.
+  let streams = {};
+  const eyeFrames = {}; // id → { held, at } of the latest streamed frame (tests read it)
+  $effect(() => {
+    const want = {};
+    if (engine && ready && eyePersist > 0) {
+      for (const n of graph?.nodes ?? []) {
+        const r = reports?.[n.id];
+        if (n.kind !== 'eye_diagram' || !r?.width || !(eyes?.[n.id]?.length)) continue;
+        want[n.id] = JSON.stringify([r.width, r.height, r.v_min, r.v_max, r.traces ?? r.symbols, eyes[n.id].length, eyePersist, portValues]);
+      }
+    }
+    for (const [id, s] of Object.entries(streams)) {
+      if (want[id] === s.key) continue;
+      s.handle.stop();
+      bench?.setStream(id, null);
+      delete streams[id];
+    }
+    for (const [id, key] of Object.entries(want)) {
+      if (streams[id]) continue;
+      const r = reports[id];
+      const handle = eyeStream({
+        engine, node: id, width: r.width, height: r.height, view: { t0: -1, t1: 1, vLo: r.v_min, vHi: r.v_max },
+        total: r.traces ?? r.symbols ?? 0, persist: eyePersist, onframe: (counts, at) => { bench?.setStream(id, counts); eyeFrames[id] = at; },
+      });
+      streams[id] = { key, handle };
+    }
+  });
+  $effect(() => () => {
+    for (const s of Object.values(streams)) s.handle.stop();
+    streams = {};
   });
 
   // Live: update when the graph, the results or the display options change.
@@ -436,6 +474,14 @@
     <div class="opts">
       <label><input type="checkbox" bind:checked={showLight} /> Light in the patch cords (brightness = power)</label>
       <label><input type="checkbox" bind:checked={showLabels} /> Labels</label>
+      <label class="row3">Eye screens
+        <select class="eyepersist" bind:value={eyePersist} aria-label="Persistence of the eye screens">
+          <option value={50}>live, last 50 UI</option>
+          <option value={200}>live, last 200 UI</option>
+          <option value={1000}>live, last 1000 UI</option>
+          <option value={0}>build-up of the whole pattern</option>
+        </select>
+      </label>
       <label><input type="checkbox" bind:checked={realistic} /> Realistic rendering (slower)</label>
       <div class="btns">
         <button type="button" onclick={() => fit()} disabled={!ready}>Reset view</button>
@@ -581,6 +627,7 @@
   h3 { font-size: 0.85rem; margin: 0.9rem 0 0.3rem; color: #aab3c5; }
   .hint { font-size: 0.78rem; color: #8a93a8; margin: 0.4rem 0; }
   .opts label { display: block; margin: 0.25rem 0; }
+  .opts select { margin-left: 0.4rem; background: #1d2333; color: #e6ebf5; border: 1px solid #39425a; border-radius: 4px; }
   .btns { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.4rem; }
   button { background: #1d2333; color: #e6ebf5; border: 1px solid #39425a; border-radius: 4px; padding: 0.2rem 0.55rem; cursor: pointer; font-size: 0.82rem; }
   button:disabled { opacity: 0.45; }

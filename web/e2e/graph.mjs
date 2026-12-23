@@ -1219,6 +1219,19 @@ await p4.screenshot({ path: `${process.env.SCREENSHOT ?? 'graph'}-eye-stream.png
 await p4.locator('.scope.full button.runstop').click();
 await p4.keyboard.press('Escape');
 check(/^last 200 UI · at symbol \d+$/.test(s1) && s1 !== s2, `streaming eye: “${s1}” → “${s2}”`);
+// The 3D bench's scope screen streams the eye too (last 200 UI, sliding through the pattern).
+await p4.click('button.bench3d');
+await p4.waitForSelector('.bench canvas.gl[data-ready="1"]', { timeout: 90000 });
+await p4.waitForFunction(() => document.querySelector('.bench canvas.gl').benchEyeStream?.('eye'), null, { timeout: 30000 });
+const e1 = await p4.$eval('.bench canvas.gl', (c) => c.benchEyeStream('eye'));
+await p4.waitForTimeout(1500);
+const e2 = await p4.$eval('.bench canvas.gl', (c) => c.benchEyeStream('eye'));
+await p4.locator('.bench .parts button.pid:text-is("eye")').click();
+await p4.waitForTimeout(1500);
+await p4.screenshot({ path: `${process.env.SCREENSHOT ?? 'graph'}-bench-eye.png` });
+await p4.keyboard.press('Escape');
+await p4.waitForSelector('.bench', { state: 'detached', timeout: 5000 });
+check(e1.held <= 200 && e2.held <= 200 && e2.held > 150 && e1.at !== e2.at, `3D bench eye screen streams: ${e1.held} UI at symbol ${e1.at} → ${e2.held} UI at ${e2.at}`);
 await p4.goto('http://localhost:4175/?example=coherent-parts-32gbd');
 await p4.waitForFunction(() => /BER/.test(document.querySelector('.svelte-flow__node[data-id="dsp"] .lcd')?.textContent ?? ''), null, { timeout: 90000 });
 await p4.locator('.svelte-flow__node[data-id="dsp"]').click();

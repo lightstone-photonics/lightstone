@@ -31,7 +31,7 @@ Cables between table parts lie on the table. Cables to the shelf run along the t
 | coherent DSP, coherent receiver | constellation density, with BER and SNR |
 | optical spectrum analyzer | spectrum (10 dB/div) |
 | electrical spectrum analyzer | signal and noise spectrum |
-| eye diagram | colour-graded eye |
+| eye diagram | live colour-graded eye: the last 50, 200 or 1000 symbols sliding through the pattern (*Eye screens* in the panel), or the build-up of the whole pattern |
 | PAM-4 analyzer, TDECQ | the node's readout (SER, BER, TDECQ …) |
 | Poincaré analyzer | the sources' polarization states, seen along s₃ |
 | power meter, EDFA, lasers, attenuator | their readout or settings |

@@ -725,7 +725,13 @@ function partModel(p, ctx) {
         { onScreen: (c, m) => r?.frequency && c && ctx.live?.(p.id, { canvas: c, mesh: m, mode: 'sweep', draw: (x, cw, ch, ph) => S.drawEsa(x, cw, ch, r, ph) }), name: 'ELECTRICAL SPECTRUM ANALYZER', sub: `0–${((ctx.settings?.baud ?? 53.125e9) * (q.stop_rel ?? 1) / 1e9).toFixed(0)} GHz` });
     case 'eye_diagram':
       return instrument(M, H, w, h, d, (x, cw, ch) => S.drawEye(x, cw, ch, r, ctx.eyes?.[p.id]),
-        { onScreen: (c, m) => ctx.eyes?.[p.id] && c && ctx.live?.(p.id, { canvas: c, mesh: m, mode: 'acq', build: 12, period: 16, draw: (x, cw, ch, ph) => S.drawEye(x, cw, ch, r, ctx.eyes[p.id], ph * ph) }), body: M.dark, name: 'SAMPLING OSCILLOSCOPE', sub: `eye diagram · ${((ctx.settings?.baud ?? 53.125e9) / 1e9).toFixed(2)} GBd` });
+        // Live: the streamed last symbols (rolling persistence) if the bench streams this eye,
+        // else the build-up animation of the run's whole eye.
+        { onScreen: (c, m) => ctx.eyes?.[p.id] && c && ctx.live?.(p.id, { canvas: c, mesh: m, mode: 'acq', build: 12, period: 16,
+          draw: (x, cw, ch, ph) => {
+            const st = ctx.streamOf?.(p.id);
+            return st ? S.drawEye(x, cw, ch, r, st, 1) : S.drawEye(x, cw, ch, r, ctx.eyes[p.id], ph * ph);
+          } }), body: M.dark, name: 'SAMPLING OSCILLOSCOPE', sub: `eye diagram · ${((ctx.settings?.baud ?? 53.125e9) / 1e9).toFixed(2)} GBd` });
     case 'pam4_analyzer':
     case 'tdecq':
       return instrument(M, H, w, h, d, (x, cw, ch) => S.drawReadout(x, cw, ch, p.kind === 'tdecq' ? 'TDECQ' : 'PAM-4 / NRZ analysis', ctx.display),
@@ -992,6 +998,7 @@ export function createBench(graph, opts = {}) {
   let selectedId = null;
   let marker = null;
   const liveScreens = new Map(); // id → { canvas, mesh, draw } screens that animate
+  const streams = new Map(); // eye node id → streamed counts (latest frame)
 
   function update(g, o = {}) {
     const layout = benchLayout(g, o.ports ?? {}, o.portValues ?? {});
@@ -1041,7 +1048,7 @@ export function createBench(graph, opts = {}) {
         const display = o.displayOf ? o.displayOf(p.kind, p.params, report) : null;
         const grp = new THREE.Group();
         liveScreens.delete(p.id);
-        grp.add(partModel(p, { M, H, report, eyes: o.eyes, display, inPower: inPower[p.id], settings, live: (id, e) => liveScreens.set(id, e) }));
+        grp.add(partModel(p, { M, H, report, eyes: o.eyes, display, inPower: inPower[p.id], settings, live: (id, e) => liveScreens.set(id, e), streamOf: (id) => streams.get(id) }));
         const cs = p.place === 'table' ? contact(shadowMat, p.w, p.d) : null;
         if (cs) grp.add(cs);
         grp.position.set(p.x, p.y, p.z);
@@ -1237,7 +1244,12 @@ export function createBench(graph, opts = {}) {
   }
 
   update(graph, opts);
-  return Object.assign(api, { update, select, hit, scaleLabels, dispose, tick });
+  /** Streamed eye of node `id` (counts as the run's eye), or null to go back to the build-up. */
+  function setStream(id, counts) {
+    if (counts) streams.set(id, counts);
+    else streams.delete(id);
+  }
+  return Object.assign(api, { update, select, hit, scaleLabels, dispose, tick, setStream });
 }
 
 /** The node id under a ray (THREE.Raycaster), or null. Contact shadows are not hit targets. */

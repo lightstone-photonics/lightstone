@@ -22,6 +22,7 @@
     eyes = {},
     warnings = [],
     issues = [],
+    margins = {},
     selected = null,
     labelOf = (k) => k,
     displayOf = () => null,
@@ -142,12 +143,26 @@
     } else renderer.render(bench.scene, camera);
   }
 
+  // Frame budget: the animated instruments render continuously, but a frame never starts
+  // before the previous one has had the same time again for input and the simulation, so
+  // rendering uses at most about half the main thread (slow GPUs, software rendering). Camera
+  // moves draw at once; nothing is drawn while the page is hidden.
+  let lastFrame = 0;
+  let frameMs = 0;
+  let wantDraw = true;
   function loop() {
     raf = requestAnimationFrame(loop);
-    controls.update();
+    const moving = controls.update();
+    const now = performance.now();
+    if (document.hidden) return;
+    if (!moving && !wantDraw && now - lastFrame < frameMs) return;
+    wantDraw = false;
     bench.scaleLabels(camera);
-    bench.tick?.(performance.now() / 1000);
+    bench.tick?.(now / 1000);
     draw();
+    const took = performance.now() - now;
+    frameMs = 0.8 * frameMs + 0.2 * took; // smoothed cost of a frame
+    lastFrame = performance.now();
     if (!ready) ready = true;
   }
 
@@ -508,6 +523,10 @@
           {@const n = graph.nodes.find((x) => x.id === a)}
           {@const d = n ? displayOf(n.kind, n.params ?? {}, reports[a]) : null}
           {#if d?.main}<p class="end"><b>{a}</b>: {d.main.label} {d.main.value} {d.main.unit}{#each (d.rows ?? []).slice(0, 2) as [k, v]} · {k} {v}{/each}</p>{/if}
+          {#if margins[a]}
+            {@const m = margins[a]}
+            <p class="end margin">{m.closes ? `Margin ${m.margin >= 0 ? '+' : ''}${m.margin.toFixed(1)} dB · sensitivity ${m.sensitivityDbm.toFixed(1)} dBm at BER ${m.target.toExponential(1)} (loss added at ${m.at.to})` : 'Misses the BER target (margin < 0 dB)'}{m.stale ? ' · stale' : ''}</p>
+          {/if}
         {/each}
         <p class="hint">In: total power arriving; out: total leaving its optical outputs (average power from the last run).</p>
       </div>
@@ -592,6 +611,7 @@
   td.gain { color: #8df0a6; }
   td.loss { color: #ffb4ab; }
   .end { margin: 0.25rem 0; font-size: 0.8rem; color: #c9d1e0; }
+  .end.margin { color: #8df0a6; }
   table.jacks td.peer { text-align: left; color: #b9d7ff; }
   .dim { color: #8a93a8; }
   ul { margin: 0; padding: 0; list-style: none; }

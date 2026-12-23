@@ -21,6 +21,10 @@
   let mk = $state({ x1: -0.25, x2: 0.25, y1: 0, y2: 0 });
   let hover = $state(null); // { t, v, hits }
   let acq = $state('stopped'); // 'stopped' | 'run' | 'single'
+  // Persistence in Run: the last `persist` symbols stay on screen while the acquisition slides
+  // through the pattern (a live, wobbling eye like a sampling scope with short persistence);
+  // 0 = infinite (the whole pattern fills the screen, then restarts).
+  let persist = $state(200);
   let error = $state('');
   let canvas = $state();
   let wrap = $state();
@@ -99,12 +103,57 @@
   const ACQ_STEP_MS = 40;
   const ACQ_PAUSE_MS = 700;
 
+  // Rolling persistence: about 25 frames per persistence time, a frame every ~33 ms.
+  const ROLL_FRAME_MS = 33;
+
+  /** Run with finite persistence: add `step` symbols per frame, drop the oldest beyond `persist`. */
+  async function roll(tok) {
+    const v = { ...view };
+    const [w, h] = [W, H];
+    const n = Math.min(persist, total);
+    const step = Math.max(2, Math.round(n / 25));
+    const acc = new Uint32Array(w * h);
+    const ring = []; // [{ counts, count }] oldest first
+    let held = 0;
+    let pos = Math.floor(Math.random() * Math.max(1, total)); // a scope starts anywhere
+    shown = { counts: acc, w, h, view: v, traces: 0, rolling: true };
+    while (tok === acqTok) {
+      const t0 = performance.now();
+      let m;
+      try {
+        m = await engine.eyeWindow({ node: nodeId, width: w, height: h, t0: v.t0, t1: v.t1, vLo: v.vLo, vHi: v.vHi, first: pos, count: step });
+      } catch (e) {
+        error = String(e.message ?? e);
+        if (tok === acqTok) acq = 'stopped';
+        return;
+      }
+      if (tok !== acqTok) return;
+      if (!m) continue;
+      for (let i = 0; i < acc.length; i++) acc[i] += m.counts[i];
+      ring.push({ counts: m.counts, count: step });
+      held += step;
+      while (held - ring[0].count >= n) {
+        const old = ring.shift();
+        for (let i = 0; i < acc.length; i++) acc[i] -= old.counts[i];
+        held -= old.count;
+      }
+      pos = (pos + step) % total;
+      shown = { counts: acc, w, h, view: v, traces: held, rolling: true, at: pos };
+      await sleep(Math.max(0, ROLL_FRAME_MS - (performance.now() - t0)));
+    }
+  }
+
   /** Acquire the pattern chunk by chunk, like a scope filling its persistence display. */
   async function acquire(single) {
     const tok = ++acqTok;
     fetchTok++;
     clearTimeout(fetchTimer);
     acq = single ? 'single' : 'run';
+    if (!single && persist > 0 && persist < total) {
+      await roll(tok);
+      if (tok === acqTok) acq = 'stopped';
+      return;
+    }
     do {
       const v = { ...view };
       const [w, h] = [W, H];
@@ -466,7 +515,7 @@
     ['SER (pre-FEC)', expo(report.ser)],
     ...tdecqs.map((t) => [`TDECQ (${t.id})`, t.db == null ? '—' : `${t.db.toFixed(2)} dB`]),
   ]);
-  const acqText = $derived(`${shown?.traces ?? 0} / ${total} UI`);
+  const acqText = $derived(shown?.rolling ? `last ${shown.traces} UI · at symbol ${shown.at ?? 0}` : `${shown?.traces ?? 0} / ${total} UI`);
   const busy = $derived(acq !== 'stopped');
 </script>
 
@@ -476,7 +525,14 @@
   <div class="bar" role="toolbar" aria-label="Scope controls">
     {#if full}<span class="title">Eye “{nodeId}”</span>{/if}
     <button type="button" class="runstop" class:running={acq === 'run'} onclick={runStop} aria-pressed={acq === 'run'}
-      title="Acquire the pattern again and again (the display restarts with every pattern)">{acq === 'run' ? '■ Stop' : '▶ Run'}</button>
+      title="Acquire continuously: the last symbols of the persistence stay on screen">{acq === 'run' ? '■ Stop' : '▶ Run'}</button>
+    <select class="persist" value={persist} aria-label="Persistence in Run" title="Persistence: how many of the latest symbols stay on screen in Run"
+      onchange={(e) => { persist = Number(e.currentTarget.value); if (acq === 'run') acquire(false); }}>
+      <option value={50}>50 UI</option>
+      <option value={200}>200 UI</option>
+      <option value={1000}>1000 UI</option>
+      <option value={0}>∞ (pattern)</option>
+    </select>
     <button type="button" onclick={() => acquire(true)} title="Acquire the pattern once, symbol by symbol">Single</button>
     <button type="button" onclick={clear} title="Clear the display">Clear</button>
     <span class="sep" aria-hidden="true"></span>

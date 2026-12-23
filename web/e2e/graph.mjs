@@ -1191,6 +1191,45 @@ await p4.waitForSelector('.bench', { state: 'detached', timeout: 5000 });
 const feSelected = await p4.locator('.svelte-flow__node[data-id="fe"].selected').count();
 check(benchParts === 12 && benchCables === 14 && lit3d > 0.05 && /Coherent front end/.test(selTitle) && feSelected === 1,
   `3D bench: ${benchParts} parts, ${benchCables} cables, ${(100 * lit3d).toFixed(0)} % of the picture lit, “${selTitle.trim()}” selected from the parts list and in the editor after Escape`);
+// Link budget with simulated sensitivity: the margin at the 100G SR lane's photodiode (KP4) and
+// at the coherent link before the attenuator (HD-FEC), as found by bisection in Python on the
+// same engine (5.93 dB and 28.9 dB).
+await p4.goto('http://localhost:4175/?example=100g-sr-lane');
+await p4.waitForFunction(() => /SER/.test(document.querySelector('.svelte-flow__node[data-id="ana"] .lcd')?.textContent ?? ''), null, { timeout: 90000 });
+await p4.locator('.svelte-flow__node[data-id="ana"]').click();
+await p4.waitForSelector('.inspector .card.margin button.computemargin', { timeout: 30000 });
+await p4.locator('.inspector .card.margin button.computemargin').click();
+await p4.waitForFunction(() => /Margin/.test(document.querySelector('.inspector .card.margin table.budget')?.textContent ?? ''), null, { timeout: 180000 });
+const srBudget = (await p4.locator('.inspector .card.margin table.budget').textContent()).replace(/\s+/g, ' ');
+const srMargin = Number(srBudget.match(/Margin\s*\+?(-?[\d.]+) dB/)?.[1]);
+const srBadge = (await p4.locator('.svelte-flow__node[data-id="ana"] .lcd').textContent()).replace(/\s+/g, ' ');
+check(Math.abs(srMargin - 5.93) < 0.1 && /Sensitivity/.test(srBudget) && /Margin\s*\+5\.9 dB/.test(srBadge),
+  `link budget, 100G SR lane: margin ${srMargin} dB at pin.in (Python 5.93 dB), on the node “${srBadge.match(/Margin.*dBm/)?.[0]}”`);
+// The streaming eye: Run with 200 UI persistence slides through the pattern.
+await p4.locator('.svelte-flow__node[data-id="eye"]').click();
+await p4.locator('.svelte-flow__node[data-id="eye"] button.open').click();
+await p4.waitForSelector('.scope.full canvas', { timeout: 10000 });
+await p4.selectOption('.scope.full select.persist', '200');
+await p4.locator('.scope.full button.runstop').click();
+await p4.waitForTimeout(1500);
+const s1 = (await p4.locator('.scope.full .acq').textContent()).trim();
+await p4.waitForTimeout(800);
+const s2 = (await p4.locator('.scope.full .acq').textContent()).trim();
+await p4.screenshot({ path: `${process.env.SCREENSHOT ?? 'graph'}-eye-stream.png` });
+await p4.locator('.scope.full button.runstop').click();
+await p4.keyboard.press('Escape');
+check(/^last 200 UI · at symbol \d+$/.test(s1) && s1 !== s2, `streaming eye: “${s1}” → “${s2}”`);
+await p4.goto('http://localhost:4175/?example=coherent-parts-32gbd');
+await p4.waitForFunction(() => /BER/.test(document.querySelector('.svelte-flow__node[data-id="dsp"] .lcd')?.textContent ?? ''), null, { timeout: 90000 });
+await p4.locator('.svelte-flow__node[data-id="dsp"]').click();
+await p4.waitForSelector('.inspector .card.margin select.marginat', { timeout: 30000 });
+await p4.selectOption('.inspector .card.margin select.marginat', 'fib.out>att.in');
+await p4.locator('.inspector .card.margin button.computemargin').click();
+await p4.waitForFunction(() => /Margin/.test(document.querySelector('.inspector .card.margin table.budget')?.textContent ?? ''), null, { timeout: 240000 });
+const cohBudget = (await p4.locator('.inspector .card.margin table.budget').textContent()).replace(/\s+/g, ' ');
+const cohMargin = Number(cohBudget.match(/Margin\s*\+?(-?[\d.]+) dB/)?.[1]);
+check(Math.abs(cohMargin - 28.9) < 0.15 && /las/.test(cohBudget) && /fib/.test(cohBudget),
+  `link budget, coherent parts (loss before the attenuator, HD-FEC): margin ${cohMargin} dB (Python 28.9 dB)`);
 // Mode-group multiplexing over few-mode fiber: badges of the new kinds, three receivers analyzed.
 await p4.goto('http://localhost:4175/?example=mgdm-3x100g-fmf');
 await p4.waitForFunction(() => /Opened the example “Mode-group multiplexing/.test(document.querySelector('.message')?.textContent ?? '')

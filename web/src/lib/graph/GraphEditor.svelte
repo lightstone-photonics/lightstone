@@ -8,6 +8,7 @@
   import OsaView from './OsaView.svelte';
   import ConstellationView from './ConstellationView.svelte';
   import Bench3D from '../bench/Bench3D.svelte';
+  import { MARGIN_KINDS, TARGETS, linkMargin, marginPoints } from './margin.js';
   import NoteNode from './NoteNode.svelte';
   import ParamEditor from '../ParamEditor.svelte';
   import MathPanel from '../MathPanel.svelte';
@@ -95,6 +96,40 @@
   let paletteOpen = $state(false);
   // Illustrative 3D bench of the graph (docs/bench-3d.md), fullscreen.
   let benchOpen = $state(false);
+  // Link budgets with simulated sensitivity (docs/link-budget.md), per analyzer node:
+  // { key, result, running, step, error, targetKey, at } — `key` is the graph it was computed for.
+  let margins = $state({});
+  const graphKey = () => JSON.stringify([graph?.nodes, graph?.wires, graph?.settings]);
+  const marginOf = (id) => {
+    const m = margins[id];
+    return m?.result ? { ...m.result, stale: m.key !== graphKey() } : null;
+  };
+  async function computeMargin(id) {
+    const m = (margins[id] ??= {});
+    m.running = true;
+    m.error = '';
+    m.step = 0;
+    const key = graphKey();
+    const at = m.at ? (marginPoints(graph, ports, id).find((w) => `${w.from}>${w.to}` === m.at) ?? null) : null;
+    const run = async (g) => {
+      for (let i = 0; i < 3; i++) {
+        const r = await engine.sweepPoint(g, false);
+        if (r) return r.summary;
+      }
+      throw new Error('the sweep channel is busy (a sweep is running)');
+    };
+    try {
+      const res = await linkMargin({ graph: $state.snapshot(graph), ports, portValues, id, run, at, targetKey: m.targetKey ?? null,
+        onstep: (loss, ber, n) => { margins[id].step = n; margins[id].last = { loss, ber }; } });
+      margins[id] = { ...margins[id], key, result: res, running: false };
+      message = res.closes
+        ? `Link margin at “${id}”: ${res.margin.toFixed(1)} dB (${res.steps} runs).`
+        : `The link at “${id}” already misses the BER target without extra loss.`;
+    } catch (e) {
+      margins[id] = { ...margins[id], running: false, error: String(e.message ?? e) };
+    }
+    rebuild();
+  }
   // Fullscreen scope of the selected eye node (ScopeEye in the inspector), opened from the node.
   let scopeFull = $state(false);
   function openScope(id) {
@@ -249,13 +284,25 @@
       data: {
         sized: !!sz[n.id],
         onsize,
-        display: display(n.kind, n.params ?? {}, reports[n.id]),
+        display: (() => {
+          const d = display(n.kind, n.params ?? {}, reports[n.id]);
+          const m = marginOf(n.id);
+          if (!d || !m) return d;
+          const v = m.closes ? `${m.margin >= 0 ? '+' : ''}${m.margin.toFixed(1)} dB${m.atLimit ? '+' : ''}` : '< 0 dB';
+          return { ...d, rows: [...(d.rows ?? []), ['Margin', `${v}${m.stale ? ' (stale)' : ''}`], ...(m.closes ? [['Sens.', `${m.sensitivityDbm.toFixed(1)} dBm`]] : [])] };
+        })(),
         kind: n.kind,
         fiberType: n.kind === 'mmf' ? (n.params?.type ?? 'om4') : null,
         label: LABEL[n.kind] ?? n.kind,
         inputs: ports[n.id].inputs,
         outputs: ports[n.id].outputs,
-        badge: badge(n.kind, n.params ?? {}, reports[n.id]),
+        badge: (() => {
+          const b = badge(n.kind, n.params ?? {}, reports[n.id]);
+          const m = marginOf(n.id);
+          if (!m) return b;
+          const t = m.closes ? `Margin ${m.margin >= 0 ? '+' : ''}${m.margin.toFixed(1)} dB${m.atLimit ? '+' : ''} · sens. ${m.sensitivityDbm.toFixed(1)} dBm` : 'Margin < 0 dB: misses the BER target';
+          return [b, `${t}${m.stale ? ' (stale)' : ''}`].flat().filter(Boolean);
+        })(),
         eye: n.kind === 'eye_diagram' && reports[n.id] ? { counts: result?.eyes?.[n.id], meta: reports[n.id] } : null,
         poincare: n.kind === 'poincare_analyzer' ? (reports[n.id] ?? null) : null,
         constellation: ['coherent_receiver', 'coherent_dsp'].includes(n.kind) ? (reports[n.id] ?? null) : null,
@@ -1235,6 +1282,47 @@
         {#if ['coherent_receiver', 'coherent_dsp'].includes(node.kind) && reports[node.id]?.density}
           <div class="card"><ConstellationView report={reports[node.id]} nodeId={node.id} bind:full={scopeFull} /></div>
         {/if}
+        {#if MARGIN_KINDS[node.kind]}
+          {@const m = margins[node.id] ?? {}}
+          {@const r = marginOf(node.id)}
+          {@const pts = marginPoints(graph, ports, node.id)}
+          {@const dbm = (w) => (w > 0 ? (10 * Math.log10(w / 1e-3)).toFixed(1) : '—')}
+          <div class="card margin">
+            <h2>Link budget <span class="tag">simulated sensitivity</span></h2>
+            <label class="row">BER target
+              <select class="margintarget" value={m.targetKey ?? MARGIN_KINDS[node.kind]} onchange={(e) => { (margins[node.id] ??= {}).targetKey = e.currentTarget.value; }}>
+                {#each Object.entries(TARGETS) as [k, t]}<option value={k}>{t.label}</option>{/each}
+              </select>
+            </label>
+            <label class="row">Add loss at
+              <select class="marginat" value={m.at ?? (pts[0] ? `${pts[0].from}>${pts[0].to}` : '')} onchange={(e) => { (margins[node.id] ??= {}).at = e.currentTarget.value; }}>
+                {#each pts as w, i}<option value={`${w.from}>${w.to}`}>{w.from} → {w.to}{i === 0 ? ' (receiver input)' : ''}</option>{/each}
+              </select>
+            </label>
+            <p class="hint">The simulation adds loss at that point until the BER reaches the target: that loss is the margin, the power there minus the margin the receiver sensitivity (for this transmitter and channel).</p>
+            <button type="button" class="computemargin" disabled={m.running || !pts.length} onclick={() => computeMargin(node.id)}>{m.running ? `Computing… run ${m.step ?? 0}` : r ? 'Recompute' : 'Compute margin'}</button>
+            {#if m.error}<p class="err">{m.error}</p>{/if}
+            {#if r}
+              {#if r.stale}<p class="hint stale">The graph changed since: recompute for current numbers.</p>{/if}
+              <table class="pt budget">
+                <thead><tr><th>Part</th><th>Power</th><th>Δ</th></tr></thead>
+                <tbody>
+                  {#each r.rows as row, i}
+                    <tr><td>{row.id} <span class="dim">{LABEL[row.kind] ?? row.kind}</span></td><td>{dbm(row.pout)} dBm</td><td>{row.gainDb === null ? (i === 0 ? 'source' : '') : `${row.gainDb > 0 ? '+' : ''}${row.gainDb.toFixed(1)} dB`}</td></tr>
+                  {/each}
+                  <tr class="tot"><td>Power at {r.at.to}</td><td>{dbm(r.power)} dBm</td><td></td></tr>
+                  {#if r.closes}
+                    <tr><td>Sensitivity (BER {r.target.toExponential(1)})</td><td>{r.sensitivityDbm.toFixed(1)} dBm</td><td></td></tr>
+                    <tr class="tot"><td>Margin</td><td class="ok">{r.margin >= 0 ? '+' : ''}{r.margin.toFixed(1)} dB{r.atLimit ? ' or more' : ''}</td><td></td></tr>
+                  {:else}
+                    <tr class="tot"><td>Margin</td><td class="bad">&lt; 0 dB</td><td></td></tr>
+                  {/if}
+                </tbody>
+              </table>
+              <p class="hint">BER now {r.ber0 === 0 ? '0' : r.ber0.toExponential(1)} · {r.steps} simulation runs{node.kind !== 'pam4_analyzer' ? ' · counted BER, or the BER from the SNR below 10 counted errors' : ''}.{r.closes ? '' : ' The link misses the target already; the search does not go below 0 dB of extra loss.'}</p>
+            {/if}
+          </div>
+        {/if}
         {#if node.kind === 'qam_source'}
           <div class="card">
             <label class="row">Modulation format
@@ -1387,7 +1475,7 @@
     </aside>
   </div>
   {#if benchOpen}
-    <Bench3D {graph} {ports} {portValues} {reports} eyes={result?.eyes ?? {}} {warnings} {issues} {selected}
+    <Bench3D {graph} {ports} {portValues} {reports} eyes={result?.eyes ?? {}} {warnings} {issues} {selected} margins={Object.fromEntries(Object.keys(margins).map((k) => [k, marginOf(k)]).filter(([, v]) => v))}
       labelOf={(k) => LABEL[k] ?? k} displayOf={display} badgeOf={badge}
       onselect={(id) => select(id)} onclose={() => (benchOpen = false)}
       onparam={(id, path, value) => {
@@ -1523,6 +1611,11 @@
   table.pt tr.tot td { font-weight: 600; }
   .issues { margin: 0; padding-left: 1.1rem; font-size: 0.82rem; }
   .issues .error { color: #ffb4ab; }
+  .margin .ok { color: #8df0a6; font-weight: 600; }
+  .margin .bad { color: #ffb4ab; font-weight: 600; }
+  .margin .dim { color: #8a93a8; font-size: 0.72rem; }
+  .margin .stale { color: #e6d39a; }
+  .computemargin { margin: 0.3rem 0; }
   .issues .warning { color: #e6d39a; }
   .linkbtn { background: none; border: none; color: #8cc8ff; padding: 0; text-decoration: underline; font: inherit; }
   :global(.svelte-flow .svelte-flow__edge.wire .svelte-flow__edge-path) { stroke-width: 2; }

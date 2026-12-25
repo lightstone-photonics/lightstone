@@ -1358,6 +1358,30 @@ await p4.waitForFunction((s) => { const m = (document.querySelector('.svelte-flo
 const snrOff = await nlSnr();
 check(/NL φ 0\.1\d rad/.test(fibBadge) && Math.abs(snrOn - 22.6) < 0.3 && Math.abs(snrOff - 32.8) < 0.3,
   `?example=nonlinear-80km: SNR ${snrOn} dB with the Kerr effect (fiber “${fibBadge.match(/NL[^|]*/)?.[0]?.trim()}”), ${snrOff} dB switched off`);
+// Dual polarization (V32): the receiver's inspector shows X and Y and the MIMO convergence.
+await p4.goto('http://localhost:4175/?example=dp-qpsk-80km-pmd');
+await p4.waitForFunction(() => /BER/.test(document.querySelector('.svelte-flow__node[data-id="rx"] .lcd')?.textContent ?? ''), null, { timeout: 90000 });
+await p4.locator('.svelte-flow__node[data-id="rx"]').click();
+await p4.waitForSelector('.inspector .cons canvas.convplot', { timeout: 30000 });
+const consLit = () => p4.$eval('.inspector .cons canvas.iq', (c) => {
+  const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+  let h = 0;
+  for (let i = 0; i < d.length; i += 4) h = (h * 31 + d[i] + 7 * d[i + 1]) % 1000003;
+  return h;
+});
+const hx = await consLit();
+await p4.locator('.inspector .cons button.pol', { hasText: 'Y' }).click();
+await p4.waitForTimeout(300);
+const hy = await consLit();
+const dpText = (await p4.locator('.inspector .cons').textContent()).replace(/\s+/g, ' ');
+const convPx = await p4.$eval('.inspector .cons canvas.convplot', (c) => {
+  const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+  let n = 0;
+  for (let i = 0; i < d.length; i += 4) if (d[i + 2] > 200 && d[i + 1] > 180) n++;
+  return n;
+});
+check(hx !== hy && /Polarization X: BER · SNR\s*0 · /.test(dpText) && /Polarization Y: BER · SNR\s*0 · /.test(dpText) && /2×2 MIMO \(11 taps, CMA\)/.test(dpText) && convPx > 50,
+  `?example=dp-qpsk-80km-pmd: X and Y constellations differ, both error-free, MIMO convergence plot (${convPx} px)`);
 // Mode-group multiplexing over few-mode fiber: badges of the new kinds, three receivers analyzed.
 await p4.goto('http://localhost:4175/?example=mgdm-3x100g-fmf');
 await p4.waitForFunction(() => /Opened the example “Mode-group multiplexing/.test(document.querySelector('.message')?.textContent ?? '')

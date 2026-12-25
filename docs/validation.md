@@ -42,6 +42,7 @@ The references are analytic results, an independent NumPy implementation (`refer
 | V29 | Fiber launch | Lens, 3-axis stage and tilt into single-mode and multimode fiber | Gaussian-beam coupling with offset, tilt, focus error | 0.2 % |
 | V30 | Camera | Near field of a fiber's end face with speckle, spectral averaging and a CMOS/InGaAs sensor | Gaussian LP01 spot (D4σ = 2w); speckle statistics (contrast 1, 1/√2); image power = power meter | 1 %; 0.2 (contrast); 0.2 % |
 | V31 | Fiber nonlinearity | Kerr effect in single-mode fiber (SPM, XPM, FWM) by split-step at the field level, WDM signals on one joint grid | Exact SPM; soliton; Gaussian SPM broadening; linear limit; P³ growth; XPM phase; FWM power with phase matching | 10⁻¹²; 1 %; 0.5 %; 10⁻⁹; 0.15 dB/dB; 1 %; 3 % |
+| V32 | Dual polarization | DP-QPSK/DP-16-QAM, polarization-diverse receiver, 2×2 MIMO (CMA/RDE) | Error-free unmixing of rotation and PMD; 3 dB SNR of two polarizations; Gaussian BER; Manakov SPM | 0 errors; 0.5 dB; factor 2; 10⁻⁹ |
 | V28 | Coherent transmission | QAM source, IQ transmitter, coherent receiver with DSP (CD compensation, frequency and phase recovery, equalizer), single polarization, QPSK and 16-QAM | Noise-free recovery; SNR from the noise PSD; BER vs SNR (Gray QAM); OSNR relation | EVM < 10⁻³ %; 0.1 dB; statistics; 0.15 dB |
 | V29 | IQ-modulator bias and optical isolator | Static bias errors of the nested MZM (I, Q, quadrature) from parameters or a bias controller; optical isolator | Closed form of the carrier leakage; bias controller = static parameters; isolator = attenuator | 10⁻⁹; 10⁻⁹; 10⁻¹² |
 | V18 | Fiber | OM3/OM4 effective bandwidth 844–918 nm (presets, modes at each λ, same dispersion term) | IEEE 802.3cm table (TIA worst-case EMB + 10G-model dispersion) | 850 nm within 1 %; gap pinned: OM4 +20…28 %, OM3 +6…12 % at 918 nm (documented, not a pass criterion) |
@@ -334,7 +335,21 @@ Not compared with measured camera images. The far field is not modeled yet.
 
 Not modeled yet: Raman, nonlinear interaction with ASE. Not compared with the GN/EGN model or measurements yet.
 
-## 16. Results by test
+## 16. V32: dual-polarization coherent transmission with a 2×2 MIMO equalizer
+
+**Model** (`docs/model/coherent-receiver.md`, `eq:coh-dp`, `eq:coh-mimo`). A dual-polarization QAM source and transmitter send independent symbols on X and Y (one laser, half the power each). The receiver is polarization-diverse (PBS, two 90° hybrids, LO split equally); after CD compensation, filter and timing a 2×2 MIMO equalizer of T-spaced FIR filters, adapted blind (CMA; 16-QAM: CMA then RDE), unmixes the polarizations; carrier recovery per output; the X/Y assignment and alignment are data-aided. In a nonlinear fiber both polarizations share one field (Manakov).
+
+**Tests** (`graph_tests.rs` `dual_polarization`, `nonlinear.rs`):
+- **D1**, DP-QPSK and DP-16-QAM over 80 km: error-free, SNR > 25 dB.
+- **D2**, random rotation and PMD (mean DGD 4.5 ps), three fibers: error-free, SNR > 20 dB, convergence falls > 10 dB; a single-polarization receiver reads −4 dB SNR on the same light (seed 5).
+- **D3**, X sent along the LO's Y: the swap is undone.
+- **D4**, ASE-limited DP-16-QAM: SNR 3.0 ± 0.5 dB below single polarization at the same launch power; counted BER within a factor 2 of the Gaussian theory.
+- **D5**: the separate coherent DSP refuses a dual-polarization reference.
+- **X4 / D6**, Manakov SPM of two polarizations: exact without dispersion (10⁻⁹); DP-QPSK at −2 dBm < 0.2 dB, at +12 dBm > 3 dB lost.
+
+Not compared with a measured transceiver. No time-varying polarization, no polarization-dependent loss.
+
+## 17. Results by test
 
 | ID | Where | Result |
 |---|---|---|
@@ -363,12 +378,13 @@ Not modeled yet: Raman, nonlinear interaction with ASE. Not compared with the GN
 | V29 | `coupling.rs`, `launch.rs`, `graph_tests.rs` (`fiber_launch`) | Pass. Offset, tilt and focus error against the Gaussian closed forms within 0.2 %; the node's power chain to 10⁻⁹ (Section 13) |
 | V30 | `graph_tests.rs` (`camera`) | Pass. LP01 spot D4σ within 1 % of 2w₁; speckle contrast ≈ 1 behind a polarizer and 1/√2 without; spectral averaging; image power = power meter; the speckle movie under strain and laser sweep (Section 14) |
 | V31 | `nonlinear.rs`, `graph_tests.rs` (`nonlinearity`) | Pass. Exact SPM, soliton within 1 %, SPM broadening within 0.5 %, linear limit, P³ growth; XPM phase within 1 %, FWM within 3 % (and = NumPy), three-channel WDM (Section 15) |
+| V32 | `graph_tests.rs` (`dual_polarization`), `nonlinear.rs` | Pass. Rotation and PMD unmixed error-free; DP SNR 3 dB below SP; swap undone; Manakov SPM exact (Section 16) |
 | V29 | `graph_tests.rs` (`bias_and_isolator`) | Pass. Carrier leakage of five bias-error combinations equals the closed form; the controller's voltages equal the static parameters; locked leaves < 10⁻³ of the open-loop leakage; zero errors reproduce the unbiased result; the isolator equals an attenuator of the same loss |
 | V15 | `tests/python` | Pass, with the tolerances in Section 1. The original 10⁻⁹ target was not reachable: finite-difference derivatives of n_eff(λ) amplify the ~10⁻¹³ eigenvalue differences between the two solvers |
 
 ---
 
-## 17. Known limitations
+## 18. Known limitations
 
 - TDECQ uses MMSE taps and symbol-aware histograms; V19 sizes the deviations against an independent implementation of the IEEE method (0.02–0.09 dB conservative). Not compared with a commercial scope or measured TDECQ.
 - α is a calibrated parameter, not a measured profile. Profile dispersion is modeled since v0.12 (germania-doped core).
@@ -384,6 +400,6 @@ Not modeled yet: Raman, nonlinear interaction with ASE. Not compared with the GN
 
 ---
 
-## 18. Browser performance
+## 19. Browser performance
 
 Measured in headless Chromium in a development VM (software rendering), not on a laptop: a fiber-length change ≈ 95–100 ms engine time (≈ 125 ms until painted), a connector-offset change ≈ 150 ms (includes re-coupling); TDECQ runs only on slider release (≈ 70 ms).

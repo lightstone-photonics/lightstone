@@ -10,6 +10,10 @@
   let { report, compact = false, nodeId = '', full = $bindable(false), onopen = null } = $props();
   let canvas = $state();
   let closeBtn = $state();
+  let convCanvas = $state();
+  // Dual polarization: which polarization the screen shows.
+  let pol = $state('x');
+  const dual = $derived(!!report?.density_y);
   let cssW = $state(compact ? 200 : 380);
   $effect(() => {
     if (!canvas) return;
@@ -33,7 +37,7 @@
     g.fillStyle = '#000';
     g.fillRect(0, 0, canvas.width, canvas.height);
     // Density: nb × nb cells, colour table of the eye scope, scaled to the 99.5 % quantile.
-    const d = report.density;
+    const d = dual && pol === 'y' ? report.density_y : report.density;
     const nz = d.filter((x) => x > 0).sort((a, b) => a - b);
     const top = nz.length ? nz[Math.min(nz.length - 1, Math.floor(0.995 * nz.length))] : 1;
     const off = document.createElement('canvas');
@@ -85,8 +89,51 @@
     }
   }
   $effect(() => {
-    void report; void cssW; void full;
+    void report; void cssW; void full; void pol;
     draw();
+  });
+
+  /** MIMO convergence (dual polarization): the CMA/RDE error per block of symbols, in dB. */
+  function drawConv() {
+    const c = report?.mimo?.convergence_db;
+    if (!convCanvas || !c?.length) return;
+    const dpr = window.devicePixelRatio || 1;
+    const w = Math.round(convCanvas.clientWidth * dpr), h = Math.round(convCanvas.clientHeight * dpr);
+    if (!w || !h) return;
+    convCanvas.width = w;
+    convCanvas.height = h;
+    const g = convCanvas.getContext('2d');
+    g.fillStyle = '#05070a';
+    g.fillRect(0, 0, w, h);
+    const lo = Math.min(...c), hi = Math.max(...c);
+    const span = Math.max(1, hi - lo);
+    const pad = 6 * dpr;
+    g.strokeStyle = 'rgba(170,170,170,0.25)';
+    g.lineWidth = dpr;
+    for (let k = 0; k <= 4; k++) {
+      const y = pad + ((h - 2 * pad) * k) / 4;
+      g.beginPath(); g.moveTo(pad, y); g.lineTo(w - pad, y); g.stroke();
+    }
+    // Pass boundaries.
+    const perPass = c.length / (report.mimo.passes * (report.mimo.singularity_fixed ? 2 : 1));
+    g.strokeStyle = 'rgba(246,160,58,0.35)';
+    for (let k = perPass; k < c.length - 0.5; k += perPass) {
+      const x = pad + ((w - 2 * pad) * k) / c.length;
+      g.beginPath(); g.moveTo(x, pad); g.lineTo(x, h - pad); g.stroke();
+    }
+    g.strokeStyle = '#5ce1ff';
+    g.lineWidth = 1.5 * dpr;
+    g.beginPath();
+    c.forEach((v, i) => {
+      const x = pad + ((w - 2 * pad) * (i + 0.5)) / c.length;
+      const y = pad + ((h - 2 * pad) * (hi - v)) / span;
+      if (i) g.lineTo(x, y); else g.moveTo(x, y);
+    });
+    g.stroke();
+  }
+  $effect(() => {
+    void report; void full;
+    requestAnimationFrame(drawConv);
   });
 
   const sci = (x) => (x === null || x === undefined ? '—' : x === 0 ? '0' : x.toExponential(1));
@@ -111,7 +158,13 @@
   <div class="cons" class:full role={full ? 'dialog' : undefined} aria-modal={full ? 'true' : undefined} aria-label={full ? `Constellation ${nodeId}` : undefined}>
     <div class="bar">
       <span class="title">Constellation{nodeId ? ` “${nodeId}”` : ''}</span>
-      <span class="hint">{report.format} after the DSP · {report.symbols} symbols · crosses: ideal points</span>
+      <span class="hint">{report.format} after the DSP · {report.symbols} symbols{dual ? ' per polarization' : ''} · crosses: ideal points</span>
+      {#if dual}
+        <span class="pols" role="group" aria-label="Polarization">
+          <button type="button" class="pol" class:on={pol === 'x'} onclick={() => (pol = 'x')}>X</button>
+          <button type="button" class="pol" class:on={pol === 'y'} onclick={() => (pol = 'y')}>Y</button>
+        </span>
+      {/if}
       {#if full}
         <button type="button" class="close" bind:this={closeBtn} onclick={() => (full = false)} aria-label="Close the fullscreen view">✕</button>
       {:else}
@@ -123,6 +176,11 @@
       <table class="results">
         <tbody>
           <tr><td>BER (counted)</td><td class="num">{sci(report.ber)} <span class="dim">({report.bit_errors} errors)</span></td></tr>
+          {#if dual}
+            {#each report.per_polarization as pp, i}
+              <tr><td>Polarization {i === 0 ? 'X' : 'Y'}: BER · SNR</td><td class="num">{sci(pp.ber)} · {f2(pp.snr_db)} dB</td></tr>
+            {/each}
+          {/if}
           <tr><td>BER from SNR (Gaussian)</td><td class="num">{sci(report.ber_from_snr)}</td></tr>
           <tr><td>SER</td><td class="num">{sci(report.ser)}</td></tr>
           <tr><td>SNR (from EVM)</td><td class="num">{f2(report.snr_db)} dB</td></tr>
@@ -134,6 +192,12 @@
           <tr><td>Frequency offset (estimated)</td><td class="num">{f2(report.frequency_offset_estimate / 1e6, 1)} MHz</td></tr>
         </tbody>
       </table>
+      {#if report.mimo}
+        <figure class="conv">
+          <canvas bind:this={convCanvas} class="convplot" role="img" aria-label="MIMO convergence: error per block of {report.mimo.block} symbols, from {f2(report.mimo.convergence_db[0], 1)} to {f2(report.mimo.convergence_db.at(-1), 1)} dB"></canvas>
+          <figcaption>2×2 MIMO ({report.mimo.taps} taps, {report.format === 'DP-16-QAM' ? 'CMA then RDE' : 'CMA'}): error per {report.mimo.block} symbols, {f2(report.mimo.convergence_db[0], 1)} → {f2(report.mimo.convergence_db.at(-1), 1)} dB over {report.mimo.passes} passes{report.mimo.swapped ? ' · outputs swapped (X↔Y)' : ''}{report.mimo.singularity_fixed ? ' · singularity fixed' : ''}</figcaption>
+        </figure>
+      {/if}
     </div>
   </div>
 {/if}
@@ -153,6 +217,12 @@
   .hint, .dim { color: #8a93a8; font-size: 0.74rem; }
   .bar button { margin-left: auto; background: #1d2333; color: #e6ebf5; border: 1px solid #39425a; border-radius: 4px; padding: 0.15rem 0.5rem; font-size: 0.8rem; cursor: pointer; }
   .bar .close { font-size: 1rem; padding: 0.1rem 0.6rem; }
+  .pols { display: inline-flex; gap: 0.2rem; }
+  .bar .pol { margin-left: 0; padding: 0.05rem 0.45rem; }
+  .bar .pol.on { border-color: #f6a03a; color: #f6a03a; }
+  .conv { margin: 0.3rem 0 0; }
+  canvas.convplot { width: 100%; height: 7rem; display: block; border: 1px solid #262c3d; border-radius: 4px; }
+  .conv figcaption { font-size: 0.74rem; color: #8a93a8; margin-top: 0.2rem; }
   .results { border-collapse: collapse; font-size: 0.8rem; width: 100%; background: #10131c; border: 1px solid #262c3d; }
   .results td { padding: 0.18rem 0.5rem; border-bottom: 1px solid #1a1f2c; color: #d6dceb; }
   .results td.num { text-align: right; color: #8cc8ff; font-variant-numeric: tabular-nums; white-space: nowrap; }

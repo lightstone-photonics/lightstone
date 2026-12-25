@@ -4488,3 +4488,205 @@ mod nonlinearity {
         );
     }
 }
+
+// Dual-polarization coherent transmission with a 2×2 MIMO equalizer (docs/model/
+// coherent-receiver.md; V32).
+mod dual_polarization {
+    use super::*;
+    use serde_json::Value;
+
+    struct Dp {
+        dual: bool,
+        fmt: &'static str,
+        smf: Value,
+        att: f64,
+        amp: bool,
+        tx: Value,
+    }
+
+    impl Default for Dp {
+        fn default() -> Self {
+            Self {
+                dual: true,
+                fmt: "qpsk",
+                smf: json!({}),
+                att: 0.0,
+                amp: false,
+                tx: json!({}),
+            }
+        }
+    }
+
+    fn run(o: Dp) -> Value {
+        let mut g = GraphConfig::default();
+        g.settings.baud = 32e9;
+        g.settings.sps = 8;
+        g.settings.level = Level::Field;
+        let mut tx = json!({ "linewidth": 0.0, "drive_swing": 0.0, "bandwidth": 1e14 });
+        for (k, v) in o.tx.as_object().unwrap() {
+            tx[k] = v.clone();
+        }
+        let mut fib = json!({ "length": 80e3, "attenuation_db_per_km": 0.2 });
+        for (k, v) in o.smf.as_object().unwrap() {
+            fib[k] = v.clone();
+        }
+        g.node(
+            "src",
+            "qam_source",
+            json!({ "format": o.fmt, "dual_polarization": o.dual }),
+        )
+        .node("tx", "coherent_transmitter", tx)
+        .node("fib", "smf", fib)
+        .node("att", "attenuator", json!({ "loss_db": o.att }))
+        .node("rx", "coherent_receiver", json!({ "lo_linewidth": 0.0 }))
+        .wire("src.out", "tx.in")
+        .wire("tx.out", "fib.in")
+        .wire("fib.out", "att.in")
+        .wire("src.out", "rx.ref");
+        if o.amp {
+            g.node("amp", "edfa", json!({ "insertion_loss_db": 1.0 }))
+                .wire("att.out", "amp.in")
+                .wire("amp.out", "rx.in");
+        } else {
+            g.wire("att.out", "rx.in");
+        }
+        let mut e = GraphEngine::new(g);
+        e.run().unwrap();
+        let Some(Report::Data { value, .. }) = e.report("rx") else {
+            panic!()
+        };
+        (**value).clone()
+    }
+    fn f(r: &Value, k: &str) -> f64 {
+        r[k].as_f64().unwrap_or_else(|| panic!("{k}: {}", r[k]))
+    }
+
+    /// V32 D1: DP-QPSK and DP-16-QAM over 80 km, noise-free apart from the receiver's
+    /// electrical noise: both polarizations error-free; without a fiber rotation the MIMO keeps
+    /// X on X.
+    #[test]
+    fn d1_back_to_back() {
+        for fmt in ["qpsk", "16qam"] {
+            let r = run(Dp {
+                fmt,
+                ..Default::default()
+            });
+            assert_eq!(r["polarizations"].as_u64(), Some(2));
+            assert_eq!(f(&r, "ber"), 0.0, "{fmt}: {}", r["per_polarization"]);
+            assert!(f(&r, "snr_db") > 25.0, "{fmt}: {}", f(&r, "snr_db"));
+            assert_eq!(r["mimo"]["swapped"].as_bool(), Some(false));
+        }
+    }
+
+    /// V32 D2: a random fiber rotation and PMD (mean DGD 4.5 ps, field level) mix the
+    /// polarizations; the 2×2 MIMO equalizer separates them: both error-free, the convergence
+    /// curve falls by more than 10 dB from the first block.
+    #[test]
+    fn d2_rotation_and_pmd() {
+        for seed in [2u64, 5, 9] {
+            let r = run(Dp {
+                smf: json!({ "rotation": { "seed": seed }, "pmd": { "ps_per_sqrt_km": 0.5, "sections": 50, "seed": seed } }),
+                ..Default::default()
+            });
+            assert_eq!(f(&r, "ber"), 0.0, "seed {seed}: {}", r["per_polarization"]);
+            assert!(f(&r, "snr_db") > 20.0, "seed {seed}: {}", f(&r, "snr_db"));
+            let c: Vec<f64> = r["mimo"]["convergence_db"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_f64().unwrap())
+                .collect();
+            let last = c[c.len() - 4..].iter().sum::<f64>() / 4.0;
+            assert!(c[0] > last + 10.0, "seed {seed}: {} → {last}", c[0]);
+        }
+    }
+
+    /// V32 D3: an X/Y swap (the transmitter's X along the LO's Y) is undone by the assignment.
+    #[test]
+    fn d3_swap() {
+        let r = run(Dp {
+            tx: json!({ "stokes": [1.0, -1.0, 0.0, 0.0] }),
+            ..Default::default()
+        });
+        assert_eq!(f(&r, "ber"), 0.0, "{}", r["per_polarization"]);
+        assert_eq!(r["mimo"]["swapped"].as_bool(), Some(true));
+    }
+
+    /// V32 D4: with ASE (preamplified after 32 dB of loss), the same launch power on two
+    /// polarizations leaves each half: the DP SNR is 3 dB below the single-polarization SNR
+    /// (±0.5 dB), and the BER follows the Gaussian theory of the measured SNR.
+    #[test]
+    fn d4_noise_and_ber() {
+        let base = || Dp {
+            fmt: "16qam",
+            att: 16.0,
+            amp: true,
+            ..Default::default()
+        };
+        let dp = run(base());
+        let sp = run(Dp {
+            dual: false,
+            ..base()
+        });
+        let d = f(&sp, "snr_db") - f(&dp, "snr_db");
+        assert!(
+            (d - 3.0).abs() < 0.5,
+            "SP {} DP {} dB",
+            f(&sp, "snr_db"),
+            f(&dp, "snr_db")
+        );
+        let (ber, th) = (f(&dp, "ber"), f(&dp, "ber_from_snr"));
+        assert!(
+            ber > 0.0 && (ber / th).log10().abs() < 0.3,
+            "BER {ber:.2e} vs {th:.2e}"
+        );
+    }
+
+    /// V32 D6: DP-QPSK through the nonlinear fiber (both polarizations on one joint field,
+    /// Manakov): at −2 dBm the Kerr effect changes the SNR by less than 0.2 dB; at +12 dBm it
+    /// costs more than 3 dB; the fiber reports one signal per polarization.
+    #[test]
+    fn d6_dual_polarization_nonlinear() {
+        let snr = |p: f64, nl: bool| {
+            let r = run(Dp {
+                tx: json!({ "p_avg_dbm": p }),
+                smf: json!({ "nonlinear": nl }),
+                amp: true,
+                ..Default::default()
+            });
+            (f(&r, "snr_db"), f(&r, "ber"))
+        };
+        let (lo_on, b) = snr(-2.0, true);
+        let (lo_off, _) = snr(-2.0, false);
+        assert!(
+            (lo_on - lo_off).abs() < 0.2 && b == 0.0,
+            "{lo_on} vs {lo_off}"
+        );
+        let (hi_on, _) = snr(12.0, true);
+        let (hi_off, _) = snr(12.0, false);
+        assert!(hi_on < hi_off - 3.0, "{hi_on} vs {hi_off}");
+    }
+
+    /// V32 D5: the separate coherent DSP refuses a dual-polarization reference.
+    #[test]
+    fn d5_parts_refuse_dual_polarization() {
+        let mut g = GraphConfig::default();
+        g.settings.baud = 32e9;
+        g.settings.level = Level::Field;
+        g.node("src", "qam_source", json!({ "dual_polarization": true }))
+            .node("tx", "coherent_transmitter", json!({}))
+            .node("fib", "smf", json!({ "length": 1e3 }))
+            .node("lo", "laser", json!({}))
+            .node("fe", "coherent_frontend", json!({}))
+            .node("dsp", "coherent_dsp", json!({}))
+            .wire("src.out", "tx.in")
+            .wire("tx.out", "fib.in")
+            .wire("fib.out", "fe.sig")
+            .wire("lo.out", "fe.lo")
+            .wire("fe.i", "dsp.i")
+            .wire("fe.q", "dsp.q")
+            .wire("src.out", "dsp.ref");
+        let err = GraphEngine::new(g).run().unwrap_err().to_string();
+        assert!(err.contains("coherent_receiver"), "{err}");
+    }
+}

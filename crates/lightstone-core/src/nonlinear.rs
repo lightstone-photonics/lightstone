@@ -112,6 +112,7 @@ pub fn ssfm(
         .collect();
     ssfm_core(
         e,
+        &mut [],
         fs,
         sp,
         &k,
@@ -130,6 +131,7 @@ pub fn ssfm(
 #[allow(clippy::too_many_arguments)]
 fn ssfm_core(
     e: &mut [C],
+    ey: &mut [C],
     fs: f64,
     sp: &Spectral,
     k: &[f64],
@@ -142,7 +144,10 @@ fn ssfm_core(
 ) -> SsfmStats {
     let n = e.len();
     let mut stats = SsfmStats::default();
-    let mean0 = e.iter().map(|z| z.norm_sqr()).sum::<f64>() / n.max(1) as f64;
+    // Power of the field at each sample, both polarizations (`ey` empty: one polarization).
+    let pw =
+        |e: &[C], ey: &[C], i: usize| e[i].norm_sqr() + ey.get(i).map_or(0.0, |z| z.norm_sqr());
+    let mean0 = (0..n).map(|i| pw(e, ey, i)).sum::<f64>() / n.max(1) as f64;
     stats.phi_nl_mean = gamma_eff * mean0 * effective_length(alpha, length);
     if length <= 0.0 {
         return stats;
@@ -161,8 +166,8 @@ fn ssfm_core(
     let mut z = 0.0;
     let min_h = length / max_steps.max(1) as f64;
     while z < length * (1.0 - 1e-12) {
-        let p_peak = e.iter().map(|x| x.norm_sqr()).fold(0.0, f64::max);
-        let p_mean = e.iter().map(|x| x.norm_sqr()).sum::<f64>() / n.max(1) as f64;
+        let p_peak = (0..n).map(|i| pw(e, ey, i)).fold(0.0, f64::max);
+        let p_mean = (0..n).map(|i| pw(e, ey, i)).sum::<f64>() / n.max(1) as f64;
         // Step rule: `phi_step` of nonlinear phase per step, of the mean power or a quarter of
         // the peak, whichever is larger (32 GBd 16-QAM, 80 km, +8 … +16 dBm: within 0.006 dB
         // of SNR of a 10× finer step; sparse pulses are limited by the peak, docs V31).
@@ -171,28 +176,43 @@ fn ssfm_core(
         h = h.min(h_max);
         h = h.max(min_h).min(length - z);
         half_disp(e, h);
-        // Nonlinear step with the attenuation, exact for constant |A| shape over the step.
+        if !ey.is_empty() {
+            half_disp(ey, h);
+        }
+        // Nonlinear step with the attenuation, exact for constant |A| shape over the step;
+        // Manakov: one phase from the power of both polarizations.
         let leff = effective_length(alpha, h);
         let a = (-0.5 * alpha * h).exp();
-        for x in e.iter_mut() {
-            let ph = -gamma_eff * x.norm_sqr() * leff;
-            *x *= C::from_polar(a, ph);
+        for i in 0..n {
+            let r = C::from_polar(a, -gamma_eff * pw(e, ey, i) * leff);
+            e[i] *= r;
+            if let Some(z) = ey.get_mut(i) {
+                *z *= r;
+            }
         }
         stats.phi_nl_peak += gamma_eff * p_peak * leff;
         half_disp(e, h);
+        if !ey.is_empty() {
+            half_disp(ey, h);
+        }
         z += h;
         stats.steps += 1;
     }
     // Aliasing check: power near the edges of the simulated band.
-    let mut spec = e.to_vec();
-    sp.forward_complex(&mut spec);
-    let tot: f64 = spec.iter().map(|x| x.norm_sqr()).sum();
-    let edge: f64 = spec
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| freq(*i, n, fs).abs() > 0.4 * fs)
-        .map(|(_, x)| x.norm_sqr())
-        .sum();
+    let (mut tot, mut edge) = (0.0, 0.0);
+    for v in [&*e, &*ey] {
+        if v.is_empty() {
+            continue;
+        }
+        let mut spec = v.to_vec();
+        sp.forward_complex(&mut spec);
+        for (i, x) in spec.iter().enumerate() {
+            tot += x.norm_sqr();
+            if freq(i, n, fs).abs() > 0.4 * fs {
+                edge += x.norm_sqr();
+            }
+        }
+    }
     stats.edge_fraction = if tot > 0.0 { edge / tot } else { 0.0 };
     stats
 }
@@ -214,6 +234,9 @@ pub struct ChannelIn {
     /// Chromatic dispersion of this channel as quadratic phase per metre and Hz², πλ²D/c
     /// \[rad/(m·Hz²)\] (the linear model's, `eq:smf-dispersion`).
     pub q: f64,
+    /// Polarization at the span input (unit Jones vector). Signals at the same frequency
+    /// (the X and Y of a dual-polarization transmitter) are separated by it after the span.
+    pub jones: [C; 2],
 }
 
 /// Result of a joint (WDM) split-step.
@@ -318,18 +341,23 @@ pub fn ssfm_wdm(
             a2 * f * f + a3 * f * f * f
         })
         .collect();
-    // Joint field: each channel's spectrum at its offset, delayed by its arrival time.
+    // Joint field (two polarizations): each channel's spectrum at its offset, delayed by its
+    // arrival time, along its Jones vector.
     let mut joint = vec![C::new(0.0, 0.0); big];
+    let mut joint_y = vec![C::new(0.0, 0.0); big];
     for (c, &b) in chs.iter().zip(&bins) {
         let mut x = c.field.clone();
         sp.forward_complex(&mut x);
         for (i, z) in x.iter().enumerate() {
             let s = signed(i, n);
             let f = (b + s) as f64 * df;
-            joint[wrap(b + s)] += z * C::from_polar(factor as f64, -2.0 * PI * f * c.delay);
+            let v = z * C::from_polar(factor as f64, -2.0 * PI * f * c.delay);
+            joint[wrap(b + s)] += v * c.jones[0];
+            joint_y[wrap(b + s)] += v * c.jones[1];
         }
     }
     spj.inverse_complex(&mut joint);
+    spj.inverse_complex(&mut joint_y);
     // Step bound for several channels (`eq:ssfm-wdm`): the phase mismatch Δβ of four-wave
     // mixing between the outermost pair stays below 0.1 rad per step, or, where that would be
     // finer, the walk-off between them stays below `WALKOFF` symbols per step (`t_sym`; FWM
@@ -358,17 +386,36 @@ pub fn ssfm_wdm(
         f64::INFINITY
     };
     let stats = ssfm_core(
-        &mut joint, fsj, &spj, &k, length, alpha, gamma_eff, phi_step, h_max, max_steps,
+        &mut joint,
+        &mut joint_y,
+        fsj,
+        &spj,
+        &k,
+        length,
+        alpha,
+        gamma_eff,
+        phi_step,
+        h_max,
+        max_steps,
     );
     spj.forward_complex(&mut joint);
+    spj.forward_complex(&mut joint_y);
     let joint_spectrum = joint.clone();
     // Refer back to the input: undo the span's linear phase and loss.
     let back = (0.5 * alpha * length).exp();
-    for (z, kk) in joint.iter_mut().zip(&k) {
-        *z *= C::from_polar(back, -kk * length);
+    for ((z, zy), kk) in joint.iter_mut().zip(joint_y.iter_mut()).zip(&k) {
+        let r = C::from_polar(back, -kk * length);
+        *z *= r;
+        *zy *= r;
     }
-    // Assign each bin to the nearest channel (ties to the lower one), within its grid.
-    let total: f64 = joint.iter().map(|z| z.norm_sqr()).sum();
+    // Assign each bin to the nearest channel frequency, within the channel's grid; channels at
+    // the same frequency share the bin and are separated by their polarization (projection on
+    // the Jones vector; light moved into another polarization by the nonlinearity is lost).
+    let total: f64 = joint
+        .iter()
+        .zip(&joint_y)
+        .map(|(a, b)| a.norm_sqr() + b.norm_sqr())
+        .sum();
     let mut kept = 0.0;
     let mut fields = Vec::with_capacity(chs.len());
     for (ci, (c, &b)) in chs.iter().zip(&bins).enumerate() {
@@ -378,15 +425,14 @@ pub fn ssfm_wdm(
             let g = b + s;
             let nearest = bins
                 .iter()
-                .enumerate()
-                .min_by_key(|(_, &bb)| ((g - bb).abs(), bb))
-                .map(|(j, _)| j)
-                .unwrap_or(0);
-            if nearest != ci {
+                .min_by_key(|&&bb| ((g - bb).abs(), bb))
+                .copied()
+                .unwrap_or(b);
+            if nearest != bins[ci] {
                 continue;
             }
             let f = g as f64 * df;
-            let z = joint[wrap(g)];
+            let z = joint[wrap(g)] * c.jones[0].conj() + joint_y[wrap(g)] * c.jones[1].conj();
             kept += z.norm_sqr();
             *slot = z * C::from_polar(1.0 / factor as f64, 2.0 * PI * f * c.delay);
         }
@@ -598,6 +644,8 @@ mod tests {
         assert!(err < 1e-9, "{err}");
     }
 
+    const X: [C; 2] = [C { re: 1.0, im: 0.0 }, C { re: 0.0, im: 0.0 }];
+
     fn cw(n: usize, p: f64) -> Vec<C> {
         vec![C::new(p.sqrt(), 0.0); n]
     }
@@ -613,12 +661,14 @@ mod tests {
                 offset: -50e9,
                 delay: 0.0,
                 q,
+                jones: X,
             },
             ChannelIn {
                 field: cw(n, p2),
                 offset: 50e9,
                 delay: 0.0,
                 q,
+                jones: X,
             },
         ];
         let alpha = 0.2 / 4.343 / 1000.0;
@@ -650,6 +700,7 @@ mod tests {
                     offset: off,
                     delay: 40e-12 * j as f64,
                     q: PI * 2.4e-12 * (17e-6 + 0.06e-6 * j as f64) / C0,
+                    jones: X,
                 }
             })
             .collect();
@@ -715,5 +766,106 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// V32 X4: two signals at the same frequency on orthogonal polarizations (the X and Y of a
+    /// dual-polarization transmitter), no dispersion: each gets the Manakov phase of the total
+    /// power, −γ(|A_x|² + |A_y|²)L_eff, and they are separated again exactly.
+    #[test]
+    fn x4_dual_polarization_manakov_spm() {
+        let (n, fs) = (1024, 100e9);
+        let sp = grid(n);
+        let mut rng = crate::rng::Rng::new(9);
+        let mut band = |a: f64| -> Vec<C> {
+            let mut x: Vec<C> = (0..n)
+                .map(|_| C::new(rng.normal(), rng.normal()) * a)
+                .collect();
+            sp.forward_complex(&mut x);
+            for (k, z) in x.iter_mut().enumerate() {
+                if freq(k, n, fs).abs() > 20e9 {
+                    *z = C::new(0.0, 0.0);
+                }
+            }
+            sp.inverse_complex(&mut x);
+            x
+        };
+        let (ax, ay) = (band(0.03), band(0.05));
+        let r = std::f64::consts::FRAC_1_SQRT_2;
+        let jx = [C::new(r, 0.0), C::new(0.0, r)];
+        let jy = [C::new(0.0, r), C::new(r, 0.0)];
+        let chs = [
+            ChannelIn {
+                field: ax.clone(),
+                offset: 0.0,
+                delay: 0.0,
+                q: 0.0,
+                jones: jx,
+            },
+            ChannelIn {
+                field: ay.clone(),
+                offset: 0.0,
+                delay: 0.0,
+                q: 0.0,
+                jones: jy,
+            },
+        ];
+        let (alpha, len, g) = (4.6e-5, 40e3, 1.3e-3);
+        let w = ssfm_wdm(&chs, fs, &sp, 0.0, len, alpha, g, 0.002, 100_000).unwrap();
+        // Referred back to the input, the output is the input with the nonlinear phase only,
+        // computed on the same oversampled grid and band-limited to the channel's grid.
+        let leff = effective_length(alpha, len);
+        let f = w.factor;
+        let big = n * f;
+        let spb = Spectral::new(big);
+        let up = |a: &[C]| -> Vec<C> {
+            let mut x = a.to_vec();
+            sp.forward_complex(&mut x);
+            let mut y = vec![C::new(0.0, 0.0); big];
+            for (i, z) in x.iter().enumerate() {
+                let s = if i <= n / 2 {
+                    i as i64
+                } else {
+                    i as i64 - n as i64
+                };
+                y[s.rem_euclid(big as i64) as usize] = z * f as f64;
+            }
+            spb.inverse_complex(&mut y);
+            y
+        };
+        let (ux, uy) = (up(&ax), up(&ay));
+        let down = |y: &[C]| -> Vec<C> {
+            let mut s = y.to_vec();
+            spb.forward_complex(&mut s);
+            let mut x = vec![C::new(0.0, 0.0); n];
+            for (i, z) in x.iter_mut().enumerate() {
+                let k = if i <= n / 2 {
+                    i as i64
+                } else {
+                    i as i64 - n as i64
+                };
+                *z = s[k.rem_euclid(big as i64) as usize] / f as f64;
+            }
+            sp.inverse_complex(&mut x);
+            x
+        };
+        for (o, u) in w.fields.iter().zip([&ux, &uy]) {
+            let ph: Vec<C> = u
+                .iter()
+                .zip(ux.iter().zip(&uy))
+                .map(|(a, (x, y))| {
+                    a * C::from_polar(1.0, -g * (x.norm_sqr() + y.norm_sqr()) * leff)
+                })
+                .collect();
+            let want = down(&ph);
+            let peak = want.iter().map(|z| z.norm()).fold(0.0, f64::max);
+            let err = o
+                .iter()
+                .zip(&want)
+                .map(|(a, b)| (a - b).norm())
+                .fold(0.0, f64::max);
+            assert!(err < 1e-9 * peak, "{err} of {peak}");
+        }
+        // Only the spectral broadening beyond the channels' grid is lost.
+        assert!(w.lost_fraction < 1e-4, "{}", w.lost_fraction);
     }
 }

@@ -374,6 +374,7 @@ export function isFiberPhysics(path, value) {
 
 /** Boolean switches per kind: [parameter, label, default when the parameter is absent]. */
 export const SWITCHES = {
+  qam_source: [['dual_polarization', 'Dual polarization (X and Y; the coherent receiver uses a 2×2 MIMO equalizer)', false]],
   smf: [['nonlinear', 'Kerr nonlinearity (self-phase modulation; Field level)', false]],
   vcsel: [['rin_enabled', 'RIN noise', true]],
   eml: [['rin_enabled', 'RIN noise', true]],
@@ -655,7 +656,7 @@ export function badge(kind, params, r) {
       return `${fmt((params.length ?? 2000) / 1e3, 2)} km · FMF · ${x === undefined || x === null ? 'no group coupling' : `${fmt(x, 1)} dB/km`}`;
     }
     case 'qam_source':
-      return params.format === '16qam' ? '16-QAM, random symbols' : 'QPSK, random symbols';
+      return `${params.dual_polarization ? 'DP-' : ''}${params.format === '16qam' ? '16-QAM' : 'QPSK'}, random symbols`;
     case 'coherent_transmitter':
       return `${fmt(params.p_avg_dbm ?? 0, 1)} dBm · ${nm(params.wavelength ?? 1550e-9, 1)} · Δν ${fmt((params.linewidth ?? 100e3) / 1e3, 0)} kHz`;
     case 'laser':

@@ -1,7 +1,7 @@
 ---
 component: coherent_transmitter
 title: Coherent transmitter (laser and IQ modulator)
-validation: [V28]
+validation: [V28, V32]
 references: [seimetz-coherent-2009, ip-coherent-dsp-2008]
 ---
 
@@ -34,6 +34,8 @@ $$E(t) = A\thinspace\bigl[f(d_I(t)) + j\thinspace f(d_Q(t))\bigr]\thinspace e^{j
 **Laser phase noise** (`eq:laser-field`, details in `laser.md`). $\varphi$ is a Wiener process, $\varphi_{k+1} - \varphi_k \sim \mathcal N(0, 2\pi\Delta\nu/f_s)$, for the linewidth $\Delta\nu$ (FWHM). It is made periodic on the simulation grid by subtracting the linear trend (a Brownian bridge).
 
 **Power.** $A$ sets the average power, $\langle |E|^2\rangle = \bar P$.
+
+**Dual polarization** (`eq:coh-dp`). With a dual-polarization QAM source the transmitter has two IQ modulators fed by one laser (the same phase noise) and a polarization beam combiner: X carries the source's X symbols along `stokes`, Y its Y symbols along the orthogonal polarization, each with half the launch power. They travel as two signals of the same transmitter node and are separated again by the receiver's 2×2 MIMO equalizer (`coherent-receiver.md`). DP-QPSK at 32 GBd carries 128 Gb/s, DP-16-QAM 256 Gb/s.
 
 ## What the transmitter costs
 

@@ -132,6 +132,9 @@ pub struct QamSourceParams {
     pub format: Format,
     #[serde(with = "crate::seed::plain")]
     pub seed: u64,
+    /// Independent symbols for both polarizations (DP-QPSK, DP-16-QAM; `coherent_transmitter`
+    /// then sends them on X and Y, `coherent_receiver` uses a 2×2 MIMO equalizer).
+    pub dual_polarization: bool,
 }
 
 impl Default for QamSourceParams {
@@ -139,6 +142,7 @@ impl Default for QamSourceParams {
         Self {
             format: Format::Qpsk,
             seed: 1,
+            dual_polarization: false,
         }
     }
 }
@@ -162,10 +166,17 @@ impl Component for QamSource {
         let s: Vec<u8> = (0..ctx.grid.n_symbols)
             .map(|_| (rng.next_u64() % m) as u8)
             .collect();
+        // The Y symbols follow from the same generator, so X is unchanged by the switch.
+        let y: Option<Vec<u8>> = self.0.dual_polarization.then(|| {
+            (0..ctx.grid.n_symbols)
+                .map(|_| (rng.next_u64() % m) as u8)
+                .collect()
+        });
         Ok(Output::signals(vec![Signal::Data(Arc::new(DataSignal {
             symbols: Arc::new(s),
             levels: m as u8,
             qam: true,
+            symbols_y: y.map(Arc::new),
         }))]))
     }
 }
@@ -885,7 +896,6 @@ impl Component for CoherentTx {
         let p = &self.0;
         let d = inputs[0].as_data()?;
         let (n, fs) = (ctx.grid.n(), ctx.grid.fs());
-        let (di, dq) = iq_drive(d, p.pulse, p.rolloff, p.bandwidth, &ctx.grid, &ctx.spectral)?;
         let x = p.drive_swing;
         // MZM transfer at drive d (V = d·V_pp/2), normalized to 1 at d = 1.
         let bias = BiasError {
@@ -900,33 +910,87 @@ impl Component for CoherentTx {
                 (0.5 * PI * (x * v + eps)).sin() / (0.5 * PI * x).sin()
             }
         };
+        // One laser for both polarizations (the same phase noise).
         let laser = laser_field(n, fs, 1.0, p.linewidth, p.seed ^ LASER_PHASE_SEED);
-        let mut e: Vec<C> = (0..n)
-            .map(|k| {
-                let (i, q) = (f(di[k], bias.i), f(dq[k], bias.q));
-                let z = if bias.quad == 0.0 || x < 1e-9 {
-                    C::new(i, q)
-                } else {
-                    C::new(i, 0.0) + C::new(0.0, 1.0) * C::from_polar(1.0, PI * bias.quad) * q
-                };
-                z * laser[k]
-            })
-            .collect();
-        let pw = dbm_to_w(p.p_avg_dbm);
-        let mean = e.iter().map(|z| z.norm_sqr()).sum::<f64>() / n as f64;
-        let a = (pw / mean.max(1e-300)).sqrt();
-        e.iter_mut().for_each(|z| *z *= a);
+        let modulate = |d: &DataSignal| -> Result<Vec<C>, String> {
+            let (di, dq) = iq_drive(d, p.pulse, p.rolloff, p.bandwidth, &ctx.grid, &ctx.spectral)?;
+            Ok((0..n)
+                .map(|k| {
+                    let (i, q) = (f(di[k], bias.i), f(dq[k], bias.q));
+                    let z = if bias.quad == 0.0 || x < 1e-9 {
+                        C::new(i, q)
+                    } else {
+                        C::new(i, 0.0) + C::new(0.0, 1.0) * C::from_polar(1.0, PI * bias.quad) * q
+                    };
+                    z * laser[k]
+                })
+                .collect())
+        };
         let lam = p.wavelength;
-        Ok(field_output(
+        let pw = dbm_to_w(p.p_avg_dbm);
+        let scale = |e: &mut Vec<C>, target: f64| {
+            let mean = e.iter().map(|z| z.norm_sqr()).sum::<f64>() / n as f64;
+            let a = (target / mean.max(1e-300)).sqrt();
+            e.iter_mut().for_each(|z| *z *= a);
+        };
+        let mut e = modulate(d)?;
+        let Some(sy) = &d.symbols_y else {
+            scale(&mut e, pw);
+            return Ok(field_output(
+                ctx,
+                e,
+                lam,
+                modulated_width(lam, ctx.grid.baud),
+                p.stokes,
+                d.symbols.to_vec(),
+                p.bandwidth,
+                launch(),
+            ));
+        };
+        // Dual polarization (`eq:coh-dp`): X along `stokes`, Y orthogonal to it, half the power
+        // each, from two IQ modulators fed by one laser and combined in a polarization beam
+        // combiner. Two contributions of the same source node.
+        let dy = DataSignal {
+            symbols: sy.clone(),
+            symbols_y: None,
+            ..(**d).clone()
+        };
+        let mut ey = modulate(&dy)?;
+        scale(&mut e, 0.5 * pw);
+        scale(&mut ey, 0.5 * pw);
+        let s0 = p.stokes[0].max(1e-300);
+        let sy_stokes = [1.0, -p.stokes[1] / s0, -p.stokes[2] / s0, -p.stokes[3] / s0];
+        let w = modulated_width(lam, ctx.grid.baud);
+        let mut out = field_output(
             ctx,
             e,
             lam,
-            modulated_width(lam, ctx.grid.baud),
+            w,
             p.stokes,
             d.symbols.to_vec(),
             p.bandwidth,
             launch(),
-        ))
+        );
+        let out_y = field_output(
+            ctx,
+            ey,
+            lam,
+            w,
+            sy_stokes,
+            sy.to_vec(),
+            p.bandwidth,
+            launch(),
+        );
+        let Some(Signal::Optical(cy)) = out_y.signals.into_iter().next() else {
+            return Err("internal: no Y signal".into());
+        };
+        if let Some(Signal::Optical(cx)) = out.signals.get_mut(0) {
+            let mut fwd = (*cx.forward).clone();
+            fwd.contributions
+                .extend(cy.forward.contributions.iter().cloned());
+            *cx = Arc::new(OpticalWave::forward(fwd));
+        }
+        Ok(out)
     }
 }
 
@@ -1007,6 +1071,12 @@ pub struct CoherentDspParams {
     pub bps_phases: usize,
     /// Taps of the complex LS feed-forward equalizer (1 = gain only).
     pub ffe_taps: usize,
+    /// Dual polarization: taps of each filter of the 2×2 MIMO equalizer (`eq:coh-mimo`).
+    pub mimo_taps: usize,
+    /// Dual polarization: adaptation step of the MIMO equalizer (CMA/RDE).
+    pub mimo_step: f64,
+    /// Dual polarization: passes of the adaptation over the periodic sequence.
+    pub mimo_passes: usize,
 }
 
 impl Default for CoherentDspParams {
@@ -1021,6 +1091,9 @@ impl Default for CoherentDspParams {
             cpr_window: 32,
             bps_phases: 32,
             ffe_taps: 7,
+            mimo_taps: 11,
+            mimo_step: 1e-3,
+            mimo_passes: 3,
         }
     }
 }
@@ -1032,6 +1105,12 @@ impl CoherentDspParams {
         }
         if self.cpr_window == 0 || self.bps_phases < 4 || self.ffe_taps == 0 || self.ffe_taps > 63 {
             return Err("CPR window ≥ 1, ≥ 4 test phases, 1 … 63 equalizer taps.".into());
+        }
+        if !(1..=63).contains(&self.mimo_taps)
+            || !(self.mimo_step > 0.0 && self.mimo_step < 0.1)
+            || !(1..=20).contains(&self.mimo_passes)
+        {
+            return Err("MIMO: 1 … 63 taps, step 0 … 0.1, 1 … 20 passes.".into());
         }
         Ok(())
     }
@@ -1693,6 +1772,416 @@ fn run_dsp(
     })
 }
 
+/// Seed offset of the Y branch of a polarization-diverse receiver (independent ASE and
+/// electrical noise).
+const DP_Y_SEED: u64 = 0x4450_595F_4252_4E43;
+
+/// Symbols per block of the MIMO convergence curve.
+const MIMO_BLOCK: usize = 64;
+
+/// Circular cross-correlation |Σ y_{k+s} x_k*| over all shifts s; returns (best shift, peak
+/// magnitude normalized by √(Σ|y|²·Σ|x|²)).
+fn best_shift(y: &[C], x: &[C], spn: &crate::dsp::Spectral) -> (usize, f64) {
+    let ns = y.len();
+    let mut yf = y.to_vec();
+    let mut xf = x.to_vec();
+    spn.forward_complex(&mut yf);
+    spn.forward_complex(&mut xf);
+    let mut xc: Vec<C> = yf.iter().zip(&xf).map(|(a, b)| a * b.conj()).collect();
+    spn.inverse_complex(&mut xc);
+    let (k, v) = xc
+        .iter()
+        .enumerate()
+        .map(|(k, z)| (k, z.norm()))
+        .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap())
+        .unwrap_or((0, 0.0));
+    let e = |v: &[C]| v.iter().map(|z| z.norm_sqr()).sum::<f64>();
+    (k % ns.max(1), v / (e(y) * e(x)).sqrt().max(1e-300))
+}
+
+/// Decisions and error counts of `z` against the reference `syms`: unbiased scale (the MMSE fit
+/// shrinks the constellation), π/2 rotation chosen data-aided. Returns the corrected symbols,
+/// symbol errors, bit errors and the error vector power (per symbol, unit energy).
+fn decide_all(y: &[C], syms: &[u8], fmt: Format) -> (Vec<C>, usize, u32, f64) {
+    let ns = y.len();
+    let x: Vec<C> = syms.iter().map(|&q| fmt.point(q)).collect();
+    let rot = (0..4)
+        .map(|q| C::from_polar(1.0, 0.5 * PI * q as f64))
+        .max_by(|a, b| {
+            let c = |r: &C| {
+                y.iter()
+                    .zip(&x)
+                    .map(|(z, t)| (z * r * t.conj()).re)
+                    .sum::<f64>()
+            };
+            c(a).partial_cmp(&c(b)).unwrap()
+        })
+        .unwrap();
+    let y: Vec<C> = y.iter().map(|z| z * rot).collect();
+    let g: C = y.iter().zip(&x).map(|(a, b)| a * b.conj()).sum::<C>()
+        / x.iter().map(|b| b.norm_sqr()).sum::<f64>().max(1e-300);
+    let z: Vec<C> = y.iter().map(|a| a / g).collect();
+    let err = z
+        .iter()
+        .zip(&x)
+        .map(|(a, b)| (a - b).norm_sqr())
+        .sum::<f64>()
+        / ns.max(1) as f64;
+    let (mut se, mut be) = (0usize, 0u32);
+    for (zz, &q) in z.iter().zip(syms) {
+        let dec = fmt.decide(*zz);
+        if dec != q {
+            se += 1;
+            be += (dec ^ q).count_ones();
+        }
+    }
+    (z, se, be, err)
+}
+
+/// Constellation density (unit mean energy, ±1.5) on `nb` × `nb` bins.
+fn density(z: &[C], nb: usize, ext: f64) -> Vec<u32> {
+    let mut dens = vec![0u32; nb * nb];
+    for zz in z {
+        let u = ((zz.re + ext) / (2.0 * ext) * nb as f64).floor();
+        let v = ((ext - zz.im) / (2.0 * ext) * nb as f64).floor();
+        if u >= 0.0 && v >= 0.0 && (u as usize) < nb && (v as usize) < nb {
+            dens[v as usize * nb + u as usize] += 1;
+        }
+    }
+    dens
+}
+
+/// 2×2 MIMO equalizer (`eq:coh-mimo`): T-spaced FIR filters h_oi from input i to output o,
+/// adapted blind by the constant-modulus algorithm (CMA; QPSK) or CMA then the radius-directed
+/// equalizer (RDE; 16-QAM), `passes` times over the periodic sequence. Returns the outputs with
+/// the final taps, the taps, the convergence (mean squared modulus error per block of
+/// `MIMO_BLOCK` symbols, all passes) and whether the second output had to be re-started from
+/// the first (CMA singularity: both outputs on the same polarization).
+#[allow(clippy::type_complexity)]
+fn mimo_2x2(
+    u: [&[C]; 2],
+    fmt: Format,
+    taps: usize,
+    mu: f64,
+    passes: usize,
+) -> ([Vec<C>; 2], [[Vec<C>; 2]; 2], Vec<f64>, bool) {
+    let ns = u[0].len();
+    let l = taps.max(1);
+    let m = l / 2;
+    let zero = C::new(0.0, 0.0);
+    let mut h = [
+        [vec![zero; l], vec![zero; l]],
+        [vec![zero; l], vec![zero; l]],
+    ];
+    h[0][0][m] = C::new(1.0, 0.0);
+    h[1][1][m] = C::new(1.0, 0.0);
+    let pts: Vec<C> = (0..fmt.points() as u8).map(|q| fmt.point(q)).collect();
+    let e2 = pts.iter().map(|p| p.norm_sqr()).sum::<f64>() / pts.len() as f64;
+    let e4 = pts.iter().map(|p| p.norm_sqr().powi(2)).sum::<f64>() / pts.len() as f64;
+    let r_cma = e4 / e2;
+    let mut rings: Vec<f64> = pts.iter().map(|p| p.norm_sqr()).collect();
+    rings.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    rings.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+    let at = |v: &[C], i: i64| v[i.rem_euclid(ns as i64) as usize];
+    let out_at = |h: &[[Vec<C>; 2]; 2], o: usize, k: usize| -> C {
+        let mut y = zero;
+        for (i, ui) in u.iter().enumerate() {
+            for (j, t) in h[o][i].iter().enumerate() {
+                y += t * at(ui, k as i64 + m as i64 - j as i64);
+            }
+        }
+        y
+    };
+    let mut conv = Vec::new();
+    let mut fixed = false;
+    let run = |h: &mut [[Vec<C>; 2]; 2], npass: usize, conv: &mut Vec<f64>, start: usize| {
+        for pass in start..start + npass {
+            // 16-QAM: CMA for the first pass, then radius-directed.
+            let rde = fmt == Format::Qam16 && pass > 0;
+            let mut acc = 0.0;
+            for k in 0..ns {
+                for o in 0..2 {
+                    let y = out_at(h, o, k);
+                    let r = if rde {
+                        let a = y.norm_sqr();
+                        *rings
+                            .iter()
+                            .min_by(|x, z| (*x - a).abs().partial_cmp(&(*z - a).abs()).unwrap())
+                            .unwrap()
+                    } else {
+                        r_cma
+                    };
+                    let d = y.norm_sqr() - r;
+                    acc += d * d;
+                    let eps = y * d;
+                    for (i, ui) in u.iter().enumerate() {
+                        for (j, t) in h[o][i].iter_mut().enumerate() {
+                            let x = at(ui, k as i64 + m as i64 - j as i64);
+                            *t -= mu * eps * x.conj();
+                        }
+                    }
+                }
+                if (k + 1) % MIMO_BLOCK == 0 {
+                    conv.push(acc / (2 * MIMO_BLOCK) as f64);
+                    acc = 0.0;
+                }
+            }
+        }
+    };
+    run(&mut h, passes, &mut conv, 0);
+    let outputs = |h: &[[Vec<C>; 2]; 2]| -> [Vec<C>; 2] {
+        [
+            (0..ns).map(|k| out_at(h, 0, k)).collect(),
+            (0..ns).map(|k| out_at(h, 1, k)).collect(),
+        ]
+    };
+    let mut y = outputs(&h);
+    // CMA singularity: both outputs on the same polarization. Re-start Y as the orthogonal
+    // complement of X (the inverse of a unitary channel: h_yx = −h̃_xy*, h_yy = h̃_xx*,
+    // time-reversed) and adapt again.
+    let corr = |a: &[C], b: &[C]| {
+        let s: C = a.iter().zip(b).map(|(p, q)| p * q.conj()).sum();
+        let e = |v: &[C]| v.iter().map(|z| z.norm_sqr()).sum::<f64>();
+        s.norm() / (e(a) * e(b)).sqrt().max(1e-300)
+    };
+    if corr(&y[0], &y[1]) > 0.5 {
+        fixed = true;
+        for j in 0..l {
+            h[1][0][j] = -h[0][1][l - 1 - j].conj();
+            h[1][1][j] = h[0][0][l - 1 - j].conj();
+        }
+        run(&mut h, passes, &mut conv, passes);
+        y = outputs(&h);
+    }
+    (y, h, conv, fixed)
+}
+
+/// The DSP of a dual-polarization coherent receiver (`coherent-receiver.md`, `eq:coh-mimo`):
+/// per polarization branch CD compensation and the receive filter, a common frequency offset
+/// and timing, the 2×2 MIMO equalizer, carrier phase recovery per output, the assignment of the
+/// outputs to the transmitted X and Y (data-aided, like pilots), decisions and metrics.
+#[allow(clippy::too_many_arguments)]
+fn run_dsp_dp(
+    branches: [Vec<C>; 2],
+    infos: [&CoherentInfo; 2],
+    d: &DataSignal,
+    p: &CoherentDspParams,
+    grid: &TimeGrid,
+    sp: &crate::dsp::Spectral,
+) -> Result<Output, String> {
+    let fmt = qam_of(d)?;
+    let (n, fs, sps, ns) = (grid.n(), grid.fs(), grid.sps, grid.n_symbols);
+    let sy = d
+        .symbols_y
+        .as_ref()
+        .ok_or("internal: no Y symbols for the dual-polarization receiver")?;
+    if branches[0].len() != n || d.symbols.len() != ns || sy.len() != ns {
+        return Err("The reference symbols do not match the simulation grid.".into());
+    }
+    let warnings = Vec::new();
+    let gain = infos[0].gain;
+    let lam = infos[0].wavelength;
+    let dl = p.cd_compensation_ps_nm.map_or(infos[0].dl, |v| v * 1e-3);
+    let mut spec: Vec<Vec<C>> = branches.to_vec();
+    for s in spec.iter_mut() {
+        sp.forward_complex(s);
+        for (k, z) in s.iter_mut().enumerate() {
+            let f = freq(k, n, fs);
+            *z *= C::from_polar(1.0 / gain, -PI * lam * lam * f * f * dl / C0);
+        }
+    }
+    let bt = BesselThomson4::new(p.f3db_rel * grid.baud);
+    let h_rx = |f: f64| {
+        if p.matched_filter {
+            C::new(rrc(f, grid.baud, p.rolloff), 0.0)
+        } else {
+            bt.response(f)
+        }
+    };
+    // Frequency offset: the 4th-power spectrum of both branches (|Δf| < baud/8).
+    let mut f_est = 0.0;
+    if p.frequency_recovery {
+        let mut acc = vec![0.0; n];
+        for s in &spec {
+            let mut z4: Vec<C> = s
+                .iter()
+                .enumerate()
+                .map(|(k, z)| z * C::new((1.0 - (freq(k, n, fs) / grid.baud).abs()).max(0.0), 0.0))
+                .collect();
+            sp.inverse_complex(&mut z4);
+            z4.iter_mut().for_each(|z| *z = z.powu(4));
+            sp.forward_complex(&mut z4);
+            for (a, z) in acc.iter_mut().zip(&z4) {
+                *a += z.norm();
+            }
+        }
+        let lim = 0.5 * grid.baud;
+        let (mut bk, mut bv) = (0usize, -1.0);
+        for (k, a) in acc.iter().enumerate() {
+            if freq(k, n, fs).abs() <= lim && *a > bv {
+                bv = *a;
+                bk = k;
+            }
+        }
+        f_est = 0.25 * freq(bk, n, fs);
+        for s in spec.iter_mut() {
+            sp.inverse_complex(s);
+            for (k, z) in s.iter_mut().enumerate() {
+                *z *= C::from_polar(1.0, -2.0 * PI * f_est * k as f64 / fs);
+            }
+            sp.forward_complex(s);
+        }
+    }
+    let mut bn = 0.0;
+    for k in 0..n {
+        let h = h_rx(freq(k, n, fs));
+        bn += h.norm_sqr();
+        for s in spec.iter_mut() {
+            s[k] *= h;
+        }
+    }
+    bn *= fs / n as f64;
+    // Timing: the delay of the largest mean power of both branches at the symbol samples.
+    let samples = |tau: f64| -> (f64, [Vec<C>; 2]) {
+        let mut out: [Vec<C>; 2] = [vec![], vec![]];
+        let mut pw = 0.0;
+        for (o, s) in out.iter_mut().zip(&spec) {
+            let mut x: Vec<C> = s
+                .iter()
+                .enumerate()
+                .map(|(k, z)| z * C::from_polar(1.0, 2.0 * PI * freq(k, n, fs) * tau))
+                .collect();
+            sp.inverse_complex(&mut x);
+            *o = (0..ns).map(|k| x[k * sps]).collect();
+            pw += o.iter().map(|z| z.norm_sqr()).sum::<f64>();
+        }
+        (pw, out)
+    };
+    let ts = 1.0 / fs;
+    let coarse = (0..sps)
+        .map(|o| (o as f64 * ts, samples(o as f64 * ts).0))
+        .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap())
+        .unwrap()
+        .0;
+    let (mut a, mut b) = (coarse - ts, coarse + ts);
+    let gr = 0.5 * (5f64.sqrt() - 1.0);
+    for _ in 0..20 {
+        let (c1, c2) = (b - gr * (b - a), a + gr * (b - a));
+        if samples(c1).0 > samples(c2).0 {
+            b = c2;
+        } else {
+            a = c1;
+        }
+    }
+    let tau = 0.5 * (a + b);
+    let (_, mut u) = samples(tau);
+    let rms = (u.iter().flatten().map(|z| z.norm_sqr()).sum::<f64>() / (2 * ns) as f64)
+        .sqrt()
+        .max(1e-300);
+    for v in u.iter_mut() {
+        v.iter_mut().for_each(|z| *z /= rms);
+    }
+    // 2×2 MIMO.
+    let (y, h, conv, fixed) =
+        mimo_2x2([&u[0], &u[1]], fmt, p.mimo_taps, p.mimo_step, p.mimo_passes);
+    // Carrier phase per output.
+    let y: Vec<Vec<C>> = y
+        .iter()
+        .map(|v| {
+            let th = carrier_phase(v, fmt, p.cpr, p.cpr_window, p.bps_phases);
+            v.iter()
+                .zip(&th)
+                .map(|(z, t)| z * C::from_polar(1.0, -t))
+                .collect()
+        })
+        .collect();
+    // Assign the outputs to X and Y (the MIMO may swap them) and align in time.
+    let spn = crate::dsp::Spectral::new(ns);
+    let refs: [Vec<C>; 2] = [
+        d.symbols.iter().map(|&q| fmt.point(q)).collect(),
+        sy.iter().map(|&q| fmt.point(q)).collect(),
+    ];
+    let sc: Vec<Vec<(usize, f64)>> = y
+        .iter()
+        .map(|v| refs.iter().map(|r| best_shift(v, r, &spn)).collect())
+        .collect();
+    let swapped = sc[0][1].1 + sc[1][0].1 > sc[0][0].1 + sc[1][1].1;
+    let order = if swapped { [1usize, 0] } else { [0usize, 1] };
+    let sym_sets: [&[u8]; 2] = [&d.symbols, sy];
+    let mut per = Vec::new();
+    let (mut se_t, mut be_t, mut err_t) = (0usize, 0u32, 0.0);
+    let mut dens = Vec::new();
+    for (pol, &o) in order.iter().enumerate() {
+        let (shift, _) = sc[o][pol];
+        let v: Vec<C> = (0..ns).map(|k| y[o][(k + shift) % ns]).collect();
+        let (z, se, be, err) = decide_all(&v, sym_sets[pol], fmt);
+        let es = refs[pol].iter().map(|a| a.norm_sqr()).sum::<f64>() / ns as f64;
+        let snr = es / err.max(1e-300);
+        per.push(serde_json::json!({
+            "ser": se as f64 / ns as f64,
+            "ber": be as f64 / (ns as f64 * fmt.bits() as f64),
+            "bit_errors": be,
+            "snr_db": 10.0 * snr.log10(),
+        }));
+        se_t += se;
+        be_t += be;
+        err_t += err / es;
+        dens.push(density(&z, 160, 1.5));
+    }
+    let snr = 2.0 / err_t.max(1e-300);
+    let db = |x: f64| 10.0 * x.log10();
+    let c = infos[0];
+    let noise_var = c.s_el / (c.gain * c.gain) * 0.5 * bn * 2.0 + c.ase_psd * bn;
+    let p_pol = 0.5 * (infos[0].p_sig + infos[1].p_sig);
+    let snr_noise = (noise_var > 0.0).then(|| db(p_pol / noise_var));
+    let osnr = (c.ase_psd > 0.0).then(|| db(c.p_total / (2.0 * c.ase_psd * 12.5e9)));
+    let bits = 2.0 * ns as f64 * fmt.bits() as f64;
+    let mags = |v: &[C]| v.iter().map(|t| t.norm()).collect::<Vec<_>>();
+    let conv_db: Vec<f64> = conv.iter().map(|x| 10.0 * x.max(1e-30).log10()).collect();
+    let value = serde_json::json!({
+        "format": match fmt { Format::Qpsk => "DP-QPSK", Format::Qam16 => "DP-16-QAM" },
+        "polarizations": 2,
+        "symbols": ns,
+        "ser": se_t as f64 / (2 * ns) as f64,
+        "ber": be_t as f64 / bits,
+        "bit_errors": be_t,
+        "snr_db": db(snr),
+        "evm_percent": 100.0 / snr.sqrt(),
+        "ber_from_snr": fmt.ber_theory(snr),
+        "snr_noise_db": snr_noise,
+        "osnr_db": osnr,
+        "received_power_dbm": 10.0 * (c.p_total / 1e-3).log10(),
+        "lo_power_dbm": 10.0 * (2.0 * c.lo_power / 1e-3).log10(),
+        "cd_compensated_ps_nm": dl * 1e3,
+        "frequency_offset_estimate": f_est,
+        "sample_delay_samples": tau / ts,
+        "per_polarization": per,
+        "density": dens[0],
+        "density_y": dens[1],
+        "density_bins": 160,
+        "density_extent": 1.5,
+        "constellation": (0..fmt.points() as u8).map(|q| { let c = fmt.point(q); [c.re, c.im] }).collect::<Vec<_>>(),
+        "mimo": {
+            "taps": p.mimo_taps,
+            "step": p.mimo_step,
+            "passes": p.mimo_passes,
+            "block": MIMO_BLOCK,
+            "convergence_db": conv_db,
+            "swapped": swapped,
+            "singularity_fixed": fixed,
+            "h": [[mags(&h[0][0]), mags(&h[0][1])], [mags(&h[1][0]), mags(&h[1][1])]],
+        },
+    });
+    Ok(Output {
+        report: Some(Report::Data {
+            kind: "coherent".into(),
+            value: Arc::new(value),
+        }),
+        warnings,
+        ..Default::default()
+    })
+}
+
 /// Coherent front end (`coherent_frontend`, `eq:coh-frontend`): 90° hybrid, balanced
 /// photodiodes and TIAs; the signal at `sig`, the LO laser at `lo`, the photocurrents at `i`
 /// and `q`.
@@ -1806,6 +2295,14 @@ impl Component for CoherentDsp {
         let vi = ei.materialize(sp, fs).signal;
         let vq = eq.materialize(sp, fs).signal;
         let i_c: Vec<C> = vi.iter().zip(&vq).map(|(a, b)| C::new(*a, *b)).collect();
+        if d.symbols_y.is_some() {
+            return Err(
+                "A dual-polarization signal needs four photocurrents (XI, XQ, YI, YQ): use the \
+                 combined coherent_receiver, which has the polarization-diverse front end and \
+                 the 2×2 MIMO equalizer."
+                    .into(),
+            );
+        }
         run_dsp(i_c, info.as_deref(), d, &self.0, &grid, sp)
     }
 }
@@ -1836,6 +2333,33 @@ impl Component for CoherentRx {
         let sp = &ctx.spectral;
         let seed = p.frontend.seed;
         let nu_lo = C0 / p.lo_wavelength + p.lo_frequency_offset;
+        if d.symbols_y.is_some() {
+            // Polarization-diverse front end (`eq:coh-dp`): a PBS splits the signal along the LO's
+            // X and the orthogonal Y; the LO is split equally into two 90° hybrids.
+            let jx = jones_of(&p.lo_stokes);
+            let jy = [-jx[1].conj(), jx[0].conj()];
+            let rx = receive_field(s, jx, nu_lo, &grid, sp, seed)?;
+            let ry = receive_field(s, jy, nu_lo, &grid, sp, seed ^ DP_Y_SEED)?;
+            let p_lo = 0.5 * dbm_to_w(p.lo_power_dbm);
+            let e_lo = laser_field(n, fs, p_lo, p.lo_linewidth, seed ^ LO_PHASE_SEED);
+            let (_, nx, s_el) = detect(&rx, &e_lo, p_lo, &p.frontend, fs);
+            let mut fe_y = p.frontend.clone();
+            fe_y.seed ^= DP_Y_SEED;
+            let (_, ny, _) = detect(&ry, &e_lo, p_lo, &fe_y, fs);
+            let info = |r: &Received| CoherentInfo {
+                frontend: ctx.node.to_string(),
+                dl: r.dl,
+                wavelength: p.lo_wavelength,
+                p_sig: r.p_sig,
+                p_total: r.p_total,
+                ase_psd: r.ase_psd,
+                s_el,
+                gain: p.frontend.responsivity * p_lo.sqrt(),
+                lo_power: p_lo,
+            };
+            let (ix, iy) = (info(&rx), info(&ry));
+            return run_dsp_dp([nx, ny], [&ix, &iy], d, &p.dsp, &grid, sp);
+        }
         let rec = receive_field(s, jones_of(&p.lo_stokes), nu_lo, &grid, sp, seed)?;
         let p_lo = dbm_to_w(p.lo_power_dbm);
         let e_lo = laser_field(n, fs, p_lo, p.lo_linewidth, seed ^ LO_PHASE_SEED);

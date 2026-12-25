@@ -490,3 +490,30 @@
   checked: 2026-12-23
   used_by: [smf]
   note: "Nonlinear interference grows as P³ (first-order perturbation); planned comparison."
+
+- id: godard-cma-1980
+  title: "D. N. Godard, 'Self-recovering equalization and carrier tracking in two-dimensional data communication systems', IEEE Transactions on Communications 28(11), 1867–1875, 1980"
+  type: paper
+  url: https://doi.org/10.1109/TCOM.1980.1094608
+  access: paywalled
+  checked: 2026-12-23
+  used_by: [coherent-receiver]
+  note: "The constant-modulus algorithm (CMA)."
+
+- id: kikuchi-pdm-2008
+  title: "K. Kikuchi, 'Polarization-demultiplexing algorithm in the digital coherent receiver', IEEE/LEOS Summer Topical Meetings, 101–102, 2008"
+  type: contribution
+  url: https://doi.org/10.1109/LEOSST.2008.4590509
+  access: paywalled
+  checked: 2026-12-23
+  used_by: [coherent-receiver]
+  note: "2×2 CMA polarization demultiplexing and the singularity problem."
+
+- id: savory-dsp-2010
+  title: "S. J. Savory, 'Digital coherent optical receivers: algorithms and subsystems', IEEE Journal of Selected Topics in Quantum Electronics 16(5), 1164–1179, 2010"
+  type: paper
+  url: https://doi.org/10.1109/JSTQE.2010.2044751
+  access: paywalled
+  checked: 2026-12-23
+  used_by: [coherent-receiver]
+  note: "DSP chain of a dual-polarization coherent receiver: CD compensation, 2×2 MIMO (CMA/RDE), carrier recovery."

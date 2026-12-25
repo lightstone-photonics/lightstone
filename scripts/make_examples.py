@@ -1143,3 +1143,67 @@ In the fiber the channels interact: a neighbour's power shifts the centre channe
 
 
 nonlinear_wdm_link()
+
+
+# Dual polarization (V32): DP-QPSK at 32 GBd over 80 km of fiber with a random polarization
+# rotation and PMD; the coherent receiver's 2×2 MIMO equalizer separates X and Y.
+def dp_link():
+    name = "dp-qpsk-80km-pmd"
+    path = OUT / f"{name}.json"
+    fib = {"length": 80e3, "attenuation_db_per_km": 0.2,
+           "rotation": {"seed": 5}, "pmd": {"ps_per_sqrt_km": 0.5, "sections": 50, "seed": 5}}
+
+    def build(dual=True, taps=11):
+        g = lightstone.Graph(settings={"baud": 32e9, "sps": 8, "level": "field"})
+        g.add("src", "qam_source", format="qpsk", dual_polarization=dual)
+        g.add("tx", "coherent_transmitter")
+        g.add("fib", "smf", **fib)
+        g.add("amp", "edfa", insertion_loss_db=1.0)
+        g.add("rx", "coherent_receiver", mimo_taps=taps)
+        g.chain("src", "tx", "fib", "amp", "rx").wire("src", "rx.ref")
+        return g
+
+    def run(**kw):
+        return lightstone.Graph(json.loads(json.dumps(build(**kw).config))).run().report("rx")
+
+    r = run()
+    one = run(taps=1)
+    conv = r["mimo"]["convergence_db"]
+    cfg = build().config
+    pos = {"src": [0, 0], "tx": [280, 0], "fib": [560, 0], "amp": [840, 0], "rx": [1120, 0]}
+    sizes = {"rx": [340, 400]}
+    notes = [
+        note("note1", 0, -470, 1500, 410, f"""# Dual polarization: DP-QPSK with a 2×2 MIMO equalizer
+
+The QAM source sends **independent symbols on two polarizations** (*Dual polarization* in `src`): the coherent transmitter puts X and Y on one laser through two IQ modulators, so 32 GBd QPSK carries **128 Gb/s**. The 80 km fiber has a random **polarization rotation** and **PMD** (mean DGD {0.5 * 80 ** 0.5:.1f} ps): at the receiver X and Y are mixed, frequency dependent.
+
+The coherent receiver splits the light into two polarization branches and **unmixes them with a 2×2 MIMO equalizer**: four FIR filters adapted blind by the constant-modulus algorithm. In the inspector: the **convergence curve** (error per 64 symbols, {conv[0]:.1f} → {conv[-1]:.1f} dB) and both constellations (**X / Y**).
+
+| 2×2 MIMO | SNR |
+|---|---|
+| 11 taps | **{r['snr_db']:.1f} dB** (X {r['per_polarization'][0]['snr_db']:.1f}, Y {r['per_polarization'][1]['snr_db']:.1f} dB), BER {sci(r['ber'])} |
+| 1 tap (undoes the rotation, not the PMD) | {one['snr_db']:.1f} dB |
+
+Without the MIMO, a receiver along one polarization would see the other one as noise. [Model]({DOCS}/model/coherent-receiver.md) · [Validation V32]({DOCS}/validation.md)"""),
+        note("note2", 0, 760, 1300, 200, """### Try this
+
+- Change the fiber's rotation seed: the MIMO converges to another unmixing matrix, still error-free.
+- Raise the PMD (`fib` → pmd → ps/√km 2): set `rx` → `mimo_taps` 3 and watch the SNR fall.
+- 16-QAM (`src` → format): the MIMO switches from CMA to the radius-directed equalizer after the first pass."""),
+    ]
+    cfg["layout"] = {
+        "positions": pos, "sizes": sizes, "notes": notes,
+        "example": {
+            "label": "Dual polarization: DP-QPSK 32 GBd, 80 km with PMD, 2×2 MIMO",
+            "note": "Two polarizations mixed by rotation and PMD, unmixed by a blind 2×2 MIMO equalizer",
+            "describes": "A dual-polarization 32 GBd QPSK link over 80 km G.652 with a random polarization rotation and PMD, EDFA and a polarization-diverse coherent receiver with a 2×2 MIMO equalizer.",
+            "from_standard": ["G.652 single-mode fiber"],
+            "lightstone_defaults": ["PMD 0.5 ps/√km, 50 sections (old fiber)", "MIMO 11 taps, CMA, step 10⁻³, 3 passes", "transmitter 0 dBm, 100 kHz"],
+            "validated": "The MIMO is validated against rotation, PMD and the 3 dB SNR of two polarizations (V32); not against a measured transceiver.",
+        },
+    }
+    path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
+    print(f"{name}: DP {r['snr_db']:.2f} (1 tap {one['snr_db']:.2f}) dB, BER {r['ber']}")
+
+
+dp_link()

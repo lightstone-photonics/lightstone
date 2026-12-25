@@ -409,6 +409,7 @@ impl Component for Prbs {
             symbols: Arc::new(s),
             levels: self.levels,
             qam: false,
+            symbols_y: None,
         }))]))
     }
 }
@@ -1827,6 +1828,7 @@ fn kerr_spans(
         nu: f64,
         e: Vec<Cx>,
         q: f64,
+        jones: [Cx; 2],
     }
     let mut sigs: Vec<Sig> = Vec::new();
     for &(ci, slope0, p0, t0) in pending {
@@ -1876,6 +1878,25 @@ fn kerr_spans(
         } else {
             0.0
         };
+        // Polarization at the span input: the strongest Jones vector of the bin, through the
+        // polarization elements so far (one frame for all signals).
+        let jones = {
+            let v = c
+                .bin_vectors(&mode_bins[0])
+                .into_iter()
+                .max_by(|a, b| {
+                    (a[0].norm_sqr() + a[1].norm_sqr())
+                        .partial_cmp(&(b[0].norm_sqr() + b[1].norm_sqr()))
+                        .unwrap()
+                })
+                .unwrap_or([Cx::new(1.0, 0.0), Cx::new(0.0, 0.0)]);
+            let v = match c.pol_transfer(0.0) {
+                Some(j) => crate::signal::jones_apply(&j, &v),
+                None => v,
+            };
+            let nrm = (v[0].norm_sqr() + v[1].norm_sqr()).sqrt().max(1e-300);
+            [v[0] / nrm, v[1] / nrm]
+        };
         sigs.push(Sig {
             ci,
             slope0,
@@ -1884,6 +1905,7 @@ fn kerr_spans(
             nu: C0 / lam,
             e,
             q: std::f64::consts::PI * lam * lam * d / C0,
+            jones,
         });
     }
     if sigs.is_empty() {
@@ -1914,6 +1936,7 @@ fn kerr_spans(
             offset: s.nu - nu_ref,
             delay: s.t0 - t_ref,
             q: s.q,
+            jones: s.jones,
         })
         .collect();
     let sp = ctx.spectral.clone();

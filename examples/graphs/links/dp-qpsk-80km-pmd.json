@@ -1,0 +1,141 @@
+{
+  "settings": {
+    "baud": 32000000000.0,
+    "sps": 8,
+    "pattern_periods": 1,
+    "pattern_length": 8191,
+    "resolution": "mode_group",
+    "level": "field",
+    "seed": 0,
+    "backward_waves": false
+  },
+  "nodes": [
+    {
+      "id": "src",
+      "kind": "qam_source",
+      "params": {
+        "format": "qpsk",
+        "dual_polarization": true
+      }
+    },
+    {
+      "id": "tx",
+      "kind": "coherent_transmitter",
+      "params": {}
+    },
+    {
+      "id": "fib",
+      "kind": "smf",
+      "params": {
+        "length": 80000.0,
+        "attenuation_db_per_km": 0.2,
+        "rotation": {
+          "seed": 5
+        },
+        "pmd": {
+          "ps_per_sqrt_km": 0.5,
+          "sections": 50,
+          "seed": 5
+        }
+      }
+    },
+    {
+      "id": "amp",
+      "kind": "edfa",
+      "params": {
+        "insertion_loss_db": 1.0
+      }
+    },
+    {
+      "id": "rx",
+      "kind": "coherent_receiver",
+      "params": {
+        "mimo_taps": 11
+      }
+    }
+  ],
+  "wires": [
+    {
+      "from": "src.out",
+      "to": "tx.in"
+    },
+    {
+      "from": "tx.out",
+      "to": "fib.in"
+    },
+    {
+      "from": "fib.out",
+      "to": "amp.in"
+    },
+    {
+      "from": "amp.out",
+      "to": "rx.in"
+    },
+    {
+      "from": "src.out",
+      "to": "rx.ref"
+    }
+  ],
+  "layout": {
+    "positions": {
+      "src": [
+        0,
+        0
+      ],
+      "tx": [
+        280,
+        0
+      ],
+      "fib": [
+        560,
+        0
+      ],
+      "amp": [
+        840,
+        0
+      ],
+      "rx": [
+        1120,
+        0
+      ]
+    },
+    "sizes": {
+      "rx": [
+        340,
+        400
+      ]
+    },
+    "notes": [
+      {
+        "id": "note1",
+        "x": 0,
+        "y": -470,
+        "w": 1500,
+        "h": 410,
+        "text": "# Dual polarization: DP-QPSK with a 2×2 MIMO equalizer\n\nThe QAM source sends **independent symbols on two polarizations** (*Dual polarization* in `src`): the coherent transmitter puts X and Y on one laser through two IQ modulators, so 32 GBd QPSK carries **128 Gb/s**. The 80 km fiber has a random **polarization rotation** and **PMD** (mean DGD 4.5 ps): at the receiver X and Y are mixed, frequency dependent.\n\nThe coherent receiver splits the light into two polarization branches and **unmixes them with a 2×2 MIMO equalizer**: four FIR filters adapted blind by the constant-modulus algorithm. In the inspector: the **convergence curve** (error per 64 symbols, -4.2 → -27.1 dB) and both constellations (**X / Y**).\n\n| 2×2 MIMO | SNR |\n|---|---|\n| 11 taps | **30.4 dB** (X 30.4, Y 30.4 dB), BER below the analysis floor |\n| 1 tap (undoes the rotation, not the PMD) | 20.0 dB |\n\nWithout the MIMO, a receiver along one polarization would see the other one as noise. [Model](https://github.com/lightstone-photonics/lightstone/blob/main/docs/model/coherent-receiver.md) · [Validation V32](https://github.com/lightstone-photonics/lightstone/blob/main/docs/validation.md)"
+      },
+      {
+        "id": "note2",
+        "x": 0,
+        "y": 760,
+        "w": 1300,
+        "h": 200,
+        "text": "### Try this\n\n- Change the fiber's rotation seed: the MIMO converges to another unmixing matrix, still error-free.\n- Raise the PMD (`fib` → pmd → ps/√km 2): set `rx` → `mimo_taps` 3 and watch the SNR fall.\n- 16-QAM (`src` → format): the MIMO switches from CMA to the radius-directed equalizer after the first pass."
+      }
+    ],
+    "example": {
+      "label": "Dual polarization: DP-QPSK 32 GBd, 80 km with PMD, 2×2 MIMO",
+      "note": "Two polarizations mixed by rotation and PMD, unmixed by a blind 2×2 MIMO equalizer",
+      "describes": "A dual-polarization 32 GBd QPSK link over 80 km G.652 with a random polarization rotation and PMD, EDFA and a polarization-diverse coherent receiver with a 2×2 MIMO equalizer.",
+      "from_standard": [
+        "G.652 single-mode fiber"
+      ],
+      "lightstone_defaults": [
+        "PMD 0.5 ps/√km, 50 sections (old fiber)",
+        "MIMO 11 taps, CMA, step 10⁻³, 3 passes",
+        "transmitter 0 dBm, 100 kHz"
+      ],
+      "validated": "The MIMO is validated against rotation, PMD and the 3 dB SNR of two polarizations (V32); not against a measured transceiver."
+    }
+  }
+}

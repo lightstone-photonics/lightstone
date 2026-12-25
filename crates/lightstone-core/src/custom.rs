@@ -478,6 +478,7 @@ impl Component for Custom {
                         symbols: Arc::new(symbols),
                         levels,
                         qam: false,
+                        symbols_y: None,
                     }))
                 }
                 (

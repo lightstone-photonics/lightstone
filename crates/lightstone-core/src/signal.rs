@@ -157,6 +157,9 @@ pub struct DataSignal {
     /// QAM symbols for a coherent transmitter (Gray-mapped square constellation of `levels`
     /// points, `coherent.md`) instead of intensity levels.
     pub qam: bool,
+    /// Symbols of the second (Y) polarization of a dual-polarization QAM source; `None`: one
+    /// polarization.
+    pub symbols_y: Option<Arc<Vec<u8>>>,
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 ---
 component: qam_source
 title: QAM symbol source
-validation: [V28]
+validation: [V28, V32]
 references: [proakis-digital-communications]
 ---
 
@@ -36,6 +36,8 @@ So the 16-QAM symbol 0b1101 has the in-phase bits 01 (level $-1/\sqrt{10}$) and 
 
 Per bit, $E_b/N_0 = \mathrm{SNR}/\log_2 M$. A BER of 10⁻³ needs an SNR of 9.8 dB for QPSK and 16.5 dB for 16-QAM.
 
+**Dual polarization.** With `dual_polarization` the source also draws the Y symbols, from the same generator after the X symbols, so switching it on does not change X. A coherent transmitter then sends both polarizations (`coherent-transmitter.md`), and the coherent receiver uses both as references.
+
 ## Assumptions & limits
 
 - **Random symbols** rather than a standard test pattern (no PRBS is defined for QAM here). A run has $N$ symbols, so counted error rates below about $10/(N \log_2 M)$ are not meaningful (`coherent-dsp.md`).
@@ -47,6 +49,7 @@ Per bit, $E_b/N_0 = \mathrm{SNR}/\log_2 M$. A BER of 10⁻³ needs an SNR of 9.8
 |---|---|---|---|---|
 | `format` | — | — | `qpsk` | `qpsk`, `16qam` |
 | `seed` | — | — | 1 | any |
+| `dual_polarization` | — | — | false | true: independent symbols for X and Y (the X symbols stay the same) |
 
 ## Validation
 

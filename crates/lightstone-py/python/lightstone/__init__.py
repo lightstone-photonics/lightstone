@@ -832,6 +832,8 @@ class Graph:
             r = {"type": r["type"], **json.loads(r["json"])}
             if r["type"] == "eye_diagram":
                 r["counts"] = np.asarray(r["counts"], dtype=np.uint32).reshape(r["height"], r["width"])
+        if isinstance(r.get("nonlinear"), str):
+            r["nonlinear"] = json.loads(r["nonlinear"])
         return r
 
     def output(self, node: str, port: str = "out") -> dict:

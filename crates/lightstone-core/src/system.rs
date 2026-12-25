@@ -470,7 +470,7 @@ impl LaneEngine {
 
     fn fiber_report(&self, element: usize) -> Option<(&Arc<ModeSet>, Option<&Arc<LaunchReport>>)> {
         match self.engine.report(&element_node(element))? {
-            Report::FiberSpan { basis, launch } => Some((basis, launch.as_ref())),
+            Report::FiberSpan { basis, launch, .. } => Some((basis, launch.as_ref())),
             _ => None,
         }
     }

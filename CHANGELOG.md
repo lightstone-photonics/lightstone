@@ -6,6 +6,14 @@ The version covers the Rust crates, the Python package [`lightstone`](https://py
 
 ## [Unreleased]
 
+### Added
+
+- **Fiber nonlinearity (V31):** the single-mode fiber (`smf`) has a *Kerr nonlinearity* switch (`nonlinear`, optional `gamma`). At the `field` level each span then solves the nonlinear Schrödinger equation by the split-step Fourier method: self-phase modulation with γ = 2πn₂/(λA_eff) from the mode solver's effective area (G.652: 85 µm², 1.23 /(W·km)) and the Manakov factor 8/9, with the span's loss and dispersion. Works for coherent signals and EMLs; everything after the fiber is unchanged. The node shows the mean nonlinear phase; the fiber report gives γ, A_eff and the phase per signal. Validated against exact SPM, the fundamental soliton, the SPM broadening of a Gaussian pulse and the P³ growth of the nonlinear interference. Cross-phase modulation and four-wave mixing between WDM channels are not modeled yet (warning). Example `nonlinear-80km` (SNR against launch power, on and off).
+
+### Fixed
+
+- Editor: the component palette scrolls instead of making the canvas taller than the window.
+
 ## [0.4.0] – 2026-12-23
 
 ### Added

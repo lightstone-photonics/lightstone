@@ -156,7 +156,7 @@ export const SPECS = {
     s('beam_radius', 'Beam waist w', 'µm', 2, 8, 0.1, 1, 1e-6),
   ],
   smf: [
-    s('length', 'Span length', 'km', 0, 40, 0.01, 2, 1e3),
+    s('length', 'Span length', 'km', 0, 120, 0.01, 2, 1e3),
     s('attenuation_db_per_km', 'Attenuation', 'dB/km', 0, 1, 0.01, 2),
     s('extra_loss_db', 'Extra loss', 'dB', 0, 10, 0.1, 1),
     s('dispersion.zero_dispersion_wavelength', 'Zero-dispersion λ₀', 'nm', 1290, 1330, 0.5, 1, 1e-9),
@@ -374,6 +374,7 @@ export function isFiberPhysics(path, value) {
 
 /** Boolean switches per kind: [parameter, label, default when the parameter is absent]. */
 export const SWITCHES = {
+  smf: [['nonlinear', 'Kerr nonlinearity (self-phase modulation; Field level)', false]],
   vcsel: [['rin_enabled', 'RIN noise', true]],
   eml: [['rin_enabled', 'RIN noise', true]],
   probe: [['realistic', 'Realistic tap (ratio and insertion loss)']],
@@ -644,7 +645,10 @@ export function badge(kind, params, r) {
       const d = params.dispersion;
       const disp = !d ? 'D from fiber' : `λ₀ ${fmt(d.zero_dispersion_wavelength * 1e9, 0)} nm`;
       const pmd = params.pmd ? ` · PMD ${fmt(params.pmd.ps_per_sqrt_km, 2)} ps/√km` : '';
-      return `${fmt((params.length ?? 2000) / 1e3, 2)} km · G.652 · ${disp}${pmd}`;
+      // Kerr nonlinearity: the mean nonlinear phase of the strongest signal (eq:nlse).
+      const phi = Math.max(0, ...(r?.nonlinear?.sources ?? []).map((x) => x.phi_nl_mean));
+      const nl = params.nonlinear ? ` · NL${r?.nonlinear?.sources?.length ? ` φ ${fmt(phi, 2)} rad` : ''}` : '';
+      return `${fmt((params.length ?? 2000) / 1e3, 2)} km · G.652 · ${disp}${pmd}${nl}`;
     }
     case 'fmf': {
       const x = params.crosstalk_db_per_km;

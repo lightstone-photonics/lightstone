@@ -275,6 +275,45 @@ pub struct FiberConfig {
     /// Polarization-mode dispersion (`eq:pmd-sections`); `None` = no PMD. Single-mode only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pmd: Option<crate::pmd::PmdSpec>,
+    /// Kerr nonlinearity (`eq:nlse`, split-step at the `Field` level); `None` = linear fiber.
+    /// Single-mode only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kerr: Option<KerrSpec>,
+}
+
+/// Kerr nonlinearity of a fiber span (docs/model/fiber-nonlinearity.md).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct KerrSpec {
+    /// Nonlinear coefficient γ \[1/(W·km)\]; `None`: 2π n₂/(λ A_eff) from the mode solver.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gamma: Option<f64>,
+    /// Nonlinear refractive index \[m²/W\].
+    pub n2: f64,
+}
+
+impl Default for KerrSpec {
+    fn default() -> Self {
+        Self {
+            gamma: None,
+            n2: crate::nonlinear::N2_SILICA,
+        }
+    }
+}
+
+impl KerrSpec {
+    pub fn check(&self) -> Result<(), String> {
+        if self
+            .gamma
+            .is_some_and(|g| !(g.is_finite() && (0.0..=100.0).contains(&g)))
+        {
+            return Err("Nonlinear coefficient γ must be 0 … 100 /(W·km).".into());
+        }
+        if !(self.n2.is_finite() && self.n2 >= 0.0 && self.n2 < 1e-17) {
+            return Err("n₂ must be 0 … 1e-17 m²/W.".into());
+        }
+        Ok(())
+    }
 }
 
 /// Distributed coupling between adjacent mode groups (coupled-power model, first order).
@@ -380,6 +419,7 @@ impl SmfType {
             rotation: None,
             mode_coupling: None,
             pmd: None,
+            kerr: None,
         }
     }
 }
@@ -423,6 +463,7 @@ impl FmfType {
             rotation: None,
             mode_coupling: None,
             pmd: None,
+            kerr: None,
         }
     }
 }
@@ -488,6 +529,7 @@ impl MmfType {
             rotation: None,
             mode_coupling: None,
             pmd: None,
+            kerr: None,
         }
     }
 

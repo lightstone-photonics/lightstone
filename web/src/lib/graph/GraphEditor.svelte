@@ -37,6 +37,7 @@
   import coherentPartsExample from '../../../../examples/graphs/links/coherent-parts-32gbd.json';
   import fiberLaunchExample from '../../../../examples/graphs/links/fiber-launch-1550.json';
   import coherentBiasExample from '../../../../examples/graphs/links/coherent-bias-32gbd.json';
+  import nonlinearExample from '../../../../examples/graphs/links/nonlinear-80km.json';
   import broadcomExample from '../../../../examples/graphs/validation/v20-broadcom.json';
   import marvellExample from '../../../../examples/graphs/validation/v21-marvell.json';
   import { decodeGraph, encodeGraph, linkTarget, shareUrl, withoutTarget } from './share.js';
@@ -229,6 +230,7 @@
     fromFile(F.coh, 'coherent-32gbd', coherentExample),
     fromFile(F.coh, 'coherent-parts-32gbd', coherentPartsExample),
     fromFile(F.coh, 'coherent-bias-32gbd', coherentBiasExample),
+    fromFile(F.coh, 'nonlinear-80km', nonlinearExample),
     fromFile(F.bench, 'fiber-launch-1550', fiberLaunchExample),
     fromFile(F.val, 'v20-broadcom', broadcomExample),
     fromFile(F.val, 'v21-marvell', marvellExample),
@@ -1669,7 +1671,7 @@
   .bars { display: flex; align-items: flex-end; gap: 2px; height: 60px; }
   .bar { flex: 1; background: linear-gradient(#f6c56b, #c4512f); border-radius: 2px 2px 0 0; }
   .axis { display: flex; justify-content: space-between; font-size: 0.72rem; color: #8a93a8; }
-  .palette { background: #10131c; border: 1px solid #262c3d; border-radius: 8px; padding: 0.5rem; align-self: start; }
+  .palette { background: #10131c; border: 1px solid #262c3d; border-radius: 8px; padding: 0.5rem; align-self: start; max-height: max(520px, calc(100vh - 190px)); overflow-y: auto; }
   .palette h3 { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; color: #8a93a8; margin: 0.45rem 0 0.15rem; }
   .palette .ghead { background: none; border: none; padding: 0.1rem 0; width: 100%; text-align: left; font: inherit; color: inherit; letter-spacing: inherit; text-transform: inherit; display: flex; gap: 0.35rem; align-items: center; }
   .palette .ghead:hover { color: #c9d1e0; }

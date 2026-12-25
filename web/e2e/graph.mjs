@@ -1345,6 +1345,19 @@ await p4.keyboard.press('Escape');
 await p4.waitForTimeout(200);
 check(camFull.w > 700 && camFull.lit > 200 && /cam_mm/.test(camFull.title ?? '') && (await p4.locator('.cam.full').count()) === 0,
   `camera fullscreen: image ${camFull.w} px wide, line profiles (${camFull.lit} px), “${camFull.title}”; Escape closes`);
+// Fiber nonlinearity (V31): the example starts with the Kerr effect on; switching it off in the
+// fiber's inspector gives back the linear SNR, and the node shows the nonlinear phase.
+await p4.goto('http://localhost:4175/?example=nonlinear-80km');
+const nlSnr = () => p4.evaluate(() => Number((document.querySelector('.svelte-flow__node[data-id="rx"] .lcd')?.textContent ?? '').match(/SNR\s*([\d.]+)\s*dB/)?.[1]));
+await p4.waitForFunction(() => /SNR\s*[\d.]+\s*dB/.test(document.querySelector('.svelte-flow__node[data-id="rx"] .lcd')?.textContent ?? ''), null, { timeout: 90000 });
+const snrOn = await nlSnr();
+const fibBadge = (await p4.locator('.svelte-flow__node[data-id="fib"] .badge').allTextContents()).join(' ');
+await p4.locator('.svelte-flow__node[data-id="fib"]').click();
+await p4.locator('.inspector label.check', { hasText: 'Kerr nonlinearity' }).locator('input').uncheck();
+await p4.waitForFunction((s) => { const m = (document.querySelector('.svelte-flow__node[data-id="rx"] .lcd')?.textContent ?? '').match(/SNR\s*([\d.]+)\s*dB/); return m && Number(m[1]) > s + 5; }, snrOn, { timeout: 90000 });
+const snrOff = await nlSnr();
+check(/NL φ 0\.1\d rad/.test(fibBadge) && Math.abs(snrOn - 22.6) < 0.3 && Math.abs(snrOff - 32.8) < 0.3,
+  `?example=nonlinear-80km: SNR ${snrOn} dB with the Kerr effect (fiber “${fibBadge.match(/NL[^|]*/)?.[0]?.trim()}”), ${snrOff} dB switched off`);
 // Mode-group multiplexing over few-mode fiber: badges of the new kinds, three receivers analyzed.
 await p4.goto('http://localhost:4175/?example=mgdm-3x100g-fmf');
 await p4.waitForFunction(() => /Opened the example “Mode-group multiplexing/.test(document.querySelector('.message')?.textContent ?? '')

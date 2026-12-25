@@ -1002,3 +1002,71 @@ def fiber_launch_link():
 
 
 fiber_launch_link()
+
+
+# Kerr nonlinearity (V31): one 32 GBd 16-QAM channel over 80 km with the fiber's nonlinearity
+# switched on, and the launch power where it starts to cost SNR. docs/model/smf.md.
+def nonlinear_link():
+    name = "nonlinear-80km"
+    path = OUT / f"{name}.json"
+    p_launch = 8.0
+
+    def build(p=p_launch, nl=True):
+        g = lightstone.Graph(settings={"baud": 32e9, "sps": 8, "level": "field"})
+        g.add("src", "qam_source", format="16qam").add("tx", "coherent_transmitter", p_avg_dbm=p)
+        g.add("fib", "smf", length=80e3, attenuation_db_per_km=0.2, nonlinear=nl)
+        g.add("amp", "edfa", insertion_loss_db=1.0)
+        g.add("rx", "coherent_receiver")
+        g.add("osa", "optical_spectrum_analyzer", start=1549e-9, stop=1551e-9, points=801, rbw=0.01e-9)
+        g.chain("src", "tx", "fib", "amp", "rx").wire("src", "rx.ref").wire("amp", "osa")
+        return g
+
+    def run(**kw):
+        return lightstone.Graph(json.loads(json.dumps(build(**kw).config))).run()
+
+    r = run()
+    on, off = r.report("rx"), run(nl=False).report("rx")
+    nl = r.report("fib")["nonlinear"]
+    phi = nl["sources"][0]["phi_nl_mean"]
+    rows = []
+    for p in (-4, 0, 4, 8, 12):
+        a, b = run(p=p).report("rx")["snr_db"], run(p=p, nl=False).report("rx")["snr_db"]
+        rows.append(f"| {p:+d} dBm | {b:.1f} dB | {a:.1f} dB |")
+    cfg = build().config
+    pos = {"src": [0, 0], "tx": [280, 0], "fib": [560, 0], "amp": [840, 0], "rx": [1120, 0], "osa": [1120, 330]}
+    sizes = {"rx": [320, 380]}
+    table = "\n".join(rows)
+    notes = [
+        note("note1", 0, -470, 1500, 410, f"""# Fiber nonlinearity: self-phase modulation over 80 km
+
+At high power the glass's refractive index grows with the light's intensity (the **Kerr effect**), so the signal shifts its own phase where it is strong: **self-phase modulation**. Together with dispersion this distorts the signal. The fiber `fib` has its **Kerr nonlinearity switched on** (inspector → *Kerr nonlinearity*): γ = {nl['gamma_per_w_km']:.2f} /(W·km) from the mode's effective area {nl['effective_area'] * 1e12:.0f} µm².
+
+At **{p_launch:+.0f} dBm** launch power the mean nonlinear phase is **{phi:.2f} rad**: the 16-QAM constellation smears and the SNR drops from **{off['snr_db']:.1f} dB** (linear fiber) to **{on['snr_db']:.1f} dB**. **Switch it off** in `fib` and the constellation is clean again.
+
+| Launch power | SNR, linear | SNR, nonlinear |
+|---|---|---|
+{table}
+
+Without the nonlinearity more power is always better. With it, the SNR has an **optimum launch power**: the basic trade-off of every long link. [Model]({DOCS}/model/smf.md) · [Validation V31]({DOCS}/validation.md)"""),
+        note("note2", 0, 760, 1300, 200, """### Try this
+
+- Sweep the transmitter's power (Sweep panel, `tx` → `p_avg_dbm`, −4 … +14 dBm) with the nonlinearity on and off: the SNR curve bends over.
+- Watch the OSA at high power: the spectrum broadens a little.
+- QPSK (`src` → format) tolerates more nonlinear phase than 16-QAM."""),
+    ]
+    cfg["layout"] = {
+        "positions": pos, "sizes": sizes, "notes": notes,
+        "example": {
+            "label": "Fiber nonlinearity: 32 GBd 16-QAM over 80 km, SPM on",
+            "note": "Kerr nonlinearity of the fiber switched on: launch power against SNR",
+            "describes": "A coherent 32 GBd 16-QAM channel over one 80 km span with the fiber's Kerr nonlinearity (self-phase modulation), EDFA and coherent receiver.",
+            "from_standard": ["G.652 single-mode fiber"],
+            "lightstone_defaults": ["γ from n₂ = 2.6 × 10⁻²⁰ m²/W and the mode solver's effective area, Manakov factor 8/9", "0.2 dB/km, 1550 nm", f"launch {p_launch:+.0f} dBm"],
+            "validated": "The split-step is validated against exact SPM, the fundamental soliton, Gaussian SPM broadening and the P³ growth of the nonlinear interference (V31); not against the GN model or measurements yet.",
+        },
+    }
+    path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
+    print(f"{name}: {p_launch:+.0f} dBm, SNR {off['snr_db']:.2f} → {on['snr_db']:.2f} dB, φ_NL {phi:.3f} rad")
+
+
+nonlinear_link()

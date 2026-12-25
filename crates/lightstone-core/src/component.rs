@@ -154,6 +154,9 @@ pub enum Report {
     FiberSpan {
         basis: Arc<ModeSet>,
         launch: Option<Arc<LaunchReport>>,
+        /// Kerr nonlinearity of the span (`eq:nlse`): γ, A_eff and the nonlinear phase per
+        /// source; `None` for a linear fiber.
+        nonlinear: Option<Arc<serde_json::Value>>,
     },
     Detection(Arc<DetectionReport>),
     Filter {

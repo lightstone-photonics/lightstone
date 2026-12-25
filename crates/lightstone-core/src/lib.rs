@@ -34,6 +34,7 @@ pub mod launch;
 pub mod link;
 pub mod material;
 pub mod modes;
+pub mod nonlinear;
 pub mod pmd;
 pub mod polarization;
 pub mod prbs;

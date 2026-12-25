@@ -463,3 +463,30 @@
   checked: 2026-12-09
   used_by: [camera]
   note: "Second-moment (D4σ) beam diameter."
+
+- id: agrawal-nlfo
+  title: "G. P. Agrawal, 'Nonlinear Fiber Optics', 6th ed., Academic Press, 2019"
+  type: book
+  url: null
+  access: paywalled
+  checked: 2026-12-23
+  used_by: [smf]
+  note: "Nonlinear Schrödinger equation, split-step Fourier method, solitons, SPM spectral broadening of a Gaussian pulse (Section 4.1)."
+
+- id: marcuse-manakov-1997
+  title: "D. Marcuse, C. R. Menyuk, P. K. A. Wai, 'Application of the Manakov-PMD equation to studies of signal propagation in optical fibers with randomly varying birefringence', Journal of Lightwave Technology 15(9), 1735–1746, 1997"
+  type: paper
+  url: https://doi.org/10.1109/50.622902
+  access: paywalled
+  checked: 2026-12-23
+  used_by: [smf]
+  note: "The 8/9 factor of the Kerr effect averaged over random birefringence."
+
+- id: poggiolini-gn-2012
+  title: "P. Poggiolini, 'The GN model of non-linear propagation in uncompensated coherent optical systems', Journal of Lightwave Technology 30(24), 3857–3879, 2012"
+  type: paper
+  url: https://doi.org/10.1109/JLT.2012.2217729
+  access: paywalled
+  checked: 2026-12-23
+  used_by: [smf]
+  note: "Nonlinear interference grows as P³ (first-order perturbation); planned comparison."

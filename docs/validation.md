@@ -41,6 +41,7 @@ The references are analytic results, an independent NumPy implementation (`refer
 | V27 | Polarization-mode dispersion | Random-section PMD of single-mode fiber: first order at the power/stokes levels, exact at the field level; DGD statistics | Exact two-path response (one section); Maxwell statistics; field model vs first order | < 10⁻⁸; 3 %; 2 × 10⁻³ |
 | V29 | Fiber launch | Lens, 3-axis stage and tilt into single-mode and multimode fiber | Gaussian-beam coupling with offset, tilt, focus error | 0.2 % |
 | V30 | Camera | Near field of a fiber's end face with speckle, spectral averaging and a CMOS/InGaAs sensor | Gaussian LP01 spot (D4σ = 2w); speckle statistics (contrast 1, 1/√2); image power = power meter | 1 %; 0.2 (contrast); 0.2 % |
+| V31 | Fiber nonlinearity | Kerr effect in single-mode fiber (SPM) by split-step at the field level | Exact SPM; soliton; Gaussian SPM broadening; linear limit; P³ growth of the nonlinear interference | 10⁻¹²; 1 %; 0.5 %; 10⁻⁹; 0.15 dB/dB |
 | V28 | Coherent transmission | QAM source, IQ transmitter, coherent receiver with DSP (CD compensation, frequency and phase recovery, equalizer), single polarization, QPSK and 16-QAM | Noise-free recovery; SNR from the noise PSD; BER vs SNR (Gray QAM); OSNR relation | EVM < 10⁻³ %; 0.1 dB; statistics; 0.15 dB |
 | V29 | IQ-modulator bias and optical isolator | Static bias errors of the nested MZM (I, Q, quadrature) from parameters or a bias controller; optical isolator | Closed form of the carrier leakage; bias controller = static parameters; isolator = attenuator | 10⁻⁹; 10⁻⁹; 10⁻¹² |
 | V18 | Fiber | OM3/OM4 effective bandwidth 844–918 nm (presets, modes at each λ, same dispersion term) | IEEE 802.3cm table (TIA worst-case EMB + 10G-model dispersion) | 850 nm within 1 %; gap pinned: OM4 +20…28 %, OM3 +6…12 % at 918 nm (documented, not a pass criterion) |
@@ -313,7 +314,23 @@ Not compared with a measured launch.
 
 Not compared with measured camera images. The far field is not modeled yet.
 
-## 15. Results by test
+## 15. V31: Kerr nonlinearity of single-mode fiber (self-phase modulation)
+
+**Model** (`docs/model/smf.md`, `eq:nlse`, `eq:ssfm`). At the `field` level a span with `nonlinear` solves the nonlinear Schrödinger equation by the symmetric split-step Fourier method, with γ = 2πn₂/(λA_eff) from the mode solver's LP01 mode and the Manakov factor 8/9. The source's envelope is replaced by the nonlinear one, so the rest of the graph is unchanged.
+
+**Tests** (`nonlinear.rs`, `graph_tests.rs` `nonlinearity`):
+- **N1**, pure SPM without dispersion: exact (10⁻¹²).
+- **N2**, γ = 0: the linear fiber is reproduced, coherent (SNR to 10⁻⁶ dB) and EML at the field level (10⁻⁹).
+- **N3**, fundamental soliton over five dispersion lengths: shape kept within 1 %, power conserved; without the Kerr effect it spreads.
+- **N4**, SPM broadening of a Gaussian pulse: √(1 + 4φ²/(3√3)) (Agrawal) within 0.5 %.
+- **N5**, G.652 preset: A_eff 85 µm², γ 1.23 /(W·km); mean nonlinear phase γ_eff·P̄·L_eff exact; one 80 km span of 32 GBd QPSK: < 0.1 dB at −4 dBm, more than 3 dB SNR lost at +16 dBm.
+- **N6**: warnings at the power level and for multimode fiber.
+- **N7**, nonlinear interference of one 16-QAM channel: SNR_NLI falls 2.0 ± 0.15 dB per dB of launch power (P³).
+- **Step size**: a 10× finer step changes the SNR by < 0.01 dB at +8 … +16 dBm.
+
+Not modeled yet: cross-phase modulation and four-wave mixing between WDM channels, Raman, nonlinear interaction with ASE. Not compared with the GN/EGN model or measurements yet.
+
+## 16. Results by test
 
 | ID | Where | Result |
 |---|---|---|
@@ -341,12 +358,13 @@ Not compared with measured camera images. The far field is not modeled yet.
 | V28 | `graph_tests.rs` (`coherent`), `tests/python/test_v28_coherent.py` | Pass. Noise-free recovery after 80 km, SNR and BER against theory for QPSK and 16-QAM, OSNR relation, frequency offset and phase noise; the parts reproduce the combined nodes within 0.02 dB (Section 12) |
 | V29 | `coupling.rs`, `launch.rs`, `graph_tests.rs` (`fiber_launch`) | Pass. Offset, tilt and focus error against the Gaussian closed forms within 0.2 %; the node's power chain to 10⁻⁹ (Section 13) |
 | V30 | `graph_tests.rs` (`camera`) | Pass. LP01 spot D4σ within 1 % of 2w₁; speckle contrast ≈ 1 behind a polarizer and 1/√2 without; spectral averaging; image power = power meter; the speckle movie under strain and laser sweep (Section 14) |
+| V31 | `nonlinear.rs`, `graph_tests.rs` (`nonlinearity`) | Pass. Exact SPM, soliton within 1 %, SPM broadening within 0.5 %, linear limit, P³ growth (Section 15) |
 | V29 | `graph_tests.rs` (`bias_and_isolator`) | Pass. Carrier leakage of five bias-error combinations equals the closed form; the controller's voltages equal the static parameters; locked leaves < 10⁻³ of the open-loop leakage; zero errors reproduce the unbiased result; the isolator equals an attenuator of the same loss |
 | V15 | `tests/python` | Pass, with the tolerances in Section 1. The original 10⁻⁹ target was not reachable: finite-difference derivatives of n_eff(λ) amplify the ~10⁻¹³ eigenvalue differences between the two solvers |
 
 ---
 
-## 16. Known limitations
+## 17. Known limitations
 
 - TDECQ uses MMSE taps and symbol-aware histograms; V19 sizes the deviations against an independent implementation of the IEEE method (0.02–0.09 dB conservative). Not compared with a commercial scope or measured TDECQ.
 - α is a calibrated parameter, not a measured profile. Profile dispersion is modeled since v0.12 (germania-doped core).
@@ -362,6 +380,6 @@ Not compared with measured camera images. The far field is not modeled yet.
 
 ---
 
-## 17. Browser performance
+## 18. Browser performance
 
 Measured in headless Chromium in a development VM (software rendering), not on a laptop: a fiber-length change ≈ 95–100 ms engine time (≈ 125 ms until painted), a connector-offset change ≈ 150 ms (includes re-coupling); TDECQ runs only on slider release (≈ 70 ms).

@@ -1492,6 +1492,11 @@ pub struct SmfParams {
     /// Polarization-mode dispersion (`eq:pmd-sections`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pmd: Option<crate::pmd::PmdSpec>,
+    /// Kerr nonlinearity (`eq:nlse`): self-phase modulation by split-step at the `Field` level.
+    pub nonlinear: bool,
+    /// Nonlinear coefficient γ \[1/(W·km)\]; `None`: from n₂ and the mode's effective area.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gamma: Option<f64>,
 }
 
 impl Default for SmfParams {
@@ -1505,6 +1510,8 @@ impl Default for SmfParams {
             dispersion: None,
             rotation: None,
             pmd: None,
+            nonlinear: false,
+            gamma: None,
         }
     }
 }
@@ -1543,6 +1550,10 @@ impl SmfParams {
             dispersion: m.dispersion,
             rotation: m.rotation,
             pmd: m.pmd,
+            kerr: m.nonlinear.then_some(crate::config::KerrSpec {
+                gamma: m.gamma,
+                ..Default::default()
+            }),
             ..m.fiber_type.config()
         })
     }
@@ -1559,7 +1570,11 @@ impl Component for Fiber {
         vec![PortSpec::new("out", optical())]
     }
     fn linearity(&self) -> Linearity {
-        Linearity::Linear
+        if self.0.kerr.is_some() {
+            Linearity::Nonlinear
+        } else {
+            Linearity::Linear
+        }
     }
     fn process(&self, ctx: &mut ProcessCtx, inputs: &[Signal]) -> Result<Output, String> {
         let f = &self.0;
@@ -1570,6 +1585,13 @@ impl Component for Fiber {
         let (level, resolution) = (s.level, s.resolution);
         let mut report: Option<Report> = None;
         let mut warnings: Vec<String> = Vec::new();
+        let mut kerr_meta: Option<(crate::config::KerrSpec, Arc<crate::modes::ModeSet>)> = None;
+        if let Some(k) = &f.kerr {
+            k.check()?;
+        }
+        // Signals for the joint nonlinear span: (contribution, D·L before, power before,
+        // arrival time before).
+        let mut kerr_pending: Vec<(usize, f64, f64, f64)> = Vec::new();
         for (ci, c) in s.contributions.iter_mut().enumerate() {
             // Cladding pump light (double-clad fiber): not in a core mode; only the span loss.
             if c.source.pump.is_some_and(|p| p.cladding) {
@@ -1655,6 +1677,26 @@ impl Component for Fiber {
                     (mode_bins.clone(), *reference_delay)
                 }
             };
+            // Kerr nonlinearity: the state before the span (dispersion so far, power).
+            let kerr_pre = match f.kerr {
+                Some(_) if set.modes.len() == 1 && mode_bins.len() == 1 => {
+                    let p0 = match &c.prop {
+                        Propagation::FreeSpace { .. } => mode_bins[0].state.power(),
+                        Propagation::Guided { .. } => c.bin_power(&mode_bins[0]),
+                    };
+                    Some((mode_bins[0].slope, p0, reference_delay + mode_bins[0].delay))
+                }
+                Some(_) => {
+                    warnings.push(format!(
+                        "The Kerr nonlinearity is modeled for single-mode fiber; this fiber \
+                         guides {} modes at {:.0} nm, so it is linear here.",
+                        set.modes.len(),
+                        c.source.wavelength * 1e9
+                    ));
+                    None
+                }
+                None => None,
+            };
             propagate_span(
                 &mut mode_bins,
                 &set,
@@ -1691,18 +1733,290 @@ impl Component for Fiber {
             if let Some(j) = f.rotation_jones() {
                 c.apply_jones(&j);
             }
+            if let (Some(k), Some((slope0, p0, t0))) = (f.kerr, kerr_pre) {
+                kerr_pending.push((ci, slope0, p0, t0));
+                kerr_meta = Some((k, set.clone()));
+            }
             if ci == 0 {
                 report = Some(Report::FiberSpan {
                     basis: set,
                     launch: launch_report,
+                    nonlinear: None,
                 });
             }
         }
+        if let Some((k, set)) = kerr_meta {
+            let kerr_sources = kerr_spans(
+                ctx,
+                &mut s.contributions,
+                &kerr_pending,
+                f,
+                &k,
+                &set,
+                level,
+                &mut warnings,
+            )?;
+            let a_eff = crate::nonlinear::effective_area(&set);
+            let lam = set.wavelength;
+            let gamma = k
+                .gamma
+                .unwrap_or_else(|| crate::nonlinear::gamma(k.n2, lam, a_eff) * 1e3);
+            if let Some(Report::FiberSpan { nonlinear, .. }) = &mut report {
+                *nonlinear = Some(Arc::new(serde_json::json!({
+                    "gamma_per_w_km": gamma,
+                    "effective_area": a_eff,
+                    "n2": k.n2,
+                    "manakov": crate::nonlinear::MANAKOV,
+                    "sources": kerr_sources,
+                })));
+            }
+        }
+        warnings.dedup();
         let mut out = one_optical(s);
         out.report = report;
         out.warnings = warnings;
         Ok(out)
     }
+}
+
+/// Kerr nonlinearity of a span for all its signals together (`eq:nlse`, `eq:ssfm-wdm`): SPM,
+/// cross-phase modulation and four-wave mixing. Each signal's field before the span is its
+/// source's envelope with the dispersion so far (`slope0`), the power so far (`p0`) and its
+/// arrival time (`t0`, the walk-off of earlier spans). After the joint split-step each signal's
+/// output is referred back to the span input, and its source's envelope is replaced by it, so
+/// that the linear model's propagation (dispersion, delay, loss) gives the nonlinear output.
+/// Downstream components and receivers are unchanged. Returns the report entry per signal.
+#[allow(clippy::too_many_arguments)]
+fn kerr_spans(
+    ctx: &mut ProcessCtx,
+    contributions: &mut [Contribution],
+    pending: &[(usize, f64, f64, f64)],
+    f: &FiberConfig,
+    k: &crate::config::KerrSpec,
+    set: &crate::modes::ModeSet,
+    level: Level,
+    warnings: &mut Vec<String>,
+) -> Result<Vec<serde_json::Value>, String> {
+    use crate::nonlinear::*;
+    use num_complex::Complex64 as Cx;
+    let mut out = Vec::new();
+    if pending.is_empty() {
+        return Ok(out);
+    }
+    let any_signal = pending.iter().any(|&(ci, ..)| {
+        let c = &contributions[ci];
+        c.source.ase.is_none() && c.source.pump.is_none()
+    });
+    if level != Level::Field {
+        if any_signal {
+            warnings.push(
+                "The Kerr nonlinearity needs the Field level (⚙ Settings → level): the fiber is \
+                 linear at this level."
+                    .into(),
+            );
+        }
+        return Ok(out);
+    }
+    let (n, fs) = (ctx.grid.n(), ctx.grid.fs());
+    // The signals: narrow-linewidth sources with an envelope.
+    struct Sig {
+        ci: usize,
+        slope0: f64,
+        p0: f64,
+        t0: f64,
+        nu: f64,
+        e: Vec<Cx>,
+        q: f64,
+    }
+    let mut sigs: Vec<Sig> = Vec::new();
+    for &(ci, slope0, p0, t0) in pending {
+        let c = &contributions[ci];
+        if c.source.ase.is_some() || c.source.pump.is_some() {
+            continue;
+        }
+        let e_src: Vec<Cx> = match (&c.source.field, c.source.chirp) {
+            (Some(e), _) => e.to_vec(),
+            (None, Some(alpha)) => {
+                let p = &c.source.tx.power;
+                let floor = 1e-9 * p.iter().fold(0.0f64, |a, &b| a.max(b)).max(1e-300);
+                p.iter()
+                    .map(|&x| Cx::from_polar(x.max(0.0).sqrt(), 0.5 * alpha * x.max(floor).ln()))
+                    .collect()
+            }
+            _ => {
+                warnings.push(format!(
+                    "“{}” is a broad incoherent source: the Kerr nonlinearity is modeled for \
+                     narrow-linewidth sources (laser, EML, IQ transmitter).",
+                    c.source.node
+                ));
+                continue;
+            }
+        };
+        if e_src.len() != n || p0 <= 0.0 {
+            continue;
+        }
+        if c.pmd.is_some() {
+            warnings.push(
+                "PMD and the Kerr nonlinearity: the nonlinearity is computed without the PMD \
+                 (averaged over the polarization)."
+                    .into(),
+            );
+        }
+        let Propagation::Guided { mode_bins, .. } = &c.prop else {
+            continue;
+        };
+        let lam = c.source.wavelength;
+        let mut e = e_src;
+        disperse(&mut e, fs, &ctx.spectral, lam, slope0);
+        let a0 = p0.sqrt();
+        e.iter_mut().for_each(|z| *z *= a0);
+        // This channel's dispersion of the span as quadratic phase per metre and Hz².
+        let d = if f.length > 0.0 {
+            (mode_bins[0].slope - slope0) / f.length
+        } else {
+            0.0
+        };
+        sigs.push(Sig {
+            ci,
+            slope0,
+            p0,
+            t0,
+            nu: C0 / lam,
+            e,
+            q: std::f64::consts::PI * lam * lam * d / C0,
+        });
+    }
+    if sigs.is_empty() {
+        return Ok(out);
+    }
+    // Reference: the channel in the middle of the band.
+    let mut order: Vec<usize> = (0..sigs.len()).collect();
+    order.sort_by(|&a, &b| sigs[a].nu.partial_cmp(&sigs[b].nu).unwrap());
+    let r = order[order.len() / 2];
+    let (nu_ref, t_ref) = (sigs[r].nu, sigs[r].t0);
+    let lam_ref = C0 / nu_ref;
+    let a_eff = effective_area(set);
+    let g = k
+        .gamma
+        .map_or_else(|| gamma(k.n2, lam_ref, a_eff), |g| g / 1e3);
+    let alpha = sigs
+        .iter()
+        .map(|s| f.attenuation_at(C0 / s.nu))
+        .sum::<f64>()
+        / sigs.len() as f64
+        * std::f64::consts::LN_10
+        / 10.0
+        / 1000.0;
+    let chans: Vec<ChannelIn> = sigs
+        .iter()
+        .map(|s| ChannelIn {
+            field: s.e.clone(),
+            offset: s.nu - nu_ref,
+            delay: s.t0 - t_ref,
+            q: s.q,
+        })
+        .collect();
+    let sp = ctx.spectral.clone();
+    let gam = MANAKOV * g;
+    let results: Vec<WdmOut> = match ssfm_wdm(
+        &chans,
+        fs,
+        &sp,
+        1.0 / ctx.grid.baud,
+        f.length,
+        alpha,
+        gam,
+        0.005,
+        20_000,
+    ) {
+        Ok(w) => vec![w],
+        Err(why) => {
+            warnings.push(format!(
+                "No joint nonlinear simulation of the {} signals ({why}): each sees only its \
+                     own self-phase modulation. Cross-phase modulation and four-wave mixing are \
+                     small at such channel spacings.",
+                chans.len()
+            ));
+            let mut v = Vec::new();
+            for c in &chans {
+                let one = ChannelIn {
+                    offset: 0.0,
+                    delay: 0.0,
+                    ..c.clone()
+                };
+                v.push(ssfm_wdm(
+                    &[one],
+                    fs,
+                    &sp,
+                    1.0 / ctx.grid.baud,
+                    f.length,
+                    alpha,
+                    gam,
+                    0.005,
+                    20_000,
+                )?);
+            }
+            v
+        }
+    };
+    let joint = results.len() == 1;
+    for (j, s) in sigs.iter().enumerate() {
+        let w = if joint { &results[0] } else { &results[j] };
+        let mut e = w.fields[if joint { j } else { 0 }].clone();
+        if w.stats.edge_fraction > 1e-3 {
+            warnings.push(
+                "The nonlinearity broadened the light to the edge of the simulated bandwidth: \
+                 raise the samples per symbol."
+                    .into(),
+            );
+        }
+        let bw_in = rms_bandwidth(&s.e, fs, &sp);
+        let ratio = if bw_in > 0.0 {
+            rms_bandwidth(&e, fs, &sp) / bw_in
+        } else {
+            1.0
+        };
+        // Back to the source's form: undo the dispersion and power before the span.
+        let c = &mut contributions[s.ci];
+        let lam = c.source.wavelength;
+        disperse(&mut e, fs, &sp, lam, -s.slope0);
+        let a = 1.0 / s.p0.sqrt();
+        e.iter_mut().for_each(|z| *z *= a);
+        let power: Vec<f64> = e.iter().map(|z| z.norm_sqr()).collect();
+        let sq: Vec<f64> = power.iter().map(|x| x * x).collect();
+        let mut tx = (*c.source.tx).clone();
+        tx.power = power.clone();
+        let mut src = (*c.source).clone();
+        src.tx = Arc::new(tx);
+        src.power_spec = Arc::new(sp.forward(&power));
+        src.power_sq_spec = Arc::new(sp.forward(&sq));
+        // A coherent source's width is its modulated spectrum (drawn by the OSA): it broadens.
+        // An EML's width is the laser's (the modulation is in its power waveform): kept.
+        if c.source.field.is_some() {
+            src.spectral_width_rms *= ratio;
+        }
+        src.field = Some(Arc::new(e));
+        let p_mean = c.source.tx.power.iter().sum::<f64>() / n.max(1) as f64 * s.p0;
+        c.source = Arc::new(src);
+        out.push(serde_json::json!({
+            "source": c.source.node,
+            "wavelength": lam,
+            "launch_power": p_mean,
+            "phi_nl_mean": gam * p_mean * effective_length(alpha, f.length),
+            "steps": w.stats.steps,
+            "bandwidth_ratio": ratio,
+        }));
+    }
+    if joint && sigs.len() > 1 {
+        let w = &results[0];
+        for o in out.iter_mut() {
+            o["joint"] = serde_json::json!({
+                "channels": sigs.len(), "oversampling": w.factor,
+                "lost_fraction": w.lost_fraction, "phi_nl_total": w.stats.phi_nl_mean,
+            });
+        }
+    }
+    Ok(out)
 }
 
 #[derive(Deserialize, Serialize)]

@@ -4168,3 +4168,322 @@ mod camera {
         v.as_array().map_or(0, |a| a.len())
     }
 }
+
+// Kerr nonlinearity of single-mode fiber (docs/model/fiber-nonlinearity.md; V31). The
+// split-step itself (pure SPM, soliton, SPM broadening) is tested in nonlinear.rs.
+mod nonlinearity {
+    use super::*;
+    use serde_json::Value;
+
+    /// 32 GBd QPSK: coherent transmitter → 80 km G.652 → EDFA → coherent receiver.
+    fn coherent(p_dbm: f64, smf: Value) -> (Value, GraphEngine) {
+        let mut g = GraphConfig::default();
+        g.settings.baud = 32e9;
+        g.settings.sps = 8;
+        g.settings.level = Level::Field;
+        let mut fib = json!({ "length": 80e3, "attenuation_db_per_km": 0.2 });
+        for (k, v) in smf.as_object().unwrap() {
+            fib[k] = v.clone();
+        }
+        g.node("src", "qam_source", json!({ "format": "qpsk" }))
+            .node(
+                "tx",
+                "coherent_transmitter",
+                json!({ "p_avg_dbm": p_dbm, "linewidth": 0.0, "drive_swing": 0.0, "bandwidth": 1e14 }),
+            )
+            .node("fib", "smf", fib)
+            .node("amp", "edfa", json!({ "insertion_loss_db": 1.0 }))
+            .node("rx", "coherent_receiver", json!({}))
+            .wire("src.out", "tx.in")
+            .wire("tx.out", "fib.in")
+            .wire("fib.out", "amp.in")
+            .wire("amp.out", "rx.in")
+            .wire("src.out", "rx.ref");
+        let mut e = GraphEngine::new(g);
+        e.run().unwrap();
+        let Some(Report::Data { value, .. }) = e.report("rx") else {
+            panic!()
+        };
+        ((**value).clone(), e)
+    }
+    fn snr(r: &Value) -> f64 {
+        r["snr_db"].as_f64().unwrap()
+    }
+    fn nl(e: &GraphEngine) -> Value {
+        let Some(Report::FiberSpan {
+            nonlinear: Some(v), ..
+        }) = e.report("fib")
+        else {
+            panic!("no nonlinear report")
+        };
+        (**v).clone()
+    }
+
+    /// V31 N2: switched on with γ = 0 the split-step path reproduces the linear fiber (the lazy
+    /// dispersion is undone and redone exactly), for a coherent signal and for an EML at the
+    /// Field level.
+    #[test]
+    fn n2_linear_limit() {
+        let (off, _) = coherent(4.0, json!({}));
+        let (zero, _) = coherent(4.0, json!({ "nonlinear": true, "gamma": 0.0 }));
+        assert!(
+            (snr(&off) - snr(&zero)).abs() < 1e-6,
+            "{} vs {}",
+            snr(&off),
+            snr(&zero)
+        );
+        let eml = |smf: Value| {
+            let mut g = GraphConfig::default();
+            g.settings.sps = 8;
+            g.settings.level = Level::Field;
+            g.node("src", "prbs13q", json!({}))
+                .node("drv", "driver", json!({}))
+                .node("eml", "eml", json!({ "chirp_alpha": 1.0 }))
+                .node("fib", "smf", smf)
+                .node(
+                    "pin",
+                    "pin",
+                    json!({ "responsivity": 0.8, "responsivity_wavelength": 1310e-9 }),
+                )
+                .node("rx", "receiver_output", json!({}))
+                .wire("src.out", "drv.in")
+                .wire("drv.out", "eml.in")
+                .wire("eml.out", "fib.in")
+                .wire("fib.out", "pin.in")
+                .wire("pin.out", "rx.in");
+            let mut e = GraphEngine::new(g);
+            e.run().unwrap();
+            let Some(Report::Receiver(m)) = e.report("rx") else {
+                panic!()
+            };
+            m.signal.clone()
+        };
+        let a = eml(json!({ "length": 10e3 }));
+        let b = eml(json!({ "length": 10e3, "nonlinear": true, "gamma": 0.0 }));
+        let peak = a.iter().fold(0.0f64, |m, x| m.max(x.abs()));
+        let err = a
+            .iter()
+            .zip(&b)
+            .map(|(x, y)| (x - y).abs())
+            .fold(0.0, f64::max);
+        assert!(err < 1e-9 * peak, "{err} of {peak}");
+    }
+
+    /// V31 N5: the nonlinear coefficient of G.652 from the mode solver (A_eff ≈ 80 µm²,
+    /// γ ≈ 1.3 /(W·km)); the reported mean nonlinear phase is (8/9)·γ·P·L_eff; at low launch
+    /// power the nonlinearity does not change the SNR, at +16 dBm it costs several dB (the
+    /// reason long links have an optimum launch power).
+    #[test]
+    fn n5_coherent_launch_power() {
+        let (lo_off, _) = coherent(-4.0, json!({}));
+        let (lo_on, e) = coherent(-4.0, json!({ "nonlinear": true }));
+        assert!(
+            (snr(&lo_off) - snr(&lo_on)).abs() < 0.1,
+            "{} vs {}",
+            snr(&lo_off),
+            snr(&lo_on)
+        );
+        let r = nl(&e);
+        let a_eff = r["effective_area"].as_f64().unwrap();
+        let g = r["gamma_per_w_km"].as_f64().unwrap();
+        assert!((70e-12..95e-12).contains(&a_eff), "A_eff {a_eff}");
+        assert!((1.0..1.6).contains(&g), "γ {g}");
+        let s = &r["sources"][0];
+        let p = s["launch_power"].as_f64().unwrap();
+        let alpha = 0.2 * std::f64::consts::LN_10 / 10.0 / 1000.0;
+        let leff = crate::nonlinear::effective_length(alpha, 80e3);
+        let expect = crate::nonlinear::MANAKOV * g / 1e3 * p * leff;
+        let got = s["phi_nl_mean"].as_f64().unwrap();
+        assert!((got / expect - 1.0).abs() < 1e-9, "{got} vs {expect}");
+        assert!(
+            (p / 10f64.powf(-0.4) / 1e-3 - 1.0).abs() < 0.02,
+            "launch {p}"
+        );
+        let (hi_off, _) = coherent(16.0, json!({}));
+        let (hi_on, _) = coherent(16.0, json!({ "nonlinear": true }));
+        assert!(
+            snr(&hi_on) < snr(&hi_off) - 3.0,
+            "{} vs {}",
+            snr(&hi_on),
+            snr(&hi_off)
+        );
+    }
+
+    /// V31 N7: the nonlinear interference of one 32 GBd 16-QAM channel over one 80 km span,
+    /// separated from the ASE as 1/SNR_NLI = 1/SNR_on − 1/SNR_off, grows as P³: its SNR falls
+    /// 2 dB per dB of launch power (first-order perturbation; Poggiolini 2012).
+    #[test]
+    fn n7_against_the_gn_model() {
+        let run = |p: f64, nl: bool| {
+            let mut g = GraphConfig::default();
+            g.settings.baud = 32e9;
+            g.settings.sps = 8;
+            g.settings.level = Level::Field;
+            g.node("src", "qam_source", json!({ "format": "16qam" }))
+                .node("tx", "coherent_transmitter", json!({ "p_avg_dbm": p, "linewidth": 0.0, "drive_swing": 0.0, "bandwidth": 1e14 }))
+                .node("fib", "smf", json!({ "length": 80e3, "attenuation_db_per_km": 0.2, "nonlinear": nl }))
+                .node("amp", "edfa", json!({ "insertion_loss_db": 1.0 }))
+                .node("rx", "coherent_receiver", json!({}))
+                .wire("src.out", "tx.in")
+                .wire("tx.out", "fib.in")
+                .wire("fib.out", "amp.in")
+                .wire("amp.out", "rx.in")
+                .wire("src.out", "rx.ref");
+            let mut e = GraphEngine::new(g);
+            e.run().unwrap();
+            let Some(Report::Data { value, .. }) = e.report("rx") else {
+                panic!()
+            };
+            10f64.powf(value["snr_db"].as_f64().unwrap() / 10.0)
+        };
+        let nli_db = |p: f64| -10.0 * (1.0 / run(p, true) - 1.0 / run(p, false)).log10();
+        let (s4, s8) = (nli_db(4.0), nli_db(8.0));
+        let slope = (s4 - s8) / 4.0;
+        assert!(
+            (slope - 2.0).abs() < 0.15,
+            "SNR_NLI {s4:.2} → {s8:.2} dB: slope {slope:.2}"
+        );
+    }
+    /// Three 32 GBd QPSK channels (`spacing` apart, the outer ones at `p_side` dBm) into one
+    /// nonlinear 80 km span, EDFA, a channel filter and a coherent receiver on the centre. Returns the
+    /// centre's SNR and the fiber's nonlinear report.
+    fn wdm(p_dbm: f64, p_side: Option<f64>, spacing: f64, gamma: Option<f64>) -> (f64, Value) {
+        let mut g = GraphConfig::default();
+        g.settings.baud = 32e9;
+        g.settings.sps = 8;
+        g.settings.level = Level::Field;
+        let nu0 = 299_792_458.0 / 1550e-9;
+        let mut fib = json!({ "length": 80e3, "attenuation_db_per_km": 0.2, "nonlinear": true });
+        if let Some(gm) = gamma {
+            fib["gamma"] = json!(gm);
+        }
+        g.node("cmb", "combiner", json!({ "inputs": 3 }))
+            .node("fib", "smf", fib)
+            .node("amp", "edfa", json!({ "insertion_loss_db": 1.0 }))
+            .node(
+                "rx",
+                "coherent_receiver",
+                json!({ "lo_wavelength": 1550e-9 }),
+            )
+            .wire("cmb.out", "fib.in")
+            .wire("fib.out", "amp.in")
+            .wire("amp.out", "rx.in")
+            .wire("src.out", "rx.ref");
+        for (i, k) in [-1.0f64, 0.0, 1.0].iter().enumerate() {
+            let p = if *k == 0.0 {
+                p_dbm
+            } else {
+                p_side.unwrap_or(-40.0)
+            };
+            let id = format!("tx{i}");
+            let sid = format!("s{i}");
+            g.node(&sid, "qam_source", json!({ "format": "qpsk", "seed": 11 + i as u64 }))
+                .node(
+                    &id,
+                    "coherent_transmitter",
+                    json!({ "p_avg_dbm": p, "wavelength": 299_792_458.0 / (nu0 + k * spacing),
+                            "linewidth": 0.0, "drive_swing": 0.0, "bandwidth": 1e14, "seed": 3 + i as u64 }),
+                )
+                .wire(&format!("{sid}.out"), &format!("{id}.in"))
+                .wire(&format!("{id}.out"), &format!("cmb.in{i}"));
+        }
+        let mut e = GraphEngine::new(g);
+        e.run().unwrap();
+        let Some(Report::Data { value, .. }) = e.report("rx") else {
+            panic!()
+        };
+        let snr = value["snr_db"].as_f64().unwrap();
+        let Some(Report::FiberSpan {
+            nonlinear: Some(v), ..
+        }) = e.report("fib")
+        else {
+            panic!()
+        };
+        (snr, (**v).clone())
+    }
+
+    /// Convergence study for the WDM step bound (run by hand: LS_WALKOFF=…, --ignored).
+    #[test]
+    #[ignore]
+    fn wdm_convergence() {
+        let t = std::time::Instant::now();
+        let (near, _) = wdm(6.0, Some(6.0), 50e9, None);
+        let (far, _) = wdm(6.0, Some(6.0), 150e9, None);
+        eprintln!(
+            "WALKOFF {:?}: 50 GHz {near:.3} dB, 150 GHz {far:.3} dB, {:.1} s",
+            std::env::var("LS_WALKOFF").ok(),
+            t.elapsed().as_secs_f64()
+        );
+    }
+
+    /// V31 W1: three WDM channels through the joint split-step: with γ = 0 the centre channel
+    /// is unchanged by its neighbours; with the Kerr effect, neighbours at the same power
+    /// (XPM, FWM) cost SNR beyond the centre's own SPM, less when they are 150 GHz away than
+    /// 50 GHz (walk-off and phase mismatch); the report counts the channels on the joint grid.
+    #[test]
+    fn w1_wdm_cross_phase_and_fwm() {
+        let (lin_alone, _) = wdm(6.0, None, 50e9, Some(0.0));
+        let (lin_wdm, _) = wdm(6.0, Some(6.0), 50e9, Some(0.0));
+        assert!(
+            (lin_alone - lin_wdm).abs() < 0.05,
+            "{lin_alone} vs {lin_wdm}"
+        );
+        let (alone, _) = wdm(6.0, None, 50e9, None);
+        let (near, r) = wdm(6.0, Some(6.0), 50e9, None);
+        let (far, _) = wdm(6.0, Some(6.0), 150e9, None);
+        assert!(
+            near < alone - 1.0,
+            "SPM only {alone:.2}, 50 GHz neighbours {near:.2}"
+        );
+        assert!(
+            far > near + 0.5 && far < alone,
+            "150 GHz {far:.2}, 50 GHz {near:.2}, alone {alone:.2}"
+        );
+        let j = &r["sources"][0]["joint"];
+        assert_eq!(j["channels"].as_u64(), Some(3), "{r}");
+        assert!(j["lost_fraction"].as_f64().unwrap() < 1e-3, "{r}");
+    }
+
+    /// V31 N6: the nonlinearity needs the Field level and single-mode fiber (else a warning
+    /// and a linear fiber).
+    #[test]
+    fn n6_warnings() {
+        let mut g = GraphConfig::default();
+        g.node("src", "prbs13q", json!({}))
+            .node("drv", "driver", json!({}))
+            .node("eml", "eml", json!({}))
+            .node("fib", "smf", json!({ "length": 2e3, "nonlinear": true }))
+            .node("pm", "power_meter", json!({}))
+            .wire("src.out", "drv.in")
+            .wire("drv.out", "eml.in")
+            .wire("eml.out", "fib.in")
+            .wire("fib.out", "pm.in");
+        let mut e = GraphEngine::new(g);
+        e.run().unwrap();
+        assert!(
+            e.warnings().iter().any(|(_, m)| m.contains("Field level")),
+            "{:?}",
+            e.warnings()
+        );
+        let mut g = GraphConfig::default();
+        g.settings.level = Level::Field;
+        g.node("las", "laser", json!({ "wavelength": 1550e-9 }))
+            .node("fib", "mmf", json!({ "length": 100.0 }))
+            .node("pm", "power_meter", json!({}))
+            .wire("las.out", "fib.in")
+            .wire("fib.out", "pm.in");
+        let mut cfg = g.clone();
+        cfg.nodes[1].kind = "custom_fiber".into();
+        let mut p = serde_json::to_value(crate::config::FiberConfig::default()).unwrap();
+        p["length"] = json!(100.0);
+        p["kerr"] = json!({});
+        cfg.nodes[1].params = p;
+        let mut e = GraphEngine::new(cfg);
+        e.run().unwrap();
+        assert!(
+            e.warnings().iter().any(|(_, m)| m.contains("single-mode")),
+            "{:?}",
+            e.warnings()
+        );
+    }
+}

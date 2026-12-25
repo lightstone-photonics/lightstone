@@ -1222,10 +1222,15 @@ impl Contribution {
             let alpha = self.source.chirp.unwrap_or(0.0);
             let pw = &self.source.tx.power;
             let floor = 1e-9 * pw.iter().fold(0.0f64, |a, &b| a.max(b)).max(1e-300);
-            let mut e0: Vec<Complex64> = pw
-                .iter()
-                .map(|&x| Complex64::from_polar(x.max(0.0).sqrt(), 0.5 * alpha * x.max(floor).ln()))
-                .collect();
+            let mut e0: Vec<Complex64> = match &self.source.field {
+                Some(e) => e.to_vec(),
+                None => pw
+                    .iter()
+                    .map(|&x| {
+                        Complex64::from_polar(x.max(0.0).sqrt(), 0.5 * alpha * x.max(floor).ln())
+                    })
+                    .collect(),
+            };
             sp.forward_complex(&mut e0);
             let tr: Vec<Jones> = (0..n)
                 .map(|k| {
@@ -1343,10 +1348,14 @@ impl Contribution {
         // Phase of the envelope: (α/2)·ln P; P is floored at 10⁻⁹ of its maximum (the field
         // is ~0 there, so the phase does not matter).
         let floor = 1e-9 * p.iter().fold(0.0f64, |a, &b| a.max(b)).max(1e-300);
-        let mut e0: Vec<Complex64> = p
-            .iter()
-            .map(|&x| Complex64::from_polar(x.max(0.0).sqrt(), 0.5 * alpha * x.max(floor).ln()))
-            .collect();
+        // After a nonlinear span the envelope is stored (`eq:nlse`); else it follows the chirp.
+        let mut e0: Vec<Complex64> = match &self.source.field {
+            Some(e) => e.to_vec(),
+            None => p
+                .iter()
+                .map(|&x| Complex64::from_polar(x.max(0.0).sqrt(), 0.5 * alpha * x.max(floor).ln()))
+                .collect(),
+        };
         sp.forward_complex(&mut e0);
         let mut out = vec![Complex64::new(0.0, 0.0); n];
         // PMD (`eq:pmd-sections`): exact at the field level, per mode bin and Jones vector:

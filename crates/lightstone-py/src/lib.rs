@@ -526,8 +526,15 @@ fn report_dict<'py>(py: Python<'py>, r: &Report) -> PyResult<Bound<'py, PyDict>>
             d.set_item("power", tx.power.clone().into_pyarray(py))?;
             d.set_item("vcsel_bandwidth", tx.vcsel_bandwidth)?;
         }
-        Report::FiberSpan { basis, launch } => {
+        Report::FiberSpan {
+            basis,
+            launch,
+            nonlinear,
+        } => {
             d.set_item("type", "fiber_span")?;
+            if let Some(nl) = nonlinear {
+                d.set_item("nonlinear", to_json(nl.as_ref())?)?;
+            }
             d.set_item("modes", basis.modes.len())?;
             d.set_item("v_number", basis.v_number)?;
             if let Some(l) = launch {

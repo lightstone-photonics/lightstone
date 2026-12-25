@@ -130,8 +130,13 @@ fn report_summary(r: &Report) -> serde_json::Value {
             "average_power": tx.power.iter().sum::<f64>() / tx.power.len().max(1) as f64,
             "vcsel_bandwidth": tx.vcsel_bandwidth,
         }),
-        Report::FiberSpan { basis, launch } => json!({
+        Report::FiberSpan {
+            basis,
+            launch,
+            nonlinear,
+        } => json!({
             "type": "fiber_span",
+            "nonlinear": nonlinear.as_deref(),
             "modes": basis.modes.len(),
             "v_number": basis.v_number,
             "guided_fraction": launch.as_ref().map(|l| l.coupling.guided_fraction),
@@ -613,7 +618,8 @@ impl Graph {
     /// of the system view's fiber summary: `{ fiber, modes, group_power, metrics }`, for the
     /// light of source contribution `source` (index; `sources` lists them all).
     pub fn fiber_view(&mut self, node: &str, source: usize) -> String {
-        let Some(Report::FiberSpan { basis, launch }) = self.engine.report(node).cloned() else {
+        let Some(Report::FiberSpan { basis, launch, .. }) = self.engine.report(node).cloned()
+        else {
             return "null".into();
         };
         let Some(Signal::Optical(w)) = self.engine.output(node, "out").cloned() else {
@@ -730,6 +736,7 @@ impl Graph {
         let Some(Report::FiberSpan {
             basis,
             launch: Some(l),
+            ..
         }) = self.engine.report(fiber).cloned()
         else {
             return Err(JsError::new(&format!(

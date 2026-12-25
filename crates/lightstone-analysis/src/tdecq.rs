@@ -317,7 +317,7 @@ fn outer_levels_121(
                 cnt += 1;
             }
         }
-        (cnt > 0).then(|| acc / cnt as f64)
+        (cnt > 0).then_some(acc / cnt as f64)
     };
     Some((level(0, 6)?, level(3, 7)?))
 }

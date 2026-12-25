@@ -1070,3 +1070,76 @@ Without the nonlinearity more power is always better. With it, the SNR has an **
 
 
 nonlinear_link()
+
+
+# Kerr nonlinearity with WDM (V31): three 32 GBd QPSK channels 50 GHz apart into one nonlinear
+# 80 km span; the centre channel is filtered and received. Its neighbours add cross-phase
+# modulation and four-wave mixing. docs/model/smf.md (eq:ssfm-wdm).
+def nonlinear_wdm_link():
+    name = "nonlinear-wdm-3ch"
+    path = OUT / f"{name}.json"
+    c = 299_792_458.0
+    nu0 = c / 1550e-9
+    p_ch = 6.0
+
+    def build(nl=True, side=p_ch, spacing=50e9):
+        g = lightstone.Graph(settings={"baud": 32e9, "sps": 8, "level": "field"})
+        g.add("cmb", "combiner", inputs=3)
+        for i, k in enumerate((-1, 0, 1)):
+            g.add(f"s{i}", "qam_source", format="qpsk", seed=11 + i)
+            g.add(f"tx{i}", "coherent_transmitter", p_avg_dbm=p_ch if k == 0 else side,
+                  wavelength=c / (nu0 + k * spacing), seed=3 + i)
+            g.chain(f"s{i}", f"tx{i}").wire(f"tx{i}", f"cmb.in{i}")
+        g.add("fib", "smf", length=80e3, attenuation_db_per_km=0.2, nonlinear=nl)
+        g.add("amp", "edfa", insertion_loss_db=1.0)
+        g.add("osa", "optical_spectrum_analyzer", start=1548.8e-9, stop=1551.2e-9, points=1201, rbw=0.01e-9)
+        g.add("bpf", "bandpass_filter", center=1550e-9, width=0.3e-9, order=4)
+        g.add("rx", "coherent_receiver", lo_wavelength=1550e-9)
+        g.chain("cmb", "fib", "amp", "bpf", "rx").wire("s1", "rx.ref").wire("amp", "osa")
+        return g
+
+    def snr(**kw):
+        return lightstone.Graph(json.loads(json.dumps(build(**kw).config))).run().report("rx")["snr_db"]
+
+    on, off = snr(), snr(nl=False)
+    alone = snr(side=-40.0)
+    cfg = build().config
+    pos = {"s0": [0, -160], "tx0": [280, -160], "s1": [0, 0], "tx1": [280, 0], "s2": [0, 160], "tx2": [280, 160],
+           "cmb": [560, 0], "fib": [840, 0], "amp": [1120, 0], "bpf": [1400, 0], "rx": [1680, 0], "osa": [1400, 260]}
+    sizes = {"rx": [320, 380], "osa": [420, 300]}
+    notes = [
+        note("note1", 0, -640, 1900, 400, f"""# Fiber nonlinearity with WDM: three channels, 50 GHz apart
+
+Three coherent 32 GBd QPSK channels at **{p_ch:+.0f} dBm each**, 50 GHz apart around 1550 nm, share one **80 km** span with the **Kerr nonlinearity on**. A bandpass filter selects the centre channel for the coherent receiver.
+
+In the fiber the channels interact: a neighbour's power shifts the centre channel's phase (**cross-phase modulation**, twice as strong as self-phase modulation), and the three carriers **mix into new frequencies** (four-wave mixing), visible on the OSA as small tones beside the channels. Lightstone propagates all three together on one grid.
+
+| Centre channel | SNR |
+|---|---|
+| linear fiber | {off:.1} dB |
+| Kerr effect, neighbours off (−40 dBm) | {alone:.1} dB |
+| Kerr effect, neighbours on | **{on:.1} dB** |
+
+[Model]({DOCS}/model/smf.md) · [Validation V31]({DOCS}/validation.md)"""),
+        note("note2", 0, 480, 1500, 180, """### Try this
+
+- Set `tx0` and `tx2` to −40 dBm: only self-phase modulation remains.
+- Move the neighbours to 150 GHz (their `wavelength` ±1.2 nm): walk-off weakens XPM and FWM.
+- Switch the nonlinearity off in `fib`: what is left is ASE and linear crosstalk through the filter."""),
+    ]
+    cfg["layout"] = {
+        "positions": pos, "sizes": sizes, "notes": notes,
+        "example": {
+            "label": "Fiber nonlinearity with WDM: 3 × 32 GBd QPSK, 50 GHz, XPM and FWM",
+            "note": "Three channels in one nonlinear 80 km span: cross-phase modulation and four-wave mixing",
+            "describes": "Three coherent 32 GBd QPSK channels 50 GHz apart through one 80 km span with the Kerr nonlinearity, EDFA, channel filter, coherent receiver on the centre channel and an OSA.",
+            "from_standard": ["G.652 single-mode fiber", "50 GHz DWDM grid spacing (ITU-T G.694.1)"],
+            "lightstone_defaults": ["γ from n₂ and the mode solver's effective area, Manakov factor 8/9", "0.2 dB/km", f"{p_ch:+.0f} dBm per channel"],
+            "validated": "XPM and FWM are validated against closed forms and an independent NumPy split-step (V31); not against the GN model or measurements yet.",
+        },
+    }
+    path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
+    print(f"{name}: linear {off:.2f}, SPM only {alone:.2f}, WDM {on:.2f} dB")
+
+
+nonlinear_wdm_link()

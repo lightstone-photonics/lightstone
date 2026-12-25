@@ -35,3 +35,20 @@ def test_v31_optimum_launch_power():
     assert abs(snr[-4] - run(-4, nonlinear=False).report("rx")["snr_db"]) < 0.3
     best = max(snr, key=snr.get)
     assert best in (0, 4) and snr[8] < snr[best] - 3.0
+
+
+WDM = json.loads((Path(__file__).resolve().parents[2] / "examples/graphs/links/nonlinear-wdm-3ch.json").read_text())
+
+
+def test_v31_wdm_neighbours_cost_snr():
+    def snr(side=None):
+        g = ls.Graph(json.loads(json.dumps(WDM)))
+        if side is not None:
+            g.set("tx0", p_avg_dbm=side)
+            g.set("tx2", p_avg_dbm=side)
+        r = g.run()
+        return r.report("rx")["snr_db"], r.report("fib")["nonlinear"]
+    wdm, nl = snr()
+    alone, _ = snr(-40.0)
+    assert wdm < alone - 0.7
+    assert nl["sources"][0]["joint"]["channels"] == 3

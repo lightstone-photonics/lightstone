@@ -4347,13 +4347,20 @@ mod nonlinearity {
     /// Three 32 GBd QPSK channels (`spacing` apart, the outer ones at `p_side` dBm) into one
     /// nonlinear 80 km span, EDFA, a channel filter and a coherent receiver on the centre. Returns the
     /// centre's SNR and the fiber's nonlinear report.
-    fn wdm(p_dbm: f64, p_side: Option<f64>, spacing: f64, gamma: Option<f64>) -> (f64, Value) {
+    fn wdm(
+        p_dbm: f64,
+        p_side: Option<f64>,
+        spacing: f64,
+        gamma: Option<f64>,
+        nonlinear: bool,
+    ) -> (f64, Value) {
         let mut g = GraphConfig::default();
         g.settings.baud = 32e9;
         g.settings.sps = 8;
         g.settings.level = Level::Field;
         let nu0 = 299_792_458.0 / 1550e-9;
-        let mut fib = json!({ "length": 80e3, "attenuation_db_per_km": 0.2, "nonlinear": true });
+        let mut fib =
+            json!({ "length": 80e3, "attenuation_db_per_km": 0.2, "nonlinear": nonlinear });
         if let Some(gm) = gamma {
             fib["gamma"] = json!(gm);
         }
@@ -4368,7 +4375,7 @@ mod nonlinearity {
             .wire("cmb.out", "fib.in")
             .wire("fib.out", "amp.in")
             .wire("amp.out", "rx.in")
-            .wire("src.out", "rx.ref");
+            .wire("s1.out", "rx.ref");
         for (i, k) in [-1.0f64, 0.0, 1.0].iter().enumerate() {
             let p = if *k == 0.0 {
                 p_dbm
@@ -4393,52 +4400,46 @@ mod nonlinearity {
             panic!()
         };
         let snr = value["snr_db"].as_f64().unwrap();
-        let Some(Report::FiberSpan {
-            nonlinear: Some(v), ..
-        }) = e.report("fib")
-        else {
-            panic!()
+        let nl = match e.report("fib") {
+            Some(Report::FiberSpan {
+                nonlinear: Some(v), ..
+            }) => (**v).clone(),
+            _ => Value::Null,
         };
-        (snr, (**v).clone())
+        (snr, nl)
     }
 
-    /// Convergence study for the WDM step bound (run by hand: LS_WALKOFF=…, --ignored).
-    #[test]
-    #[ignore]
-    fn wdm_convergence() {
-        let t = std::time::Instant::now();
-        let (near, _) = wdm(6.0, Some(6.0), 50e9, None);
-        let (far, _) = wdm(6.0, Some(6.0), 150e9, None);
-        eprintln!(
-            "WALKOFF {:?}: 50 GHz {near:.3} dB, 150 GHz {far:.3} dB, {:.1} s",
-            std::env::var("LS_WALKOFF").ok(),
-            t.elapsed().as_secs_f64()
-        );
-    }
-
-    /// V31 W1: three WDM channels through the joint split-step: with γ = 0 the centre channel
-    /// is unchanged by its neighbours; with the Kerr effect, neighbours at the same power
-    /// (XPM, FWM) cost SNR beyond the centre's own SPM, less when they are 150 GHz away than
-    /// 50 GHz (walk-off and phase mismatch); the report counts the channels on the joint grid.
+    /// V31 W1: three 32 GBd QPSK channels, +6 dBm each, through one 80 km span. With γ = 0 the
+    /// joint path equals the linear fiber (linear crosstalk through the channel filter
+    /// included). With the Kerr effect, the centre channel's nonlinear interference (separated
+    /// from ASE and linear crosstalk) is SPM alone without neighbours (SNR_NLI 30.3 dB); 50 GHz
+    /// neighbours add XPM and FWM (29.2 dB); at 150 GHz walk-off and phase mismatch leave
+    /// almost only SPM (30.2 dB). The report counts the channels on the joint grid.
     #[test]
     fn w1_wdm_cross_phase_and_fwm() {
-        let (lin_alone, _) = wdm(6.0, None, 50e9, Some(0.0));
-        let (lin_wdm, _) = wdm(6.0, Some(6.0), 50e9, Some(0.0));
+        let snr =
+            |side: Option<f64>, sp: f64, g: Option<f64>, nl: bool| wdm(6.0, side, sp, g, nl).0;
+        let lin = snr(Some(6.0), 50e9, None, false);
+        let zero = snr(Some(6.0), 50e9, Some(0.0), true);
+        assert!((lin - zero).abs() < 1e-3, "linear {lin} vs γ = 0 {zero}");
+        // Nonlinear interference of the centre channel, separated from the ASE and the linear
+        // crosstalk of the same channel plan: 1/SNR_NLI = 1/SNR_Kerr − 1/SNR_linear.
+        let nli = |side: Option<f64>, sp: f64| {
+            let (a, b) = (snr(side, sp, None, true), snr(side, sp, None, false));
+            -10.0 * (10f64.powf(-a / 10.0) - 10f64.powf(-b / 10.0)).log10()
+        };
+        let alone = nli(None, 50e9);
+        let near = nli(Some(6.0), 50e9);
+        let far = nli(Some(6.0), 150e9);
         assert!(
-            (lin_alone - lin_wdm).abs() < 0.05,
-            "{lin_alone} vs {lin_wdm}"
-        );
-        let (alone, _) = wdm(6.0, None, 50e9, None);
-        let (near, r) = wdm(6.0, Some(6.0), 50e9, None);
-        let (far, _) = wdm(6.0, Some(6.0), 150e9, None);
-        assert!(
-            near < alone - 1.0,
-            "SPM only {alone:.2}, 50 GHz neighbours {near:.2}"
+            near < alone - 0.7,
+            "50 GHz NLI {near:.2} dB vs SPM only {alone:.2} dB"
         );
         assert!(
-            far > near + 0.5 && far < alone,
-            "150 GHz {far:.2}, 50 GHz {near:.2}, alone {alone:.2}"
+            (far - alone).abs() < 0.3 && far > near + 0.7,
+            "150 GHz NLI {far:.2} dB, 50 GHz {near:.2}, SPM only {alone:.2}"
         );
+        let (_, r) = wdm(6.0, Some(6.0), 50e9, None, true);
         let j = &r["sources"][0]["joint"];
         assert_eq!(j["channels"].as_u64(), Some(3), "{r}");
         assert!(j["lost_fraction"].as_f64().unwrap() < 1e-3, "{r}");

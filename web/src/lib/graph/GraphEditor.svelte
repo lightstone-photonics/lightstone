@@ -38,6 +38,7 @@
   import fiberLaunchExample from '../../../../examples/graphs/links/fiber-launch-1550.json';
   import coherentBiasExample from '../../../../examples/graphs/links/coherent-bias-32gbd.json';
   import nonlinearExample from '../../../../examples/graphs/links/nonlinear-80km.json';
+  import nonlinearWdmExample from '../../../../examples/graphs/links/nonlinear-wdm-3ch.json';
   import broadcomExample from '../../../../examples/graphs/validation/v20-broadcom.json';
   import marvellExample from '../../../../examples/graphs/validation/v21-marvell.json';
   import { decodeGraph, encodeGraph, linkTarget, shareUrl, withoutTarget } from './share.js';
@@ -231,6 +232,7 @@
     fromFile(F.coh, 'coherent-parts-32gbd', coherentPartsExample),
     fromFile(F.coh, 'coherent-bias-32gbd', coherentBiasExample),
     fromFile(F.coh, 'nonlinear-80km', nonlinearExample),
+    fromFile(F.coh, 'nonlinear-wdm-3ch', nonlinearWdmExample),
     fromFile(F.bench, 'fiber-launch-1550', fiberLaunchExample),
     fromFile(F.val, 'v20-broadcom', broadcomExample),
     fromFile(F.val, 'v21-marvell', marvellExample),

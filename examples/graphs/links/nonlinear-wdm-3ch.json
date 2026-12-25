@@ -1,0 +1,259 @@
+{
+  "settings": {
+    "baud": 32000000000.0,
+    "sps": 8,
+    "pattern_periods": 1,
+    "pattern_length": 8191,
+    "resolution": "mode_group",
+    "level": "field",
+    "seed": 0,
+    "backward_waves": false
+  },
+  "nodes": [
+    {
+      "id": "cmb",
+      "kind": "combiner",
+      "params": {
+        "inputs": 3
+      }
+    },
+    {
+      "id": "s0",
+      "kind": "qam_source",
+      "params": {
+        "format": "qpsk",
+        "seed": 11
+      }
+    },
+    {
+      "id": "tx0",
+      "kind": "coherent_transmitter",
+      "params": {
+        "p_avg_dbm": 6.0,
+        "wavelength": 1.5504007974803846e-06,
+        "seed": 3
+      }
+    },
+    {
+      "id": "s1",
+      "kind": "qam_source",
+      "params": {
+        "format": "qpsk",
+        "seed": 12
+      }
+    },
+    {
+      "id": "tx1",
+      "kind": "coherent_transmitter",
+      "params": {
+        "p_avg_dbm": 6.0,
+        "wavelength": 1.55e-06,
+        "seed": 4
+      }
+    },
+    {
+      "id": "s2",
+      "kind": "qam_source",
+      "params": {
+        "format": "qpsk",
+        "seed": 13
+      }
+    },
+    {
+      "id": "tx2",
+      "kind": "coherent_transmitter",
+      "params": {
+        "p_avg_dbm": 6.0,
+        "wavelength": 1.5495994096881156e-06,
+        "seed": 5
+      }
+    },
+    {
+      "id": "fib",
+      "kind": "smf",
+      "params": {
+        "length": 80000.0,
+        "attenuation_db_per_km": 0.2,
+        "nonlinear": true
+      }
+    },
+    {
+      "id": "amp",
+      "kind": "edfa",
+      "params": {
+        "insertion_loss_db": 1.0
+      }
+    },
+    {
+      "id": "osa",
+      "kind": "optical_spectrum_analyzer",
+      "params": {
+        "start": 1.5488e-06,
+        "stop": 1.5512e-06,
+        "points": 1201,
+        "rbw": 1e-11
+      }
+    },
+    {
+      "id": "bpf",
+      "kind": "bandpass_filter",
+      "params": {
+        "center": 1.55e-06,
+        "width": 3e-10,
+        "order": 4
+      }
+    },
+    {
+      "id": "rx",
+      "kind": "coherent_receiver",
+      "params": {
+        "lo_wavelength": 1.55e-06
+      }
+    }
+  ],
+  "wires": [
+    {
+      "from": "s0.out",
+      "to": "tx0.in"
+    },
+    {
+      "from": "tx0.out",
+      "to": "cmb.in0"
+    },
+    {
+      "from": "s1.out",
+      "to": "tx1.in"
+    },
+    {
+      "from": "tx1.out",
+      "to": "cmb.in1"
+    },
+    {
+      "from": "s2.out",
+      "to": "tx2.in"
+    },
+    {
+      "from": "tx2.out",
+      "to": "cmb.in2"
+    },
+    {
+      "from": "cmb.out",
+      "to": "fib.in"
+    },
+    {
+      "from": "fib.out",
+      "to": "amp.in"
+    },
+    {
+      "from": "amp.out",
+      "to": "bpf.in"
+    },
+    {
+      "from": "bpf.out",
+      "to": "rx.in"
+    },
+    {
+      "from": "s1.out",
+      "to": "rx.ref"
+    },
+    {
+      "from": "amp.out",
+      "to": "osa.in"
+    }
+  ],
+  "layout": {
+    "positions": {
+      "s0": [
+        0,
+        -160
+      ],
+      "tx0": [
+        280,
+        -160
+      ],
+      "s1": [
+        0,
+        0
+      ],
+      "tx1": [
+        280,
+        0
+      ],
+      "s2": [
+        0,
+        160
+      ],
+      "tx2": [
+        280,
+        160
+      ],
+      "cmb": [
+        560,
+        0
+      ],
+      "fib": [
+        840,
+        0
+      ],
+      "amp": [
+        1120,
+        0
+      ],
+      "bpf": [
+        1400,
+        0
+      ],
+      "rx": [
+        1680,
+        0
+      ],
+      "osa": [
+        1400,
+        260
+      ]
+    },
+    "sizes": {
+      "rx": [
+        320,
+        380
+      ],
+      "osa": [
+        420,
+        300
+      ]
+    },
+    "notes": [
+      {
+        "id": "note1",
+        "x": 0,
+        "y": -640,
+        "w": 1900,
+        "h": 400,
+        "text": "# Fiber nonlinearity with WDM: three channels, 50 GHz apart\n\nThree coherent 32 GBd QPSK channels at **+6 dBm each**, 50 GHz apart around 1550 nm, share one **80 km** span with the **Kerr nonlinearity on**. A bandpass filter selects the centre channel for the coherent receiver.\n\nIn the fiber the channels interact: a neighbour's power shifts the centre channel's phase (**cross-phase modulation**, twice as strong as self-phase modulation), and the three carriers **mix into new frequencies** (four-wave mixing), visible on the OSA as small tones beside the channels. Lightstone propagates all three together on one grid.\n\n| Centre channel | SNR |\n|---|---|\n| linear fiber | 3e+01 dB |\n| Kerr effect, neighbours off (−40 dBm) | 3e+01 dB |\n| Kerr effect, neighbours on | **3e+01 dB** |\n\n[Model](https://github.com/lightstone-photonics/lightstone/blob/main/docs/model/smf.md) · [Validation V31](https://github.com/lightstone-photonics/lightstone/blob/main/docs/validation.md)"
+      },
+      {
+        "id": "note2",
+        "x": 0,
+        "y": 480,
+        "w": 1500,
+        "h": 180,
+        "text": "### Try this\n\n- Set `tx0` and `tx2` to −40 dBm: only self-phase modulation remains.\n- Move the neighbours to 150 GHz (their `wavelength` ±1.2 nm): walk-off weakens XPM and FWM.\n- Switch the nonlinearity off in `fib`: what is left is ASE and linear crosstalk through the filter."
+      }
+    ],
+    "example": {
+      "label": "Fiber nonlinearity with WDM: 3 × 32 GBd QPSK, 50 GHz, XPM and FWM",
+      "note": "Three channels in one nonlinear 80 km span: cross-phase modulation and four-wave mixing",
+      "describes": "Three coherent 32 GBd QPSK channels 50 GHz apart through one 80 km span with the Kerr nonlinearity, EDFA, channel filter, coherent receiver on the centre channel and an OSA.",
+      "from_standard": [
+        "G.652 single-mode fiber",
+        "50 GHz DWDM grid spacing (ITU-T G.694.1)"
+      ],
+      "lightstone_defaults": [
+        "γ from n₂ and the mode solver's effective area, Manakov factor 8/9",
+        "0.2 dB/km",
+        "+6 dBm per channel"
+      ],
+      "validated": "XPM and FWM are validated against closed forms and an independent NumPy split-step (V31); not against the GN model or measurements yet."
+    }
+  }
+}

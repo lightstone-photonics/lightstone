@@ -87,7 +87,7 @@ def test_large_seeds_survive_javascript():
 
 
 @pytest.mark.parametrize("name", ["links/100g-sr-lane.json", "links/25g-sr-nrz.json", "links/200g-lane-preview.json",
-                                  "links/400g-fr4-lane.json", "links/polmux-2x100g.json", "links/mgdm-3x100g-fmf.json", "links/fm-edfa-mgdm.json", "links/edfa-pumps.json", "links/pmd-10km.json", "links/coherent-32gbd.json", "links/nonlinear-80km.json",
+                                  "links/400g-fr4-lane.json", "links/polmux-2x100g.json", "links/mgdm-3x100g-fmf.json", "links/fm-edfa-mgdm.json", "links/edfa-pumps.json", "links/pmd-10km.json", "links/coherent-32gbd.json", "links/nonlinear-80km.json", "links/nonlinear-wdm-3ch.json",
                                   "validation/v20-broadcom.json", "validation/v21-marvell.json"])
 def test_link_type_examples_document_source_and_validation(name):
     ex = load(name)["layout"]["example"]

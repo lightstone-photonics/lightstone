@@ -41,7 +41,7 @@ The references are analytic results, an independent NumPy implementation (`refer
 | V27 | Polarization-mode dispersion | Random-section PMD of single-mode fiber: first order at the power/stokes levels, exact at the field level; DGD statistics | Exact two-path response (one section); Maxwell statistics; field model vs first order | < 10⁻⁸; 3 %; 2 × 10⁻³ |
 | V29 | Fiber launch | Lens, 3-axis stage and tilt into single-mode and multimode fiber | Gaussian-beam coupling with offset, tilt, focus error | 0.2 % |
 | V30 | Camera | Near field of a fiber's end face with speckle, spectral averaging and a CMOS/InGaAs sensor | Gaussian LP01 spot (D4σ = 2w); speckle statistics (contrast 1, 1/√2); image power = power meter | 1 %; 0.2 (contrast); 0.2 % |
-| V31 | Fiber nonlinearity | Kerr effect in single-mode fiber (SPM) by split-step at the field level | Exact SPM; soliton; Gaussian SPM broadening; linear limit; P³ growth of the nonlinear interference | 10⁻¹²; 1 %; 0.5 %; 10⁻⁹; 0.15 dB/dB |
+| V31 | Fiber nonlinearity | Kerr effect in single-mode fiber (SPM, XPM, FWM) by split-step at the field level, WDM signals on one joint grid | Exact SPM; soliton; Gaussian SPM broadening; linear limit; P³ growth; XPM phase; FWM power with phase matching | 10⁻¹²; 1 %; 0.5 %; 10⁻⁹; 0.15 dB/dB; 1 %; 3 % |
 | V28 | Coherent transmission | QAM source, IQ transmitter, coherent receiver with DSP (CD compensation, frequency and phase recovery, equalizer), single polarization, QPSK and 16-QAM | Noise-free recovery; SNR from the noise PSD; BER vs SNR (Gray QAM); OSNR relation | EVM < 10⁻³ %; 0.1 dB; statistics; 0.15 dB |
 | V29 | IQ-modulator bias and optical isolator | Static bias errors of the nested MZM (I, Q, quadrature) from parameters or a bias controller; optical isolator | Closed form of the carrier leakage; bias controller = static parameters; isolator = attenuator | 10⁻⁹; 10⁻⁹; 10⁻¹² |
 | V18 | Fiber | OM3/OM4 effective bandwidth 844–918 nm (presets, modes at each λ, same dispersion term) | IEEE 802.3cm table (TIA worst-case EMB + 10G-model dispersion) | 850 nm within 1 %; gap pinned: OM4 +20…28 %, OM3 +6…12 % at 918 nm (documented, not a pass criterion) |
@@ -314,7 +314,7 @@ Not compared with a measured launch.
 
 Not compared with measured camera images. The far field is not modeled yet.
 
-## 15. V31: Kerr nonlinearity of single-mode fiber (self-phase modulation)
+## 15. V31: Kerr nonlinearity of single-mode fiber (SPM, XPM, FWM)
 
 **Model** (`docs/model/smf.md`, `eq:nlse`, `eq:ssfm`). At the `field` level a span with `nonlinear` solves the nonlinear Schrödinger equation by the symmetric split-step Fourier method, with γ = 2πn₂/(λA_eff) from the mode solver's LP01 mode and the Manakov factor 8/9. The source's envelope is replaced by the nonlinear one, so the rest of the graph is unchanged.
 
@@ -327,8 +327,12 @@ Not compared with measured camera images. The far field is not modeled yet.
 - **N6**: warnings at the power level and for multimode fiber.
 - **N7**, nonlinear interference of one 16-QAM channel: SNR_NLI falls 2.0 ± 0.15 dB per dB of launch power (P³).
 - **Step size**: a 10× finer step changes the SNR by < 0.01 dB at +8 … +16 dBm.
+- **X1**, joint WDM step with γ = 0: every channel's input returned (10⁻⁹).
+- **X2**, XPM of two CW channels: −γ(P_self + 2P_other)L_eff within 1 %.
+- **X3**, degenerate FWM with phase matching (D = 0, 0.3, 3 ps/(nm·km)): product power within 3 % of the closed form; near a zero of η the closed form is 5 % off and an independent NumPy split-step agrees with Lightstone.
+- **W1**, three 32 GBd QPSK channels, +6 dBm, 80 km: γ = 0 equals the linear fiber; SNR_NLI of the centre 30.3 dB (SPM only), 29.2 dB (50 GHz neighbours), 30.2 dB (150 GHz); walk-off bound converged within 0.005 dB.
 
-Not modeled yet: cross-phase modulation and four-wave mixing between WDM channels, Raman, nonlinear interaction with ASE. Not compared with the GN/EGN model or measurements yet.
+Not modeled yet: Raman, nonlinear interaction with ASE. Not compared with the GN/EGN model or measurements yet.
 
 ## 16. Results by test
 
@@ -358,7 +362,7 @@ Not modeled yet: cross-phase modulation and four-wave mixing between WDM channel
 | V28 | `graph_tests.rs` (`coherent`), `tests/python/test_v28_coherent.py` | Pass. Noise-free recovery after 80 km, SNR and BER against theory for QPSK and 16-QAM, OSNR relation, frequency offset and phase noise; the parts reproduce the combined nodes within 0.02 dB (Section 12) |
 | V29 | `coupling.rs`, `launch.rs`, `graph_tests.rs` (`fiber_launch`) | Pass. Offset, tilt and focus error against the Gaussian closed forms within 0.2 %; the node's power chain to 10⁻⁹ (Section 13) |
 | V30 | `graph_tests.rs` (`camera`) | Pass. LP01 spot D4σ within 1 % of 2w₁; speckle contrast ≈ 1 behind a polarizer and 1/√2 without; spectral averaging; image power = power meter; the speckle movie under strain and laser sweep (Section 14) |
-| V31 | `nonlinear.rs`, `graph_tests.rs` (`nonlinearity`) | Pass. Exact SPM, soliton within 1 %, SPM broadening within 0.5 %, linear limit, P³ growth (Section 15) |
+| V31 | `nonlinear.rs`, `graph_tests.rs` (`nonlinearity`) | Pass. Exact SPM, soliton within 1 %, SPM broadening within 0.5 %, linear limit, P³ growth; XPM phase within 1 %, FWM within 3 % (and = NumPy), three-channel WDM (Section 15) |
 | V29 | `graph_tests.rs` (`bias_and_isolator`) | Pass. Carrier leakage of five bias-error combinations equals the closed form; the controller's voltages equal the static parameters; locked leaves < 10⁻³ of the open-loop leakage; zero errors reproduce the unbiased result; the isolator equals an attenuator of the same loss |
 | V15 | `tests/python` | Pass, with the tolerances in Section 1. The original 10⁻⁹ target was not reachable: finite-difference derivatives of n_eff(λ) amplify the ~10⁻¹³ eigenvalue differences between the two solvers |
 

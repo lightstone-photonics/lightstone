@@ -197,13 +197,10 @@ fn ssfm_core(
     stats
 }
 
-/// Walk-off between the outermost channels allowed per step \[symbols\] (`eq:ssfm-wdm`).
-fn walkoff() -> f64 {
-    std::env::var("LS_WALKOFF")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0.5)
-}
+/// Walk-off between the outermost channels allowed per step \[symbols\] (`eq:ssfm-wdm`):
+/// three 32 GBd QPSK channels at 50 and 150 GHz over 80 km, +6 dBm each: the centre's SNR is
+/// within 0.005 dB of the result with 0.05 symbols (0.5 symbols: 0.9 dB off).
+const WALKOFF: f64 = 0.25;
 
 /// One signal entering a nonlinear span together with others (`eq:ssfm-wdm`).
 #[derive(Clone, Debug)]
@@ -269,6 +266,9 @@ pub fn ssfm_wdm(
     let factor = if chs.len() <= 1 {
         1
     } else {
+        // The channels' span plus two of the base grid's widths: room for the FWM products
+        // beyond the outer channels, so they do not wrap onto the channels (one width is too
+        // little: V31 X2, X3 fail).
         (((hi - lo) as f64 * df / fs + 2.0).ceil() as usize).next_power_of_two()
     };
     let big = n * factor;
@@ -336,7 +336,7 @@ pub fn ssfm_wdm(
     // that far from phase matching is negligible).
     let kf = |f: f64| a2 * f * f + a3 * f * f * f;
     let (f1, f2) = (lo as f64 * df, hi as f64 * df);
-    let h_max = if chs.len() > 1 && f2 > f1 {
+    let h_max = if chs.len() > 1 && f2 > f1 && gamma_eff > 0.0 {
         let mismatch = (2.0 * kf(f1) - kf(f2) - kf(2.0 * f1 - f2))
             .abs()
             .max((2.0 * kf(f2) - kf(f1) - kf(2.0 * f2 - f1)).abs());
@@ -349,7 +349,7 @@ pub fn ssfm_wdm(
             f64::INFINITY
         };
         let h_walk = if walk > 0.0 {
-            walkoff() * t_sym / walk
+            WALKOFF * t_sym / walk
         } else {
             f64::INFINITY
         };
